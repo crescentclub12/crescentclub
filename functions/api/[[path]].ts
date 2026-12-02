@@ -380,14 +380,14 @@ function safeJsonParse<T>(raw: unknown, fallback: T): T {
 async function ensureD1Tables(db: D1Database): Promise<void> {
   if (tablesInitialized) return;
 
-  await db.exec(`
-    CREATE TABLE IF NOT EXISTS club_settings (
+  const createTables = [
+    `CREATE TABLE IF NOT EXISTS club_settings (
       key TEXT PRIMARY KEY,
       value_json TEXT NOT NULL,
       updated_at TEXT NOT NULL
-    );
+    )`,
 
-    CREATE TABLE IF NOT EXISTS products (
+    `CREATE TABLE IF NOT EXISTS products (
       id TEXT PRIMARY KEY,
       title TEXT NOT NULL,
       category TEXT NOT NULL,
@@ -404,9 +404,9 @@ async function ensureD1Tables(db: D1Database): Promise<void> {
       featured INTEGER NOT NULL DEFAULT 0,
       created_at TEXT NOT NULL,
       updated_at TEXT NOT NULL
-    );
+    )`,
 
-    CREATE TABLE IF NOT EXISTS subscribers (
+    `CREATE TABLE IF NOT EXISTS subscribers (
       id TEXT PRIMARY KEY,
       contact TEXT NOT NULL UNIQUE,
       type TEXT NOT NULL DEFAULT 'email',
@@ -420,9 +420,9 @@ async function ensureD1Tables(db: D1Database): Promise<void> {
       last_sent_at TEXT,
       email_status TEXT NOT NULL DEFAULT 'not_sent',
       resend_message TEXT
-    );
+    )`,
 
-    CREATE TABLE IF NOT EXISTS orders (
+    `CREATE TABLE IF NOT EXISTS orders (
       id TEXT PRIMARY KEY,
       order_number TEXT NOT NULL UNIQUE,
       customer_name TEXT NOT NULL,
@@ -453,9 +453,9 @@ async function ensureD1Tables(db: D1Database): Promise<void> {
       inventory_deducted INTEGER NOT NULL DEFAULT 0,
       updated_at TEXT,
       created_at TEXT NOT NULL
-    );
+    )`,
 
-    CREATE TABLE IF NOT EXISTS access_passwords (
+    `CREATE TABLE IF NOT EXISTS access_passwords (
       id TEXT PRIMARY KEY,
       code TEXT NOT NULL UNIQUE,
       label TEXT NOT NULL,
@@ -463,9 +463,9 @@ async function ensureD1Tables(db: D1Database): Promise<void> {
       expires_at TEXT,
       created_at TEXT NOT NULL,
       usage_count INTEGER NOT NULL DEFAULT 0
-    );
+    )`,
 
-    CREATE TABLE IF NOT EXISTS delivery_schedules (
+    `CREATE TABLE IF NOT EXISTS delivery_schedules (
       id TEXT PRIMARY KEY,
       launch_name TEXT NOT NULL,
       passcode TEXT NOT NULL,
@@ -490,9 +490,9 @@ async function ensureD1Tables(db: D1Database): Promise<void> {
       last_error TEXT,
       created_at TEXT NOT NULL,
       updated_at TEXT NOT NULL
-    );
+    )`,
 
-    CREATE TABLE IF NOT EXISTS test_orders (
+    `CREATE TABLE IF NOT EXISTS test_orders (
       id TEXT PRIMARY KEY,
       order_number TEXT NOT NULL UNIQUE,
       customer_name TEXT NOT NULL,
@@ -505,21 +505,59 @@ async function ensureD1Tables(db: D1Database): Promise<void> {
       payment_status TEXT NOT NULL DEFAULT 'test_verified',
       notes TEXT,
       created_at TEXT NOT NULL
-    );
-  `);
+    )`,
+  ];
 
-  // Defensive additive column upgrade for existing D1 orders tables.
-  const colsRes = await db.prepare('PRAGMA table_info(orders)').all<{ name: string }>();
-  const colNames = new Set((colsRes.results || []).map((c) => c.name));
+  // Create each table separately using prepared statements.
+  for (const sql of createTables) {
+    const result = await db.prepare(sql).run();
 
-  if (!colNames.has('inventory_deducted')) {
-    await db.exec(
-      'ALTER TABLE orders ADD COLUMN inventory_deducted INTEGER NOT NULL DEFAULT 0;'
+    if (!result.success) {
+      throw new Error(
+        `D1 table creation failed: ${result.error || 'Unknown database error'}`
+      );
+    }
+  }
+
+  // Check existing orders columns before applying upgrades.
+  const colsRes = await db
+    .prepare('PRAGMA table_info(orders)')
+    .all<{ name: string }>();
+
+  if (!colsRes.success) {
+    throw new Error(
+      `Could not inspect orders table: ${colsRes.error || 'Unknown database error'}`
     );
   }
 
+  const colNames = new Set(
+    (colsRes.results || []).map((column) => column.name)
+  );
+
+  if (!colNames.has('inventory_deducted')) {
+    const result = await db
+      .prepare(
+        'ALTER TABLE orders ADD COLUMN inventory_deducted INTEGER NOT NULL DEFAULT 0'
+      )
+      .run();
+
+    if (!result.success) {
+      throw new Error(
+        `Could not add inventory_deducted: ${result.error || 'Unknown database error'}`
+      );
+    }
+  }
+
   if (!colNames.has('updated_at')) {
-    await db.exec('ALTER TABLE orders ADD COLUMN updated_at TEXT;');
+    const result = await db
+      .prepare('ALTER TABLE orders ADD COLUMN updated_at TEXT')
+      .run();
+
+    if (!result.success) {
+      throw new Error(
+        `Could not add updated_at: ${result.error || 'Unknown database error'}`
+      );
+    }
   }
 
   tablesInitialized = true;
