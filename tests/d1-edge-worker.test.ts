@@ -734,3 +734,87 @@ test('Node server persists product create/edit/delete & settings across full pro
   assert.equal(state.products[0].title, 'KEEP JACKET EDITED');
   assert.equal(state.products[0].price, 1100);
 });
+
+test('Vercel SPA rewrites route /admin & storefront routes to /index.html without breaking /api or assets', () => {
+  const raw = fs.readFileSync(path.resolve(process.cwd(), 'vercel.json'), 'utf8');
+  const vercelCfg = JSON.parse(raw) as {
+    framework?: string;
+    buildCommand?: string;
+    outputDirectory?: string;
+    rewrites?: Array<{ source: string; destination: string }>;
+  };
+
+  assert.equal(vercelCfg.framework, 'vite');
+  assert.equal(vercelCfg.buildCommand, 'npm run build');
+  assert.equal(vercelCfg.outputDirectory, 'dist');
+  assert.ok(Array.isArray(vercelCfg.rewrites) && vercelCfg.rewrites.length >= 2);
+
+  const apiRule = vercelCfg.rewrites[0];
+  const spaRule = vercelCfg.rewrites[1];
+  assert.equal(apiRule.source, '/api/(.*)');
+  assert.match(apiRule.destination, /^https:\/\/.+\/api\/\$1$/);
+  assert.equal(spaRule.destination, '/index.html');
+
+  // Compile Vercel regex pattern (^ + pattern + $) to verify path matching
+  const apiRegex = new RegExp(`^${apiRule.source}$`);
+  const spaRegex = new RegExp(`^${spaRule.source}$`);
+
+  // Frontend SPA routes must hit /index.html fallback (and NOT /api proxy)
+  for (const route of ['/', '/admin', '/admin/login', '/admin/setup', '/owner', '/owner/login', '/store', '/boutique', '/closed']) {
+    assert.equal(apiRegex.test(route), false, `API rule should not capture ${route}`);
+    assert.equal(spaRegex.test(route), true, `SPA rule should rewrite ${route} to /index.html`);
+  }
+
+  // API & R2 upload routes must hit /api proxy and NOT be swallowed by /index.html
+  for (const apiPath of ['/api/club/admin/login', '/api/club/state', '/api/club/nardo/webhook', '/api/uploads/product-123.png']) {
+    assert.equal(apiRegex.test(apiPath), true, `API rule must match ${apiPath}`);
+    assert.equal(spaRegex.test(apiPath), false, `SPA rule must NOT swallow ${apiPath}`);
+  }
+
+  // Built static assets must NOT be rewritten to /index.html
+  for (const staticPath of ['/assets/index-123.js', '/src/assets/images/product_camo_hoodie.jpg', '/manifest.json', '/favicon.ico']) {
+    assert.equal(apiRegex.test(staticPath), false);
+    assert.equal(spaRegex.test(staticPath), false, `SPA rule must NOT rewrite static asset ${staticPath}`);
+  }
+});
+
+test('Cloudflare Edge CORS reflects only configured Vercel SITE_URL/ALLOWED_ORIGINS and rejects untrusted origins', async () => {
+  const sqlite = new DatabaseSync(':memory:');
+  const mig1 = fs.readFileSync(path.resolve(process.cwd(), 'd1/migrations/0001_initial_schema.sql'), 'utf8');
+  const mig2 = fs.readFileSync(path.resolve(process.cwd(), 'd1/migrations/0002_production_hardening.sql'), 'utf8');
+  sqlite.exec(mig1);
+  sqlite.exec(mig2);
+
+  const env: Env = {
+    DB: createSqliteD1Adapter(sqlite),
+    IMAGES_BUCKET: createMemoryR2Bucket(),
+    SESSION_SECRET: 'crescent-edge-cors-secret-key-64chars-2026-test!!!!!!!!!!!!!!!!',
+    SITE_URL: 'https://crescent-club.vercel.app',
+    ALLOWED_ORIGINS: 'https://www.crescentclub.ma',
+  };
+
+  try {
+    const allowedReq = await callEdge(env, '/api/club/health', {
+      headers: { Origin: 'https://crescent-club.vercel.app' },
+    });
+    assert.equal(allowedReq.status, 200);
+    assert.equal(allowedReq.headers.get('access-control-allow-origin'), 'https://crescent-club.vercel.app');
+    assert.equal(allowedReq.headers.get('access-control-allow-credentials'), 'true');
+
+    const preflightAllowed = await callEdge(env, '/api/club/admin/login', {
+      method: 'OPTIONS',
+      headers: { Origin: 'https://www.crescentclub.ma' },
+    });
+    assert.equal(preflightAllowed.status, 204);
+    assert.equal(preflightAllowed.headers.get('access-control-allow-origin'), 'https://www.crescentclub.ma');
+
+    const untrustedReq = await callEdge(env, '/api/club/health', {
+      headers: { Origin: 'https://evil-attacker.example' },
+    });
+    assert.equal(untrustedReq.status, 200);
+    assert.equal(untrustedReq.headers.get('access-control-allow-origin'), null);
+  } finally {
+    sqlite.close();
+  }
+});
+

@@ -82,6 +82,7 @@ export interface Env {
 
   CRON_SECRET?: string;
   SITE_URL?: string;
+  ALLOWED_ORIGINS?: string;
 }
 
 type EdgeRole = 'admin' | 'owner' | 'early_access';
@@ -265,10 +266,27 @@ async function extractAuth(
   return null;
 }
 
+let activeAllowedOrigins = new Set<string>();
+
+function parseAllowedOrigins(env: Env): Set<string> {
+  const allowed = new Set<string>();
+  const raw = [env.SITE_URL || '', env.ALLOWED_ORIGINS || ''].join(',');
+  for (const part of raw.split(',')) {
+    const trimmed = part.trim();
+    if (!trimmed) continue;
+    try {
+      allowed.add(new URL(trimmed).origin);
+    } catch {
+      // Ignore malformed origin entries
+    }
+  }
+  return allowed;
+}
+
 function buildSameOriginCorsHeaders(request: Request): Record<string, string> {
   const origin = request.headers.get('Origin');
   const url = new URL(request.url);
-  if (origin && origin === url.origin) {
+  if (origin && (origin === url.origin || activeAllowedOrigins.has(origin))) {
     return {
       'Access-Control-Allow-Origin': origin,
       'Access-Control-Allow-Credentials': 'true',
@@ -879,6 +897,7 @@ export async function onRequest(context: {
   params: { path?: string[] };
 }): Promise<Response> {
   const { request, env } = context;
+  activeAllowedOrigins = parseAllowedOrigins(env);
   const url = new URL(request.url);
   const path = url.pathname.replace(/\/$/, '') || '/';
   const method = request.method.toUpperCase();

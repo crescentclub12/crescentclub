@@ -817,7 +817,8 @@ export function subscribeOwnerEventStream(callbacks: {
     }
 
     try {
-      const response = await fetch('/api/club/events/stream', {
+      const streamUrl = API_BASE ? `${API_BASE}/api/club/events/stream` : '/api/club/events/stream';
+      const response = await fetch(streamUrl, {
         headers,
         credentials: 'include',
         signal: controller.signal,
