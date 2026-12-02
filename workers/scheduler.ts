@@ -259,6 +259,35 @@ async function runDueSchedules(env: SchedulerEnv): Promise<void> {
         schedule.id
       )
       .run();
+
+    // Best-effort D1 notification creation for scheduled Early Access drops
+    try {
+      const notifId = `notif-sched-${Date.now()}-${Math.floor(100 + Math.random() * 899)}`;
+      const isFailure = failedCount > 0;
+      await env.DB.prepare(
+        `INSERT INTO notifications (
+          id, type, category, title, description, created_at, target_role,
+          is_read_owner, is_read_admin, is_test, target_section, dedupe_key
+        ) VALUES (?, ?, ?, ?, ?, ?, 'both', 0, 0, 0, 'early_access', ?)
+        ON CONFLICT(dedupe_key) DO NOTHING`
+      )
+        .bind(
+          notifId,
+          isFailure ? 'early_access_email_failed' : 'early_access_email_sent',
+          isFailure ? 'email_errors' : 'early_access',
+          isFailure
+            ? `Scheduled Drop Partially Failed — ${schedule.launch_name}`
+            : `Scheduled Drop Sent — ${schedule.launch_name}`,
+          `${sentCount} sent, ${failedCount} failed (Code ${schedule.passcode})${
+            lastError ? ` • ${lastError}` : ''
+          }`,
+          finishedAt,
+          `sched:${schedule.id}:${sentCount}:${failedCount}`
+        )
+        .run();
+    } catch {
+      // Notifications table might not yet exist before migration 0003; safe no-op
+    }
   }
 }
 

@@ -81,21 +81,26 @@ export function StorePage() {
     }
   }, [authInitialized, canAccessStore, isClosedForPublic, navigate]);
 
+  const visibleProducts = useMemo(
+    () => products.filter((p) => p.active !== false),
+    [products]
+  );
+
   const categories = useMemo(() => {
     const base = [...CRESCENT_COLLECTIONS] as string[];
     const extra = Array.from(
       new Set(
-        products
+        visibleProducts
           .map((p) => normalizeProductCategory(p.category, p.title))
           .filter((cat) => Boolean(cat) && !base.includes(cat))
       )
     );
     return [...base, ...extra];
-  }, [products]);
+  }, [visibleProducts]);
 
   const filteredProducts = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    const list = products.filter((p) => {
+    const list = visibleProducts.filter((p) => {
       const normalizedCat = normalizeProductCategory(p.category, p.title);
       if (selectedCategory !== 'ALL PIECES' && normalizedCat !== selectedCategory) {
         return false;

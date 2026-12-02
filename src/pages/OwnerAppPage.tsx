@@ -22,18 +22,21 @@ import {
 } from 'lucide-react';
 import { BrandLogo } from '../components/BrandLogo.tsx';
 import { CrescentBackdrop } from '../components/CrescentBackdrop.tsx';
+import { NotificationCenter } from '../components/NotificationCenter.tsx';
 import { OrderReceiptModal } from '../components/OrderReceiptModal.tsx';
 import { useClub } from '../lib/authContext.tsx';
 import { formatMoney } from '../lib/clubData.ts';
 import { getCountryByCode } from '../lib/countries.ts';
 import { useRouter } from '../lib/router.tsx';
-import type { ClubOrder } from '../types.ts';
+import type { ClubOrder, OwnerNotification } from '../types.ts';
 
 type OrderFilter =
   | 'all'
   | 'pending_verification'
   | 'whatsapp_order'
   | 'verified_paid'
+  | 'confirmed'
+  | 'cancelled'
   | 'receipt_failed';
 
 export function OwnerAppPage({ initialMode }: { initialMode?: 'login' | 'claim' } = {}) {
@@ -49,6 +52,8 @@ export function OwnerAppPage({ initialMode }: { initialMode?: 'login' | 'claim' 
     resendCustomerReceipt,
     resendOwnerReceipt,
     updateOrderStatus,
+    confirmOrder,
+    cancelOrder,
     sendCodeToSubscriber,
   } = useClub();
   const { navigate } = useRouter();
@@ -64,6 +69,8 @@ export function OwnerAppPage({ initialMode }: { initialMode?: 'login' | 'claim' 
   const [orderSearch, setOrderSearch] = useState('');
   const [orderFilter, setOrderFilter] = useState<OrderFilter>('all');
   const [selectedReceiptId, setSelectedReceiptId] = useState<string | null>(null);
+  const [cancelTargetId, setCancelTargetId] = useState<string | null>(null);
+  const [cancelReasonText, setCancelReasonText] = useState('');
   const [busyAction, setBusyAction] = useState<string | null>(null);
 
   // Staged Owner store settings (requires clicking SAVE CHANGES)
@@ -91,6 +98,28 @@ export function OwnerAppPage({ initialMode }: { initialMode?: 'login' | 'claim' 
     state.settings.ownerEmail,
     state.settings.supportEmail,
   ]);
+
+  const deepLinkAppliedRef = React.useRef<string>('');
+  useEffect(() => {
+    if (!ownerStatus.authenticated) return;
+    const params = new URLSearchParams(window.location.search);
+    const orderParam = (params.get('order') || '').trim();
+    const tabParam = (params.get('tab') || '').trim();
+    const sig = `${tabParam}:${orderParam}`;
+    if (orderParam && state.orders.length > 0 && deepLinkAppliedRef.current !== sig) {
+      const found = state.orders.find(
+        (o) => o.id === orderParam || o.orderNumber === orderParam
+      );
+      if (found) {
+        setSelectedReceiptId(found.id);
+        deepLinkAppliedRef.current = sig;
+        document.getElementById('owner-orders-section')?.scrollIntoView({ behavior: 'smooth' });
+      }
+    } else if (tabParam === 'early_access' && deepLinkAppliedRef.current !== sig) {
+      deepLinkAppliedRef.current = sig;
+      document.getElementById('owner-early-access-section')?.scrollIntoView({ behavior: 'smooth' });
+    }
+  }, [ownerStatus.authenticated, state.orders]);
 
   const hasUnsavedOwnerChanges =
     draftStoreOpen !== (state.settings.storeOpen !== false) ||
@@ -224,7 +253,16 @@ export function OwnerAppPage({ initialMode }: { initialMode?: 'login' | 'claim' 
       if (orderFilter === 'whatsapp_order' && order.paymentStatus !== 'whatsapp_order') {
         return false;
       }
-      if (orderFilter === 'verified_paid' && order.paymentStatus !== 'verified_paid') {
+      if (
+        orderFilter === 'verified_paid' &&
+        order.paymentStatus !== 'verified_paid'
+      ) {
+        return false;
+      }
+      if (orderFilter === 'confirmed' && order.status !== 'confirmed') {
+        return false;
+      }
+      if (orderFilter === 'cancelled' && order.status !== 'cancelled') {
         return false;
       }
       if (
@@ -251,7 +289,10 @@ export function OwnerAppPage({ initialMode }: { initialMode?: 'login' | 'claim' 
   );
 
   const totalRevenue = useMemo(
-    () => state.orders.reduce((sum, o) => sum + o.total, 0),
+    () =>
+      state.orders
+        .filter((o) => o.status !== 'cancelled')
+        .reduce((sum, o) => sum + o.total, 0),
     [state.orders]
   );
 
@@ -270,6 +311,62 @@ export function OwnerAppPage({ initialMode }: { initialMode?: 'login' | 'claim' 
       }
     } finally {
       setBusyAction(null);
+    }
+  };
+
+  const handleConfirmOrder = async (orderId: string) => {
+    setBusyAction(`confirm-${orderId}`);
+    try {
+      const res = await confirmOrder(orderId);
+      if (!res.ok) {
+        showToast(res.error || 'Could not confirm order.');
+        return;
+      }
+      showToast('Order confirmed for fulfillment.');
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleCancelOrder = async (orderId: string, reason = '') => {
+    setBusyAction(`cancel-${orderId}`);
+    try {
+      const res = await cancelOrder(orderId, reason);
+      if (!res.ok) {
+        showToast(res.error || 'Could not cancel order.');
+        return;
+      }
+      setCancelTargetId(null);
+      setCancelReasonText('');
+      showToast(
+        res.inventoryRestoredNow
+          ? 'Order cancelled and reserved stock restored to inventory.'
+          : 'Order cancelled.'
+      );
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleSelectNotification = (notif: OwnerNotification) => {
+    if (notif.orderId || notif.orderNumber) {
+      const found = state.orders.find(
+        (o) =>
+          (notif.orderId && o.id === notif.orderId) ||
+          (notif.orderNumber && o.orderNumber === notif.orderNumber)
+      );
+      if (found) {
+        setSelectedReceiptId(found.id);
+      } else if (notif.orderNumber) {
+        setOrderSearch(notif.orderNumber);
+      }
+      document.getElementById('owner-orders-section')?.scrollIntoView({ behavior: 'smooth' });
+      return;
+    }
+    if (notif.targetSection === 'early_access') {
+      document.getElementById('owner-early-access-section')?.scrollIntoView({ behavior: 'smooth' });
+    } else if (notif.targetSection === 'orders') {
+      document.getElementById('owner-orders-section')?.scrollIntoView({ behavior: 'smooth' });
     }
   };
 
@@ -508,10 +605,14 @@ export function OwnerAppPage({ initialMode }: { initialMode?: 'login' | 'claim' 
           </div>
 
           <div className="flex items-center gap-2">
+            <NotificationCenter
+              role="owner"
+              onSelectNotification={handleSelectNotification}
+            />
             <button
               type="button"
               onClick={() => navigate('/store')}
-              className="inline-flex items-center gap-1.5 border border-[#282832] hover:border-white px-3 py-1.5 text-[10px] uppercase tracking-[0.18em] text-white cursor-pointer"
+              className="inline-flex items-center gap-1.5 border border-[#282832] hover:border-white px-3 py-1.5 text-[10px] uppercase tracking-[0.18em] text-white cursor-pointer whitespace-nowrap shrink-0"
             >
               <Eye className="h-3.5 w-3.5" />
               <span>PREVIEW STORE</span>
@@ -519,7 +620,7 @@ export function OwnerAppPage({ initialMode }: { initialMode?: 'login' | 'claim' 
             <button
               type="button"
               onClick={() => navigate('/')}
-              className="inline-flex items-center gap-1.5 border border-[#282832] hover:border-white px-3 py-1.5 text-[10px] uppercase tracking-[0.18em] text-[#A0A0AC] hover:text-white cursor-pointer"
+              className="inline-flex items-center gap-1.5 border border-[#282832] hover:border-white px-3 py-1.5 text-[10px] uppercase tracking-[0.18em] text-[#A0A0AC] hover:text-white cursor-pointer whitespace-nowrap shrink-0"
             >
               <ExternalLink className="h-3.5 w-3.5" />
               <span className="hidden sm:inline">GATE</span>
@@ -527,7 +628,7 @@ export function OwnerAppPage({ initialMode }: { initialMode?: 'login' | 'claim' 
             <button
               type="button"
               onClick={() => void logoutOwner()}
-              className="inline-flex items-center gap-1.5 border border-[#282832] hover:border-red-400 px-3 py-1.5 text-[10px] uppercase tracking-[0.18em] text-[#888892] hover:text-red-400 cursor-pointer"
+              className="inline-flex items-center gap-1.5 border border-[#282832] hover:border-red-400 px-3 py-1.5 text-[10px] uppercase tracking-[0.18em] text-[#888892] hover:text-red-400 cursor-pointer whitespace-nowrap shrink-0"
             >
               <LogOut className="h-3.5 w-3.5" />
               <span className="hidden sm:inline">SIGN OUT</span>
@@ -828,7 +929,10 @@ export function OwnerAppPage({ initialMode }: { initialMode?: 'login' | 'claim' 
           </div>
 
           {/* Recent Early Access Requests */}
-          <div className="bg-[#09090C]/92 border border-[#22222A] p-5 space-y-3">
+          <div
+            id="owner-early-access-section"
+            className="bg-[#09090C]/92 border border-[#22222A] p-5 space-y-3"
+          >
             <div className="flex items-center gap-2 border-b border-[#1D1D24] pb-3">
               <Users className="h-4 w-4 text-white" />
               <h2 className="font-editorial text-lg">Early Access Feed</h2>
@@ -878,7 +982,10 @@ export function OwnerAppPage({ initialMode }: { initialMode?: 'login' | 'claim' 
         </section>
 
         {/* FULL ORDER HISTORY & RECEIPT MANAGEMENT */}
-        <section className="bg-[#09090C]/92 border border-[#22222A] p-6 space-y-5">
+        <section
+          id="owner-orders-section"
+          className="bg-[#09090C]/92 border border-[#22222A] p-6 space-y-5"
+        >
           <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-[#1D1D24] pb-4">
             <div>
               <h2 className="font-editorial text-2xl text-white">
@@ -907,6 +1014,8 @@ export function OwnerAppPage({ initialMode }: { initialMode?: 'login' | 'claim' 
                   { id: 'pending_verification', label: 'Pending NardoPay' },
                   { id: 'whatsapp_order', label: 'WhatsApp Order' },
                   { id: 'verified_paid', label: 'Paid' },
+                  { id: 'confirmed', label: 'Confirmed' },
+                  { id: 'cancelled', label: 'Cancelled' },
                   { id: 'receipt_failed', label: 'Email Errors' },
                 ] as const
               ).map((f) => (
@@ -914,7 +1023,7 @@ export function OwnerAppPage({ initialMode }: { initialMode?: 'login' | 'claim' 
                   key={f.id}
                   type="button"
                   onClick={() => setOrderFilter(f.id)}
-                  className={`px-3 py-2 text-[10px] uppercase tracking-[0.16em] border cursor-pointer ${
+                  className={`px-3 py-2 text-[10px] uppercase tracking-[0.16em] border cursor-pointer whitespace-nowrap shrink-0 ${
                     orderFilter === f.id
                       ? 'bg-white text-black border-white font-semibold'
                       : 'bg-black text-[#8E8E99] border-[#26262E] hover:text-white'
@@ -988,8 +1097,14 @@ export function OwnerAppPage({ initialMode }: { initialMode?: 'login' | 'claim' 
                       <div className="flex flex-wrap items-center gap-2">
                         <select
                           value={order.status}
+                          disabled={order.status === 'cancelled'}
                           onChange={(e) => {
                             const nextStatus = e.target.value as ClubOrder['status'];
+                            if (nextStatus === 'cancelled') {
+                              setCancelTargetId(order.id);
+                              setCancelReasonText('');
+                              return;
+                            }
                             void (async () => {
                               const res = await updateOrderStatus(order.id, nextStatus);
                               if (!res.ok) {
@@ -998,19 +1113,21 @@ export function OwnerAppPage({ initialMode }: { initialMode?: 'login' | 'claim' 
                             })();
                           }}
                           aria-label={`Order ${order.orderNumber} fulfillment status`}
-                          className="bg-[#0B0B0F] border border-[#26262E] px-2.5 py-2 text-[10px] uppercase tracking-[0.16em] text-white focus:border-white focus:outline-none"
+                          className="bg-[#0B0B0F] border border-[#26262E] px-2.5 py-2 text-[10px] uppercase tracking-[0.16em] text-white focus:border-white focus:outline-none disabled:opacity-50"
                         >
                           <option value="pending">PENDING</option>
                           <option value="paid">PAID</option>
                           <option value="confirmed">CONFIRMED</option>
                           <option value="shipped">SHIPPED</option>
                           <option value="delivered">DELIVERED</option>
+                          <option value="completed">COMPLETED</option>
+                          <option value="cancelled">CANCELLED</option>
                         </select>
 
                         <button
                           type="button"
                           onClick={() => setSelectedReceiptId(order.id)}
-                          className="inline-flex items-center gap-1.5 border border-white px-3.5 py-2 text-[10px] uppercase tracking-[0.16em] text-white hover:bg-white hover:text-black transition-colors cursor-pointer"
+                          className="inline-flex items-center gap-1.5 border border-white px-3.5 py-2 text-[10px] uppercase tracking-[0.16em] text-white hover:bg-white hover:text-black transition-colors cursor-pointer whitespace-nowrap shrink-0"
                         >
                           <Receipt className="h-3.5 w-3.5" />
                           <span>OPEN RECEIPT</span>
@@ -1055,37 +1172,35 @@ export function OwnerAppPage({ initialMode }: { initialMode?: 'login' | 'claim' 
                     </div>
 
                     <div className="flex flex-wrap gap-2">
-                      {order.paymentMethod === 'whatsapp' && order.status === 'pending' && (
+                      {order.status !== 'cancelled' && order.status !== 'confirmed' && (
                         <button
                           type="button"
-                          onClick={() => {
-                            void (async () => {
-                              const res = await updateOrderStatus(order.id, 'confirmed');
-                              if (!res.ok) {
-                                showToast(res.error || 'Could not confirm order.');
-                                return;
-                              }
-                              showToast(`WhatsApp order ${order.orderNumber} confirmed.`);
-                            })();
-                          }}
-                          className="inline-flex items-center gap-1.5 bg-white text-black hover:bg-[#E5E5E5] px-3 py-1.5 text-[10px] font-bold uppercase tracking-[0.16em] cursor-pointer"
+                          disabled={busyAction !== null}
+                          onClick={() => void handleConfirmOrder(order.id)}
+                          className="inline-flex items-center gap-1.5 border border-emerald-500/50 bg-emerald-950/30 hover:border-emerald-400 px-3 py-1.5 text-[10px] font-bold uppercase tracking-[0.16em] text-emerald-300 cursor-pointer disabled:opacity-50 whitespace-nowrap shrink-0"
                         >
                           <CheckCircle2 className="h-3 w-3" />
-                          <span>CONFIRM WHATSAPP ORDER</span>
+                          <span>
+                            {busyAction === `confirm-${order.id}`
+                              ? 'CONFIRMING...'
+                              : 'CONFIRM ORDER'}
+                          </span>
                         </button>
                       )}
-                      {!isPaid && (
+                      {order.status !== 'cancelled' && !isPaid && (
                         <button
                           type="button"
                           disabled={busyAction !== null}
                           onClick={() => void handleVerifyOrder(order.id)}
-                          className="inline-flex items-center gap-1.5 bg-[#FBB03B] text-black hover:bg-[#f6be61] px-3 py-1.5 text-[10px] font-bold uppercase tracking-[0.16em] cursor-pointer disabled:opacity-50"
+                          className="inline-flex items-center gap-1.5 bg-[#FBB03B] text-black hover:bg-[#f6be61] px-3 py-1.5 text-[10px] font-bold uppercase tracking-[0.16em] cursor-pointer disabled:opacity-50 whitespace-nowrap shrink-0"
                         >
                           <CheckCircle2 className="h-3 w-3" />
                           <span>
                             {busyAction === `verify-${order.id}`
-                              ? 'VERIFYING...'
-                              : 'CONFIRM PAYMENT & DISPATCH RECEIPTS'}
+                              ? 'CHECKING...'
+                              : order.paymentMethod === 'nardo_pay'
+                              ? 'CHECK NARDOPAY STATUS'
+                              : 'VERIFY WHATSAPP ORDER'}
                           </span>
                         </button>
                       )}
@@ -1093,7 +1208,7 @@ export function OwnerAppPage({ initialMode }: { initialMode?: 'login' | 'claim' 
                         type="button"
                         disabled={busyAction !== null}
                         onClick={() => void handleResendCustomer(order.id)}
-                        className="inline-flex items-center gap-1.5 border border-[#282832] hover:border-white px-3 py-1.5 text-[10px] uppercase tracking-[0.16em] text-white cursor-pointer disabled:opacity-50"
+                        className="inline-flex items-center gap-1.5 border border-[#282832] hover:border-white px-3 py-1.5 text-[10px] uppercase tracking-[0.16em] text-white cursor-pointer disabled:opacity-50 whitespace-nowrap shrink-0"
                       >
                         <Mail className="h-3 w-3" />
                         <span>RESEND CUSTOMER</span>
@@ -1102,12 +1217,57 @@ export function OwnerAppPage({ initialMode }: { initialMode?: 'login' | 'claim' 
                         type="button"
                         disabled={busyAction !== null}
                         onClick={() => void handleResendOwner(order.id)}
-                        className="inline-flex items-center gap-1.5 border border-[#282832] hover:border-white px-3 py-1.5 text-[10px] uppercase tracking-[0.16em] text-white cursor-pointer disabled:opacity-50"
+                        className="inline-flex items-center gap-1.5 border border-[#282832] hover:border-white px-3 py-1.5 text-[10px] uppercase tracking-[0.16em] text-white cursor-pointer disabled:opacity-50 whitespace-nowrap shrink-0"
                       >
                         <Send className="h-3 w-3" />
                         <span>RESEND OWNER</span>
                       </button>
+                      {order.status !== 'cancelled' && (
+                        <button
+                          type="button"
+                          disabled={busyAction !== null}
+                          onClick={() => {
+                            setCancelTargetId(order.id);
+                            setCancelReasonText('');
+                          }}
+                          className="inline-flex items-center gap-1.5 border border-red-900/70 hover:border-red-400 px-3 py-1.5 text-[10px] uppercase tracking-[0.16em] text-red-400 cursor-pointer disabled:opacity-50 whitespace-nowrap shrink-0"
+                        >
+                          <span>CANCEL ORDER</span>
+                        </button>
+                      )}
                     </div>
+
+                    {cancelTargetId === order.id && order.status !== 'cancelled' && (
+                      <div className="border border-red-900/60 bg-red-950/20 p-3 space-y-2">
+                        <p className="text-[10px] font-bold uppercase tracking-[0.16em] text-red-300">
+                          CANCEL {order.orderNumber} (STOCK RESTORES IF ALREADY DEDUCTED)
+                        </p>
+                        <div className="flex flex-col sm:flex-row gap-2">
+                          <input
+                            type="text"
+                            value={cancelReasonText}
+                            onChange={(e) => setCancelReasonText(e.target.value)}
+                            placeholder="Optional cancellation reason..."
+                            className="flex-1 bg-[#09090B] border border-[#2A2A32] px-3 py-1.5 text-xs text-white focus:border-red-400 focus:outline-none"
+                          />
+                          <button
+                            type="button"
+                            disabled={busyAction !== null}
+                            onClick={() => void handleCancelOrder(order.id, cancelReasonText)}
+                            className="bg-red-600 hover:bg-red-500 text-white px-3.5 py-1.5 text-[10px] font-bold uppercase tracking-[0.16em] cursor-pointer whitespace-nowrap shrink-0"
+                          >
+                            {busyAction === `cancel-${order.id}` ? 'CANCELLING...' : 'CONFIRM CANCEL'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setCancelTargetId(null)}
+                            className="border border-[#2A2A34] px-3 py-1.5 text-[10px] uppercase tracking-[0.16em] text-[#A0A0AC] hover:text-white cursor-pointer whitespace-nowrap shrink-0"
+                          >
+                            DISMISS
+                          </button>
+                        </div>
+                      </div>
+                    )}
                   </div>
                 );
               })}
@@ -1121,6 +1281,8 @@ export function OwnerAppPage({ initialMode }: { initialMode?: 'login' | 'claim' 
         onClose={() => setSelectedReceiptId(null)}
         showStaffActions
         onVerifyPayment={handleVerifyOrder}
+        onConfirmOrder={handleConfirmOrder}
+        onCancelOrder={handleCancelOrder}
         onResendCustomer={handleResendCustomer}
         onResendOwner={handleResendOwner}
         busyAction={busyAction}

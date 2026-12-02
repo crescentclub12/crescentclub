@@ -1,7 +1,11 @@
 import { onRequest, type Env } from '../functions/api/[[path]].ts';
 
 export default {
-  async fetch(request: Request, env: Env): Promise<Response> {
+  async fetch(
+    request: Request,
+    env: Env,
+    ctx?: { waitUntil?: (promise: Promise<unknown>) => void }
+  ): Promise<Response> {
     const url = new URL(request.url);
 
     const path = url.pathname
@@ -12,6 +16,7 @@ export default {
       request,
       env,
       params: { path },
+      waitUntil: ctx?.waitUntil ? (p) => ctx.waitUntil!(p) : undefined,
     });
   },
 };

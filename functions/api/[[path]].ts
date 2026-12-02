@@ -3,6 +3,11 @@
 // strict fail-closed Edge authentication, Resend dispatch, NardoPay checkout & HMAC verification,
 // authoritative server-side pricing/stock deduction, and Early Access D1 scheduling.
 
+import {
+  sendWebPushNotification,
+  type WebPushPayload,
+} from '../../server/webPush.ts';
+
 export interface D1PreparedStatement {
   bind(...values: unknown[]): D1PreparedStatement;
   first<T = Record<string, unknown>>(colName?: string): Promise<T | null>;
@@ -73,12 +78,18 @@ export interface Env {
   NARDO_PAY_WEBHOOK_SECRET?: string;
   NARDO_PAY_CHECKOUT_URL?: string;
   NARDO_PAY_API_ENDPOINT?: string;
+  NARDO_PAY_VERIFICATION_ENDPOINT?: string;
   NARDOPAY_API_KEY?: string;
   NARDOPAY_MERCHANT_KEY?: string;
   NARDOPAY_SECRET_KEY?: string;
   NARDOPAY_WEBHOOK_SECRET?: string;
   NARDOPAY_CHECKOUT_URL?: string;
   NARDOPAY_API_ENDPOINT?: string;
+  NARDOPAY_VERIFICATION_ENDPOINT?: string;
+
+  VAPID_PUBLIC_KEY?: string;
+  VAPID_PRIVATE_KEY?: string;
+  VAPID_SUBJECT?: string;
 
   CRON_SECRET?: string;
   SITE_URL?: string;
@@ -402,6 +413,7 @@ async function ensureD1Tables(db: D1Database): Promise<void> {
       sizes_json TEXT NOT NULL DEFAULT '["S","M","L","XL"]',
       stock INTEGER NOT NULL DEFAULT 0,
       featured INTEGER NOT NULL DEFAULT 0,
+      active INTEGER NOT NULL DEFAULT 1,
       created_at TEXT NOT NULL,
       updated_at TEXT NOT NULL
     )`,
@@ -451,6 +463,10 @@ async function ensureD1Tables(db: D1Database): Promise<void> {
       owner_receipt_error TEXT,
       status TEXT NOT NULL DEFAULT 'pending',
       inventory_deducted INTEGER NOT NULL DEFAULT 0,
+      inventory_restored INTEGER NOT NULL DEFAULT 0,
+      cancelled_at TEXT,
+      cancelled_by TEXT,
+      cancellation_reason TEXT,
       updated_at TEXT,
       created_at TEXT NOT NULL
     )`,
@@ -506,9 +522,60 @@ async function ensureD1Tables(db: D1Database): Promise<void> {
       notes TEXT,
       created_at TEXT NOT NULL
     )`,
+
+    `CREATE TABLE IF NOT EXISTS notifications (
+      id TEXT PRIMARY KEY,
+      type TEXT NOT NULL,
+      category TEXT NOT NULL,
+      title TEXT NOT NULL,
+      description TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      target_role TEXT NOT NULL DEFAULT 'both',
+      is_read_owner INTEGER NOT NULL DEFAULT 0,
+      is_read_admin INTEGER NOT NULL DEFAULT 0,
+      is_test INTEGER NOT NULL DEFAULT 0,
+      order_id TEXT,
+      order_number TEXT,
+      subscriber_id TEXT,
+      customer_label TEXT,
+      target_section TEXT NOT NULL DEFAULT 'overview',
+      metadata_json TEXT,
+      dedupe_key TEXT UNIQUE
+    )`,
+
+    `CREATE TABLE IF NOT EXISTS order_history (
+      id TEXT PRIMARY KEY,
+      order_id TEXT NOT NULL,
+      order_number TEXT NOT NULL,
+      event_type TEXT NOT NULL,
+      actor_role TEXT NOT NULL,
+      actor_email TEXT,
+      details TEXT NOT NULL,
+      metadata_json TEXT,
+      created_at TEXT NOT NULL
+    )`,
+
+    `CREATE TABLE IF NOT EXISTS push_subscriptions (
+      id TEXT PRIMARY KEY,
+      role TEXT NOT NULL,
+      user_email TEXT NOT NULL,
+      endpoint TEXT NOT NULL UNIQUE,
+      p256dh TEXT NOT NULL,
+      auth TEXT NOT NULL,
+      user_agent TEXT,
+      enabled INTEGER NOT NULL DEFAULT 1,
+      last_error TEXT,
+      last_sent_at TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    )`,
+
+    `CREATE INDEX IF NOT EXISTS idx_notifications_created ON notifications(created_at DESC)`,
+    `CREATE INDEX IF NOT EXISTS idx_order_history_order ON order_history(order_id, created_at DESC)`,
+    `CREATE INDEX IF NOT EXISTS idx_push_subscriptions_role ON push_subscriptions(role, enabled)`,
   ];
 
-  // Create each table separately using prepared statements.
+  // Create each table & index separately using prepared statements.
   for (const sql of createTables) {
     const result = await db.prepare(sql).run();
 
@@ -516,6 +583,17 @@ async function ensureD1Tables(db: D1Database): Promise<void> {
       throw new Error(
         `D1 table creation failed: ${result.error || 'Unknown database error'}`
       );
+    }
+  }
+
+  // Inspect products table before applying additive active column
+  const prodColsRes = await db
+    .prepare('PRAGMA table_info(products)')
+    .all<{ name: string }>();
+  if (prodColsRes.success) {
+    const prodColNames = new Set((prodColsRes.results || []).map((c) => c.name));
+    if (!prodColNames.has('active')) {
+      await db.prepare('ALTER TABLE products ADD COLUMN active INTEGER NOT NULL DEFAULT 1').run();
     }
   }
 
@@ -534,29 +612,23 @@ async function ensureD1Tables(db: D1Database): Promise<void> {
     (colsRes.results || []).map((column) => column.name)
   );
 
-  if (!colNames.has('inventory_deducted')) {
-    const result = await db
-      .prepare(
-        'ALTER TABLE orders ADD COLUMN inventory_deducted INTEGER NOT NULL DEFAULT 0'
-      )
-      .run();
+  const additiveOrderCols: Array<{ name: string; sql: string }> = [
+    { name: 'inventory_deducted', sql: 'ALTER TABLE orders ADD COLUMN inventory_deducted INTEGER NOT NULL DEFAULT 0' },
+    { name: 'updated_at', sql: 'ALTER TABLE orders ADD COLUMN updated_at TEXT' },
+    { name: 'cancelled_at', sql: 'ALTER TABLE orders ADD COLUMN cancelled_at TEXT' },
+    { name: 'cancelled_by', sql: 'ALTER TABLE orders ADD COLUMN cancelled_by TEXT' },
+    { name: 'cancellation_reason', sql: 'ALTER TABLE orders ADD COLUMN cancellation_reason TEXT' },
+    { name: 'inventory_restored', sql: 'ALTER TABLE orders ADD COLUMN inventory_restored INTEGER NOT NULL DEFAULT 0' },
+  ];
 
-    if (!result.success) {
-      throw new Error(
-        `Could not add inventory_deducted: ${result.error || 'Unknown database error'}`
-      );
-    }
-  }
-
-  if (!colNames.has('updated_at')) {
-    const result = await db
-      .prepare('ALTER TABLE orders ADD COLUMN updated_at TEXT')
-      .run();
-
-    if (!result.success) {
-      throw new Error(
-        `Could not add updated_at: ${result.error || 'Unknown database error'}`
-      );
+  for (const col of additiveOrderCols) {
+    if (!colNames.has(col.name)) {
+      const result = await db.prepare(col.sql).run();
+      if (!result.success) {
+        throw new Error(
+          `Could not add ${col.name}: ${result.error || 'Unknown database error'}`
+        );
+      }
     }
   }
 
@@ -611,6 +683,7 @@ function d1RowToProduct(row: Record<string, unknown>) {
     sizes,
     stock: Number(row.stock) || 0,
     featured: Boolean(row.featured),
+    active: row.active === undefined || row.active === null ? true : Boolean(row.active),
     createdAt: String(row.created_at || ''),
   };
 }
@@ -640,9 +713,16 @@ function d1RowToOrder(r: Record<string, unknown>) {
     paymentVerifiedAt: r.payment_verified_at ? String(r.payment_verified_at) : undefined,
     paymentReference: r.payment_reference ? String(r.payment_reference) : undefined,
     customerReceiptStatus: String(r.customer_receipt_status || 'not_sent'),
+    customerReceiptError: r.customer_receipt_error ? String(r.customer_receipt_error) : undefined,
     ownerReceiptStatus: String(r.owner_receipt_status || 'not_sent'),
+    ownerReceiptError: r.owner_receipt_error ? String(r.owner_receipt_error) : undefined,
     status: String(r.status || 'pending'),
     inventoryDeducted: Boolean(r.inventory_deducted),
+    inventoryRestored: Boolean(r.inventory_restored),
+    cancelledAt: r.cancelled_at ? String(r.cancelled_at) : undefined,
+    cancelledBy: r.cancelled_by ? String(r.cancelled_by) : undefined,
+    cancellationReason: r.cancellation_reason ? String(r.cancellation_reason) : undefined,
+    updatedAt: r.updated_at ? String(r.updated_at) : undefined,
     createdAt: String(r.created_at),
   };
 }
@@ -945,12 +1025,425 @@ async function listD1SchedulerState(db: D1Database, env: Env) {
   };
 }
 
+function mapNotificationCategory(type: string): string {
+  switch (type) {
+    case 'order_new':
+    case 'order_confirmed':
+      return 'orders';
+    case 'early_access_request':
+    case 'early_access_approved':
+      return 'early_access';
+    case 'payment_verified':
+    case 'payment_failed':
+      return 'payments';
+    case 'email_failed':
+    case 'early_access_email_failed':
+      return 'email_errors';
+    case 'order_cancelled':
+      return 'cancellations';
+    case 'order_email_sent':
+    case 'early_access_email_sent':
+      return 'orders';
+    default:
+      return 'orders';
+  }
+}
+
+function defaultSectionForType(type: string): string {
+  switch (type) {
+    case 'order_new':
+    case 'order_confirmed':
+    case 'order_cancelled':
+    case 'order_email_sent':
+    case 'payment_verified':
+    case 'payment_failed':
+      return 'orders';
+    case 'early_access_request':
+    case 'early_access_approved':
+    case 'early_access_email_sent':
+    case 'early_access_email_failed':
+      return 'early_access';
+    case 'low_stock':
+      return 'products';
+    case 'email_failed':
+      return 'orders';
+    default:
+      return 'overview';
+  }
+}
+
+function d1RowToNotification(r: Record<string, unknown>, role: 'owner' | 'admin') {
+  const isRead = role === 'owner' ? Boolean(r.is_read_owner) : Boolean(r.is_read_admin);
+  return {
+    id: String(r.id),
+    type: String(r.type),
+    category: String(r.category || mapNotificationCategory(String(r.type || ''))),
+    title: String(r.title),
+    description: String(r.description),
+    createdAt: String(r.created_at),
+    read: isRead,
+    isTest: Boolean(r.is_test),
+    targetRole: String(r.target_role || 'both'),
+    orderId: r.order_id ? String(r.order_id) : undefined,
+    orderNumber: r.order_number ? String(r.order_number) : undefined,
+    subscriberId: r.subscriber_id ? String(r.subscriber_id) : undefined,
+    customerLabel: r.customer_label ? String(r.customer_label) : undefined,
+    targetSection: String(r.target_section || 'overview'),
+    metadata: safeJsonParse<Record<string, unknown> | undefined>(r.metadata_json, undefined),
+  };
+}
+
+async function listD1NotificationsForRole(
+  db: D1Database,
+  role: 'owner' | 'admin',
+  category?: string | null
+) {
+  const rows = await db
+    .prepare(
+      `SELECT * FROM notifications
+       WHERE target_role IN ('both', ?)
+       ORDER BY created_at DESC
+       LIMIT 150`
+    )
+    .bind(role)
+    .all<Record<string, unknown>>();
+  let mapped = (rows.results || []).map((r) => d1RowToNotification(r, role));
+  if (category && category !== 'all') {
+    mapped = mapped.filter((n) => n.category === category);
+  }
+  return mapped;
+}
+
+async function dispatchWebPushToStaff(
+  db: D1Database,
+  env: Env,
+  targetRole: 'both' | 'owner' | 'admin',
+  payload: WebPushPayload,
+  specificSubscriptionId?: string
+): Promise<{ sentCount: number; failedCount: number; removedCount: number; errors: string[] }> {
+  const publicKey = (env.VAPID_PUBLIC_KEY || '').trim();
+  const privateKey = (env.VAPID_PRIVATE_KEY || '').trim();
+  if (!publicKey || !privateKey) {
+    return { sentCount: 0, failedCount: 0, removedCount: 0, errors: ['VAPID keys not configured.'] };
+  }
+  const subject = (env.VAPID_SUBJECT || 'mailto:crescentclub012@gmail.com').trim();
+
+  const subsRes = specificSubscriptionId
+    ? await db
+        .prepare('SELECT * FROM push_subscriptions WHERE id = ? AND enabled = 1')
+        .bind(specificSubscriptionId)
+        .all<Record<string, unknown>>()
+    : targetRole === 'both'
+    ? await db
+        .prepare('SELECT * FROM push_subscriptions WHERE enabled = 1')
+        .all<Record<string, unknown>>()
+    : await db
+        .prepare('SELECT * FROM push_subscriptions WHERE enabled = 1 AND role = ?')
+        .bind(targetRole)
+        .all<Record<string, unknown>>();
+
+  const rows = subsRes.results || [];
+  let sentCount = 0;
+  let failedCount = 0;
+  let removedCount = 0;
+  const errors: string[] = [];
+  const now = new Date().toISOString();
+
+  await Promise.allSettled(
+    rows.map(async (sub) => {
+      const subId = String(sub.id);
+      const res = await sendWebPushNotification(
+        {
+          endpoint: String(sub.endpoint),
+          p256dh: String(sub.p256dh),
+          auth: String(sub.auth),
+        },
+        payload,
+        { publicKey, privateKey, subject }
+      );
+      if (res.ok) {
+        sentCount += 1;
+        await db
+          .prepare('UPDATE push_subscriptions SET last_sent_at = ?, last_error = NULL, updated_at = ? WHERE id = ?')
+          .bind(now, now, subId)
+          .run();
+      } else {
+        failedCount += 1;
+        if (res.error) errors.push(res.error);
+        if (res.expired) {
+          removedCount += 1;
+          await db
+            .prepare('DELETE FROM push_subscriptions WHERE id = ?')
+            .bind(subId)
+            .run();
+        } else {
+          await db
+            .prepare('UPDATE push_subscriptions SET last_error = ?, updated_at = ? WHERE id = ?')
+            .bind(res.error || 'Push failed', now, subId)
+            .run();
+        }
+      }
+    })
+  );
+
+  return { sentCount, failedCount, removedCount, errors };
+}
+
+async function createD1Notification(
+  db: D1Database,
+  env: Env,
+  input: {
+    type: string;
+    category?: string;
+    title: string;
+    description: string;
+    targetRole?: 'both' | 'owner' | 'admin';
+    isTest?: boolean;
+    orderId?: string;
+    orderNumber?: string;
+    subscriberId?: string;
+    customerLabel?: string;
+    targetSection?: string;
+    metadata?: Record<string, unknown>;
+    dedupeKey?: string;
+    pushUrl?: string;
+  },
+  waitUntil?: (promise: Promise<unknown>) => void
+) {
+  const id = `notif-${Date.now()}-${Math.floor(100 + Math.random() * 899)}`;
+  const now = new Date().toISOString();
+  const targetRole = input.targetRole || 'both';
+  const category = input.category || mapNotificationCategory(input.type);
+  const targetSection = input.targetSection || defaultSectionForType(input.type);
+
+  const insertRes = await db
+    .prepare(
+      `INSERT INTO notifications (
+        id, type, category, title, description, created_at, target_role,
+        is_read_owner, is_read_admin, is_test, order_id, order_number,
+        subscriber_id, customer_label, target_section, metadata_json, dedupe_key
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, 0, 0, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(dedupe_key) DO NOTHING`
+    )
+    .bind(
+      id,
+      input.type,
+      category,
+      input.title.trim(),
+      input.description.trim(),
+      now,
+      targetRole,
+      input.isTest ? 1 : 0,
+      input.orderId || null,
+      input.orderNumber || null,
+      input.subscriberId || null,
+      input.customerLabel || null,
+      targetSection,
+      input.metadata ? JSON.stringify(input.metadata) : null,
+      input.dedupeKey || null
+    )
+    .run();
+
+  if ((insertRes.meta?.changes || 0) === 0 && input.dedupeKey) {
+    return null;
+  }
+
+  const pushUrl =
+    input.pushUrl ||
+    (input.orderId || input.orderNumber
+      ? `/owner?tab=orders&order=${encodeURIComponent(input.orderNumber || input.orderId || '')}`
+      : `/owner?tab=${encodeURIComponent(targetSection)}`);
+
+  const unreadRow = await db
+    .prepare('SELECT COUNT(*) as cnt FROM notifications WHERE is_read_owner = 0')
+    .first<{ cnt: number }>();
+
+  const pushPromise = dispatchWebPushToStaff(db, env, targetRole, {
+    title: input.title,
+    body: input.description,
+    url: pushUrl,
+    tag: input.dedupeKey || id,
+    notificationId: id,
+    orderNumber: input.orderNumber,
+    type: input.type,
+    badgeCount: Number(unreadRow?.cnt || 1),
+  }).catch(() => {});
+
+  if (waitUntil) {
+    waitUntil(pushPromise);
+  } else {
+    await pushPromise;
+  }
+
+  return id;
+}
+
+async function appendD1OrderHistory(
+  db: D1Database,
+  entry: {
+    orderId: string;
+    orderNumber: string;
+    eventType: string;
+    actorRole: string;
+    actorEmail?: string;
+    details: string;
+    metadata?: Record<string, unknown>;
+  }
+) {
+  const id = `oh-${Date.now()}-${Math.floor(100 + Math.random() * 899)}`;
+  await db
+    .prepare(
+      `INSERT INTO order_history (
+        id, order_id, order_number, event_type, actor_role, actor_email, details, metadata_json, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    )
+    .bind(
+      id,
+      entry.orderId,
+      entry.orderNumber,
+      entry.eventType,
+      entry.actorRole,
+      entry.actorEmail || null,
+      entry.details,
+      entry.metadata ? JSON.stringify(entry.metadata) : null,
+      new Date().toISOString()
+    )
+    .run();
+}
+
+async function cancelD1OrderAtomically(
+  db: D1Database,
+  env: Env,
+  orderIdOrNumber: string,
+  actor: { role: 'owner' | 'admin'; email: string },
+  reason: string,
+  waitUntil?: (promise: Promise<unknown>) => void
+) {
+  const existingRow = await db
+    .prepare('SELECT * FROM orders WHERE id = ? OR order_number = ?')
+    .bind(orderIdOrNumber, orderIdOrNumber)
+    .first<Record<string, unknown>>();
+
+  if (!existingRow) {
+    return { found: false as const, inventoryRestoredNow: false, order: null };
+  }
+
+  const orderId = String(existingRow.id);
+  const orderNumber = String(existingRow.order_number);
+  if (String(existingRow.status) === 'cancelled') {
+    return {
+      found: true as const,
+      alreadyCancelled: true,
+      inventoryRestoredNow: false,
+      order: d1RowToOrder(existingRow),
+    };
+  }
+
+  const now = new Date().toISOString();
+  const cleanReason = reason.trim() || `Cancelled by ${actor.role}`;
+
+  await db
+    .prepare(
+      `UPDATE orders
+       SET status = 'cancelled',
+           cancelled_at = ?,
+           cancelled_by = ?,
+           cancellation_reason = ?,
+           updated_at = ?
+       WHERE id = ?`
+    )
+    .bind(now, actor.email || actor.role, cleanReason, now, orderId)
+    .run();
+
+  // Atomically restore product stock exactly ONCE only if inventory_deducted = 1 AND inventory_restored = 0
+  let inventoryRestoredNow = false;
+  const restoreClaim = await db
+    .prepare(
+      `UPDATE orders
+       SET inventory_restored = 1, updated_at = ?
+       WHERE id = ? AND inventory_deducted = 1 AND inventory_restored = 0`
+    )
+    .bind(now, orderId)
+    .run();
+
+  if ((restoreClaim.meta?.changes || 0) === 1) {
+    inventoryRestoredNow = true;
+    const items = safeJsonParse<Array<{ productId?: string; id?: string; quantity?: number }>>(
+      existingRow.items_json,
+      []
+    );
+    for (const item of items) {
+      const pid = String(item.productId || item.id || '').trim();
+      const qty = Math.max(0, Math.floor(Number(item.quantity) || 0));
+      if (pid && qty > 0) {
+        await db
+          .prepare('UPDATE products SET stock = stock + ?, updated_at = ? WHERE id = ?')
+          .bind(qty, now, pid)
+          .run();
+      }
+    }
+    await appendD1OrderHistory(db, {
+      orderId,
+      orderNumber,
+      eventType: 'inventory_restored',
+      actorRole: actor.role,
+      actorEmail: actor.email,
+      details: `Restored stock automatically upon cancellation (${items.length} line item(s)).`,
+    });
+  }
+
+  await appendD1OrderHistory(db, {
+    orderId,
+    orderNumber,
+    eventType: 'order_cancelled',
+    actorRole: actor.role,
+    actorEmail: actor.email,
+    details: cleanReason,
+    metadata: {
+      paymentStatusPreserved: String(existingRow.payment_status),
+      inventoryRestoredNow,
+    },
+  });
+
+  await createD1Notification(
+    db,
+    env,
+    {
+      type: 'order_cancelled',
+      category: 'cancellations',
+      title: `Order Cancelled — ${orderNumber}`,
+      description: `${String(existingRow.customer_name || 'Customer')} • ${cleanReason}${
+        inventoryRestoredNow ? ' • Stock restored.' : ''
+      }`,
+      orderId,
+      orderNumber,
+      customerLabel: String(existingRow.customer_name || ''),
+      targetSection: 'orders',
+      dedupeKey: `order_cancelled:${orderNumber}:${now.slice(0, 16)}`,
+    },
+    waitUntil
+  );
+
+  const updatedRow = await db
+    .prepare('SELECT * FROM orders WHERE id = ?')
+    .bind(orderId)
+    .first<Record<string, unknown>>();
+
+  return {
+    found: true as const,
+    alreadyCancelled: false,
+    inventoryRestoredNow,
+    order: updatedRow ? d1RowToOrder(updatedRow) : null,
+  };
+}
+
 export async function onRequest(context: {
   request: Request;
   env: Env;
   params: { path?: string[] };
+  waitUntil?: (promise: Promise<unknown>) => void;
 }): Promise<Response> {
-  const { request, env } = context;
+  const { request, env, waitUntil } = context;
   allowedOriginsByRequest.set(request, parseAllowedOrigins(env));
   const url = new URL(request.url);
   const path = url.pathname.replace(/\/$/, '') || '/';
@@ -1181,6 +1674,9 @@ export async function onRequest(context: {
         'SELECT * FROM products ORDER BY featured DESC, created_at DESC'
       ).all<Record<string, unknown>>();
       const allProducts = (productRows.results || []).map(d1RowToProduct);
+      const visibleProducts = staffAuth
+        ? allProducts
+        : allProducts.filter((p) => p.active !== false);
 
       let accessPasswords: Array<Record<string, unknown>> = [];
       if (staffAuth) {
@@ -1213,7 +1709,7 @@ export async function onRequest(context: {
         productsRedacted: redactProducts,
         settings,
         integrations,
-        products: redactProducts ? [] : allProducts,
+        products: redactProducts ? [] : visibleProducts,
         accessPasswords,
       });
     } catch (err) {
@@ -1292,13 +1788,13 @@ export async function onRequest(context: {
           env.DB.prepare(
             `INSERT INTO products (
               id, title, category, description, image_url, back_image_url, gallery_json,
-              price, on_sale, old_price, sale_price, sizes_json, stock, featured, created_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+              price, on_sale, old_price, sale_price, sizes_json, stock, featured, active, created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(id) DO UPDATE SET
               title = excluded.title, category = excluded.category, description = excluded.description,
               image_url = excluded.image_url, back_image_url = excluded.back_image_url, gallery_json = excluded.gallery_json,
               price = excluded.price, on_sale = excluded.on_sale, old_price = excluded.old_price, sale_price = excluded.sale_price,
-              sizes_json = excluded.sizes_json, stock = excluded.stock, featured = excluded.featured, updated_at = excluded.updated_at`
+              sizes_json = excluded.sizes_json, stock = excluded.stock, featured = excluded.featured, active = excluded.active, updated_at = excluded.updated_at`
           ).bind(
             String(p.id),
             String(p.title).trim(),
@@ -1314,6 +1810,7 @@ export async function onRequest(context: {
             JSON.stringify(sizes),
             Math.max(0, Math.floor(Number(p.stock) || 0)),
             p.featured ? 1 : 0,
+            p.active !== false ? 1 : 0,
             String(p.createdAt || now),
             now
           )
@@ -1389,6 +1886,7 @@ export async function onRequest(context: {
 
     const now = new Date().toISOString();
     const stmts: D1PreparedStatement[] = [];
+    const lowStockList: Array<{ id: string; title: string; stock: number }> = [];
 
     for (const p of products) {
       const pid = String(p.id || '').trim();
@@ -1399,18 +1897,24 @@ export async function onRequest(context: {
         : [];
       const imgUrl = String(p.imageUrl || '').trim() || gallery[0] || '';
       const sizes = Array.isArray(p.sizes) && p.sizes.length > 0 ? p.sizes : ['S', 'M', 'L', 'XL'];
+      const cleanStock = Math.max(0, Math.floor(Number(p.stock) || 0));
+      const isActive = p.active !== false ? 1 : 0;
+
+      if (isActive && cleanStock <= 3) {
+        lowStockList.push({ id: pid, title, stock: cleanStock });
+      }
 
       stmts.push(
         env.DB.prepare(
           `INSERT INTO products (
             id, title, category, description, image_url, back_image_url, gallery_json,
-            price, on_sale, old_price, sale_price, sizes_json, stock, featured, created_at, updated_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            price, on_sale, old_price, sale_price, sizes_json, stock, featured, active, created_at, updated_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
           ON CONFLICT(id) DO UPDATE SET
             title = excluded.title, category = excluded.category, description = excluded.description,
             image_url = excluded.image_url, back_image_url = excluded.back_image_url, gallery_json = excluded.gallery_json,
             price = excluded.price, on_sale = excluded.on_sale, old_price = excluded.old_price, sale_price = excluded.sale_price,
-            sizes_json = excluded.sizes_json, stock = excluded.stock, featured = excluded.featured, updated_at = excluded.updated_at`
+            sizes_json = excluded.sizes_json, stock = excluded.stock, featured = excluded.featured, active = excluded.active, updated_at = excluded.updated_at`
         ).bind(
           pid,
           title,
@@ -1424,8 +1928,9 @@ export async function onRequest(context: {
           Math.max(0, Number(p.oldPrice) || 0),
           Math.max(0, Number(p.salePrice) || 0),
           JSON.stringify(sizes),
-          Math.max(0, Math.floor(Number(p.stock) || 0)),
+          cleanStock,
           p.featured ? 1 : 0,
+          isActive,
           String(p.createdAt || now),
           now
         )
@@ -1436,6 +1941,22 @@ export async function onRequest(context: {
       await env.DB.batch(stmts);
     }
     await markD1CatalogInitialized(env.DB);
+    if (lowStockList.length === 1) {
+      const ls = lowStockList[0];
+      await createD1Notification(
+        env.DB,
+        env,
+        {
+          type: 'low_stock',
+          category: 'orders',
+          title: ls.stock === 0 ? `Out of Stock — ${ls.title}` : `Low Stock (${ls.stock} left) — ${ls.title}`,
+          description: `${ls.title} currently has ${ls.stock} unit(s) remaining in D1 inventory.`,
+          targetSection: 'products',
+          dedupeKey: `low_stock:${ls.id}:${ls.stock}`,
+        },
+        waitUntil
+      );
+    }
     return jsonResponse(request, { ok: true, savedCount: stmts.length });
   }
 
@@ -1601,6 +2122,34 @@ export async function onRequest(context: {
       .bind(id)
       .first<Record<string, unknown>>();
 
+    await appendD1OrderHistory(env.DB, {
+      orderId: id,
+      orderNumber,
+      eventType: 'order_created',
+      actorRole: 'customer',
+      actorEmail: body.customerEmail ? String(body.customerEmail).trim() : undefined,
+      details: `${customerName} placed ${paymentMethod === 'nardo_pay' ? 'NardoPay' : 'WhatsApp'} order for ${total} ${currency} (${verifiedItems.length} item(s)).`,
+    });
+
+    await createD1Notification(
+      env.DB,
+      env,
+      {
+        type: 'order_new',
+        category: 'orders',
+        title: `New Order — ${orderNumber}`,
+        description: `${customerName} • ${total} ${currency} • ${
+          paymentMethod === 'nardo_pay' ? 'NardoPay Pending' : 'WhatsApp Order'
+        }`,
+        orderId: id,
+        orderNumber,
+        customerLabel: customerName,
+        targetSection: 'orders',
+        dedupeKey: `order_new:${orderNumber}`,
+      },
+      waitUntil
+    );
+
     return jsonResponse(request, {
       ok: true,
       id,
@@ -1624,6 +2173,122 @@ export async function onRequest(context: {
     return jsonResponse(request, { orders: (rows.results || []).map(d1RowToOrder) });
   }
 
+  if (path.startsWith('/api/club/admin/orders/') && path.endsWith('/history') && method === 'GET') {
+    const staffAuth = await extractAuth(request, ['admin', 'owner'], secret);
+    if (!staffAuth) return jsonResponse(request, { error: 'Authentication required.' }, 401);
+    if (!env.DB) return jsonResponse(request, { history: [] });
+
+    const orderId = decodeURIComponent(
+      path.replace('/api/club/admin/orders/', '').replace('/history', '').trim()
+    );
+    const rows = await env.DB.prepare(
+      `SELECT * FROM order_history
+       WHERE order_id = ? OR order_number = ?
+       ORDER BY created_at DESC`
+    )
+      .bind(orderId, orderId)
+      .all<Record<string, unknown>>();
+
+    const history = (rows.results || []).map((r) => ({
+      id: String(r.id),
+      orderId: String(r.order_id),
+      orderNumber: String(r.order_number),
+      eventType: String(r.event_type),
+      actorRole: String(r.actor_role),
+      actorEmail: r.actor_email ? String(r.actor_email) : undefined,
+      details: String(r.details),
+      metadata: safeJsonParse<Record<string, unknown> | undefined>(r.metadata_json, undefined),
+      createdAt: String(r.created_at),
+    }));
+    return jsonResponse(request, { history });
+  }
+
+  if (path.startsWith('/api/club/admin/orders/') && path.endsWith('/confirm') && method === 'POST') {
+    const staffAuth = await extractAuth(request, ['admin', 'owner'], secret);
+    if (!staffAuth) return jsonResponse(request, { error: 'Authentication required.' }, 401);
+    if (!env.DB) return jsonResponse(request, { error: 'Cloudflare D1 binding DB is not bound.' }, 503);
+
+    const orderId = decodeURIComponent(
+      path.replace('/api/club/admin/orders/', '').replace('/confirm', '').trim()
+    );
+    const existingRow = await env.DB.prepare('SELECT * FROM orders WHERE id = ? OR order_number = ?')
+      .bind(orderId, orderId)
+      .first<Record<string, unknown>>();
+    if (!existingRow) {
+      return jsonResponse(request, { error: 'Order not found.' }, 404);
+    }
+    if (String(existingRow.status) === 'cancelled') {
+      return jsonResponse(request, { error: 'Cancelled orders cannot be confirmed.' }, 400);
+    }
+
+    const now = new Date().toISOString();
+    await env.DB.prepare('UPDATE orders SET status = ?, updated_at = ? WHERE id = ?')
+      .bind('confirmed', now, String(existingRow.id))
+      .run();
+
+    await appendD1OrderHistory(env.DB, {
+      orderId: String(existingRow.id),
+      orderNumber: String(existingRow.order_number),
+      eventType: 'order_confirmed',
+      actorRole: staffAuth.role,
+      actorEmail: staffAuth.email,
+      details: `Order confirmed for fulfillment by ${staffAuth.email || staffAuth.role}.`,
+    });
+
+    await createD1Notification(
+      env.DB,
+      env,
+      {
+        type: 'order_confirmed',
+        category: 'orders',
+        title: `Order Confirmed — ${String(existingRow.order_number)}`,
+        description: `${String(existingRow.customer_name || 'Customer')} • Confirmed by ${staffAuth.role}.`,
+        orderId: String(existingRow.id),
+        orderNumber: String(existingRow.order_number),
+        customerLabel: String(existingRow.customer_name || ''),
+        targetSection: 'orders',
+        dedupeKey: `order_confirmed:${String(existingRow.order_number)}:${now.slice(0, 16)}`,
+      },
+      waitUntil
+    );
+
+    const updatedRow = await env.DB.prepare('SELECT * FROM orders WHERE id = ?')
+      .bind(String(existingRow.id))
+      .first<Record<string, unknown>>();
+    return jsonResponse(request, {
+      ok: true,
+      order: updatedRow ? d1RowToOrder(updatedRow) : null,
+    });
+  }
+
+  if (path.startsWith('/api/club/admin/orders/') && path.endsWith('/cancel') && method === 'POST') {
+    const staffAuth = await extractAuth(request, ['admin', 'owner'], secret);
+    if (!staffAuth) return jsonResponse(request, { error: 'Authentication required.' }, 401);
+    if (!env.DB) return jsonResponse(request, { error: 'Cloudflare D1 binding DB is not bound.' }, 503);
+
+    const orderId = decodeURIComponent(
+      path.replace('/api/club/admin/orders/', '').replace('/cancel', '').trim()
+    );
+    const body = (await request.json().catch(() => ({}))) as { reason?: string };
+    const result = await cancelD1OrderAtomically(
+      env.DB,
+      env,
+      orderId,
+      { role: staffAuth.role === 'owner' ? 'owner' : 'admin', email: staffAuth.email },
+      String(body.reason || ''),
+      waitUntil
+    );
+    if (!result.found) {
+      return jsonResponse(request, { error: 'Order not found.' }, 404);
+    }
+    return jsonResponse(request, {
+      ok: true,
+      order: result.order,
+      inventoryRestoredNow: result.inventoryRestoredNow,
+      alreadyCancelled: Boolean(result.alreadyCancelled),
+    });
+  }
+
   if (path.startsWith('/api/club/admin/orders/') && method === 'PATCH') {
     const staffAuth = await extractAuth(request, ['admin', 'owner'], secret);
     if (!staffAuth) {
@@ -1633,20 +2298,68 @@ export async function onRequest(context: {
       return jsonResponse(request, { error: 'Cloudflare D1 binding DB is not bound.' }, 503);
     }
     const orderId = decodeURIComponent(path.replace('/api/club/admin/orders/', '').trim());
-    const body = (await request.json().catch(() => ({}))) as { status?: string };
-    const allowed = new Set(['pending', 'paid', 'confirmed', 'shipped', 'delivered']);
+    const body = (await request.json().catch(() => ({}))) as { status?: string; reason?: string };
+    const allowed = new Set([
+      'pending',
+      'paid',
+      'confirmed',
+      'shipped',
+      'delivered',
+      'completed',
+      'cancelled',
+    ]);
     if (!body.status || !allowed.has(body.status)) {
       return jsonResponse(request, { error: 'Valid order status is required.' }, 400);
     }
-    const existing = await env.DB.prepare('SELECT id FROM orders WHERE id = ? OR order_number = ?')
+
+    if (body.status === 'cancelled') {
+      const cancelRes = await cancelD1OrderAtomically(
+        env.DB,
+        env,
+        orderId,
+        { role: staffAuth.role === 'owner' ? 'owner' : 'admin', email: staffAuth.email },
+        String(body.reason || ''),
+        waitUntil
+      );
+      if (!cancelRes.found) {
+        return jsonResponse(request, { error: 'Order not found.' }, 404);
+      }
+      return jsonResponse(request, {
+        ok: true,
+        order: cancelRes.order,
+        inventoryRestoredNow: cancelRes.inventoryRestoredNow,
+      });
+    }
+
+    const existing = await env.DB.prepare(
+      'SELECT id, order_number, status FROM orders WHERE id = ? OR order_number = ?'
+    )
       .bind(orderId, orderId)
-      .first<{ id: string }>();
+      .first<{ id: string; order_number: string; status: string }>();
     if (!existing) {
       return jsonResponse(request, { error: 'Order not found.' }, 404);
     }
+    if (existing.status === 'cancelled') {
+      return jsonResponse(
+        request,
+        { error: 'Cancelled orders cannot be transitioned back to active fulfillment.' },
+        400
+      );
+    }
+
     await env.DB.prepare('UPDATE orders SET status = ?, updated_at = ? WHERE id = ?')
       .bind(body.status, new Date().toISOString(), existing.id)
       .run();
+
+    await appendD1OrderHistory(env.DB, {
+      orderId: existing.id,
+      orderNumber: existing.order_number,
+      eventType: 'status_updated',
+      actorRole: staffAuth.role,
+      actorEmail: staffAuth.email,
+      details: `Order status changed from ${existing.status} to ${body.status}.`,
+    });
+
     const updatedRow = await env.DB.prepare('SELECT * FROM orders WHERE id = ?')
       .bind(existing.id)
       .first<Record<string, unknown>>();
@@ -1690,6 +2403,22 @@ export async function onRequest(context: {
         now
       )
       .run();
+
+    await createD1Notification(
+      env.DB,
+      env,
+      {
+        type: 'early_access_request',
+        category: 'early_access',
+        title: 'New Early Access Request',
+        description: `${contact} (${body.countryName ? String(body.countryName) : type.toUpperCase()}) requested Early Access.`,
+        subscriberId: id,
+        customerLabel: contact,
+        targetSection: 'early_access',
+        dedupeKey: `ea_req:${contact}:${now.slice(0, 13)}`,
+      },
+      waitUntil
+    );
 
     return jsonResponse(request, { ok: true, id });
   }
@@ -1738,15 +2467,31 @@ export async function onRequest(context: {
       emailStatus?: string;
       resendMessage?: string;
     };
-    const existing = await env.DB.prepare('SELECT id FROM subscribers WHERE id = ?')
+    const existing = await env.DB.prepare('SELECT id, contact, status FROM subscribers WHERE id = ?')
       .bind(subId)
-      .first<{ id: string }>();
+      .first<{ id: string; contact: string; status: string }>();
     if (!existing) return jsonResponse(request, { error: 'Subscriber not found.' }, 404);
 
     if (body.status && ['pending', 'approved', 'rejected'].includes(body.status)) {
       await env.DB.prepare('UPDATE subscribers SET status = ? WHERE id = ?')
         .bind(body.status, subId)
         .run();
+      if (body.status === 'approved' && existing.status !== 'approved') {
+        await createD1Notification(
+          env.DB,
+          env,
+          {
+            type: 'early_access_approved',
+            category: 'early_access',
+            title: 'Early Access Approved',
+            description: `${existing.contact} approved by ${staffAuth.role}.`,
+            subscriberId: subId,
+            customerLabel: existing.contact,
+            targetSection: 'early_access',
+          },
+          waitUntil
+        );
+      }
     }
     if (body.codeSent !== undefined || body.emailStatus !== undefined || body.sentCode !== undefined) {
       await env.DB.prepare(
@@ -1767,6 +2512,38 @@ export async function onRequest(context: {
           subId
         )
         .run();
+
+      if (body.emailStatus === 'sent') {
+        await createD1Notification(
+          env.DB,
+          env,
+          {
+            type: 'early_access_email_sent',
+            category: 'early_access',
+            title: 'Early Access Email Sent',
+            description: `Passcode ${body.sentCode || ''} delivered to ${existing.contact}.`,
+            subscriberId: subId,
+            customerLabel: existing.contact,
+            targetSection: 'early_access',
+          },
+          waitUntil
+        );
+      } else if (body.emailStatus === 'failed') {
+        await createD1Notification(
+          env.DB,
+          env,
+          {
+            type: 'early_access_email_failed',
+            category: 'email_errors',
+            title: 'Early Access Email Failed',
+            description: `Failed sending code to ${existing.contact}: ${body.resendMessage || 'Resend error'}`,
+            subscriberId: subId,
+            customerLabel: existing.contact,
+            targetSection: 'early_access',
+          },
+          waitUntil
+        );
+      }
     }
     return jsonResponse(request, { ok: true, id: subId });
   }
@@ -2576,6 +3353,8 @@ export async function onRequest(context: {
       hasAdminPassword: Boolean(envAdminPass),
       hasOwnerPassword: Boolean(envOwnerPass),
       hasCronSecret: Boolean((env.CRON_SECRET || '').trim()),
+      hasVapidKeys: Boolean((env.VAPID_PUBLIC_KEY || '').trim() && (env.VAPID_PRIVATE_KEY || '').trim()),
+      vapidPublicKey: (env.VAPID_PUBLIC_KEY || '').trim(),
       smsProviderConfigured: false,
     });
   }
@@ -2606,6 +3385,10 @@ export async function onRequest(context: {
       subject?: string;
       html?: string;
       text?: string;
+      orderId?: string;
+      orderNumber?: string;
+      receiptTarget?: 'customer' | 'owner';
+      purpose?: 'order_receipt' | 'early_access' | 'general';
     };
     if (!isValidEmail(body.to)) {
       return jsonResponse(request, { sent: false, error: 'Valid recipient email is required.' }, 400);
@@ -2613,6 +3396,23 @@ export async function onRequest(context: {
 
     const resendKey = (env.RESEND_API_KEY || '').trim();
     if (!resendKey) {
+      if (env.DB) {
+        const failMsg = 'RESEND_API_KEY is not configured in Cloudflare environment.';
+        await createD1Notification(
+          env.DB,
+          env,
+          {
+            type: body.purpose === 'early_access' ? 'early_access_email_failed' : 'email_failed',
+            category: 'email_errors',
+            title: 'Email Dispatch Not Sent (Missing Key)',
+            description: `To ${body.to}: ${failMsg}`,
+            orderId: body.orderId,
+            orderNumber: body.orderNumber,
+            targetSection: body.purpose === 'early_access' ? 'early_access' : 'orders',
+          },
+          waitUntil
+        );
+      }
       return jsonResponse(request, {
         sent: false,
         reason: 'RESEND_API_KEY is not configured in Cloudflare environment.',
@@ -2640,17 +3440,104 @@ export async function onRequest(context: {
       });
       const resendData = (await res.json().catch(() => ({}))) as { id?: string; message?: string };
       if (!res.ok) {
+        const errMsg = resendData.message || `Resend returned ${res.status}`;
+        if (env.DB) {
+          if (body.orderId && (body.receiptTarget === 'customer' || body.receiptTarget === 'owner')) {
+            const col =
+              body.receiptTarget === 'owner'
+                ? 'owner_receipt_status = ?, owner_receipt_error = ?'
+                : 'customer_receipt_status = ?, customer_receipt_error = ?';
+            await env.DB.prepare(`UPDATE orders SET ${col}, updated_at = ? WHERE id = ?`)
+              .bind('failed', errMsg, new Date().toISOString(), body.orderId)
+              .run();
+            await appendD1OrderHistory(env.DB, {
+              orderId: body.orderId,
+              orderNumber: body.orderNumber || body.orderId,
+              eventType: 'email_failed',
+              actorRole: staffAuth.role,
+              actorEmail: staffAuth.email,
+              details: `${body.receiptTarget} receipt email failed: ${errMsg}`,
+            });
+          }
+          await createD1Notification(
+            env.DB,
+            env,
+            {
+              type: body.purpose === 'early_access' ? 'early_access_email_failed' : 'email_failed',
+              category: 'email_errors',
+              title: `Email Failed (${body.orderNumber || body.to})`,
+              description: errMsg,
+              orderId: body.orderId,
+              orderNumber: body.orderNumber,
+              targetSection: body.purpose === 'early_access' ? 'early_access' : 'orders',
+            },
+            waitUntil
+          );
+        }
         return jsonResponse(
           request,
-          { sent: false, error: resendData.message || `Resend returned ${res.status}` },
+          { sent: false, error: errMsg },
           502
         );
       }
+
+      if (env.DB) {
+        if (body.orderId && (body.receiptTarget === 'customer' || body.receiptTarget === 'owner')) {
+          const col =
+            body.receiptTarget === 'owner'
+              ? 'owner_receipt_status = ?, owner_receipt_error = NULL'
+              : 'customer_receipt_status = ?, customer_receipt_error = NULL';
+          await env.DB.prepare(`UPDATE orders SET ${col}, updated_at = ? WHERE id = ?`)
+            .bind('sent', new Date().toISOString(), body.orderId)
+            .run();
+          await appendD1OrderHistory(env.DB, {
+            orderId: body.orderId,
+            orderNumber: body.orderNumber || body.orderId,
+            eventType: 'email_sent',
+            actorRole: staffAuth.role,
+            actorEmail: staffAuth.email,
+            details: `${body.receiptTarget} receipt email sent to ${body.to.trim()} (${resendData.id || 'OK'}).`,
+          });
+        }
+        if (body.purpose === 'order_receipt' || body.orderId) {
+          await createD1Notification(
+            env.DB,
+            env,
+            {
+              type: 'order_email_sent',
+              category: 'orders',
+              title: `Order Email Sent — ${body.orderNumber || body.to.trim()}`,
+              description: `Receipt delivered to ${body.to.trim()} via Resend.`,
+              orderId: body.orderId,
+              orderNumber: body.orderNumber,
+              targetSection: 'orders',
+            },
+            waitUntil
+          );
+        }
+      }
       return jsonResponse(request, { sent: true, id: resendData.id || '' });
     } catch (err) {
+      const errMsg = err instanceof Error ? err.message : 'Failed to reach Resend API.';
+      if (env.DB) {
+        await createD1Notification(
+          env.DB,
+          env,
+          {
+            type: body.purpose === 'early_access' ? 'early_access_email_failed' : 'email_failed',
+            category: 'email_errors',
+            title: 'Email Dispatch Error',
+            description: `To ${body.to}: ${errMsg}`,
+            orderId: body.orderId,
+            orderNumber: body.orderNumber,
+            targetSection: body.purpose === 'early_access' ? 'early_access' : 'orders',
+          },
+          waitUntil
+        );
+      }
       return jsonResponse(
         request,
-        { sent: false, error: err instanceof Error ? err.message : 'Failed to reach Resend API.' },
+        { sent: false, error: errMsg },
         502
       );
     }
@@ -2787,6 +3674,7 @@ export async function onRequest(context: {
     const ref = String(body.transactionRef || body.transaction_id || `VERIFIED-${orderNumber}`);
     const verifiedAt = new Date().toISOString();
     let inventoryDeductedNow = false;
+    let verificationMode = webhookVerified ? 'provider_webhook_hmac' : 'provider_api_verified';
 
     if (env.DB) {
       const orderRow = await env.DB.prepare('SELECT * FROM orders WHERE order_number = ?')
@@ -2801,11 +3689,106 @@ export async function onRequest(context: {
         await env.DB.prepare('UPDATE orders SET payment_status = ?, updated_at = ? WHERE id = ?')
           .bind('failed', verifiedAt, String(orderRow.id))
           .run();
+        await appendD1OrderHistory(env.DB, {
+          orderId: String(orderRow.id),
+          orderNumber,
+          eventType: 'payment_failed',
+          actorRole: 'nardopay_webhook',
+          details: `NardoPay reported payment ${webhookStatus}.`,
+        });
+        await createD1Notification(
+          env.DB,
+          env,
+          {
+            type: 'payment_failed',
+            category: 'payments',
+            title: `Payment Failed — ${orderNumber}`,
+            description: `${String(orderRow.customer_name || 'Customer')} • NardoPay status: ${webhookStatus}.`,
+            orderId: String(orderRow.id),
+            orderNumber,
+            targetSection: 'orders',
+          },
+          waitUntil
+        );
         return jsonResponse(request, {
           verified: false,
           status: 'failed',
           orderNumber,
         });
+      }
+
+      if (!webhookVerified && String(orderRow.payment_status) === 'verified_paid') {
+        return jsonResponse(request, {
+          verified: true,
+          verificationMode: 'provider_webhook_hmac',
+          reference: String(orderRow.payment_reference || ref),
+          verifiedAt: String(orderRow.payment_verified_at || verifiedAt),
+          inventoryDeductedNow: false,
+          alreadyVerified: true,
+        });
+      }
+
+      const isNardoMethod = String(orderRow.payment_method || 'nardo_pay') === 'nardo_pay';
+      if (!webhookVerified && isNardoMethod) {
+        const verifyEndpoint = (
+          env.NARDO_PAY_VERIFICATION_ENDPOINT ||
+          env.NARDOPAY_VERIFICATION_ENDPOINT ||
+          ''
+        ).trim();
+        const nardoKey = getEnvNardoKey(env);
+        let providerConfirmed = false;
+
+        if (verifyEndpoint && nardoKey) {
+          try {
+            const pRes = await fetch(verifyEndpoint, {
+              method: 'POST',
+              headers: {
+                Authorization: `Bearer ${nardoKey}`,
+                'Content-Type': 'application/json',
+              },
+              body: JSON.stringify({
+                orderNumber,
+                reference: orderNumber,
+                transactionRef: body.transactionRef || body.transaction_id || '',
+              }),
+            });
+            const pData = (await pRes.json().catch(() => ({}))) as {
+              paid?: boolean;
+              verified?: boolean;
+              status?: string;
+              amount?: number;
+            };
+            const pStatus = String(pData.status || '').toLowerCase();
+            const amountMatches =
+              pData.amount === undefined ||
+              Math.abs(Number(pData.amount) - Number(orderRow.total || 0)) <= 0.01;
+            providerConfirmed =
+              pRes.ok &&
+              amountMatches &&
+              (Boolean(pData.verified) ||
+                Boolean(pData.paid) ||
+                pStatus === 'paid' ||
+                pStatus === 'completed' ||
+                pStatus === 'succeeded');
+          } catch {
+            providerConfirmed = false;
+          }
+        }
+
+        if (!providerConfirmed) {
+          return jsonResponse(
+            request,
+            {
+              verified: false,
+              awaitingWebhook: true,
+              error:
+                'Payment cannot be marked paid yet. Awaiting signed NardoPay webhook or confirmed NardoPay server verification.',
+            },
+            422
+          );
+        }
+      } else if (!webhookVerified && !isNardoMethod) {
+        verificationMode = `staff_${staffAuth?.role}_whatsapp_reconciled`;
       }
 
       if (webhookVerified && body.amount !== undefined) {
@@ -2847,19 +3830,344 @@ export async function onRequest(context: {
             await env.DB.prepare('UPDATE products SET stock = MAX(0, stock - ?), updated_at = ? WHERE id = ?')
               .bind(qty, verifiedAt, pid)
               .run();
+            const prodAfter = await env.DB.prepare('SELECT id, title, stock FROM products WHERE id = ?')
+              .bind(pid)
+              .first<{ id: string; title: string; stock: number }>();
+            if (prodAfter && Number(prodAfter.stock) <= 3) {
+              await createD1Notification(
+                env.DB,
+                env,
+                {
+                  type: 'low_stock',
+                  category: 'orders',
+                  title:
+                    Number(prodAfter.stock) === 0
+                      ? `Sold Out — ${prodAfter.title}`
+                      : `Low Stock (${prodAfter.stock} left) — ${prodAfter.title}`,
+                  description: `${prodAfter.title} reached ${prodAfter.stock} unit(s) after order ${orderNumber}.`,
+                  targetSection: 'products',
+                  dedupeKey: `low_stock:${prodAfter.id}:${prodAfter.stock}`,
+                },
+                waitUntil
+              );
+            }
           }
         }
+
+        await appendD1OrderHistory(env.DB, {
+          orderId: String(orderRow.id),
+          orderNumber,
+          eventType: 'payment_verified',
+          actorRole: webhookVerified ? 'nardopay_webhook' : staffAuth?.role || 'system',
+          actorEmail: staffAuth?.email,
+          details: `Payment verified (${verificationMode}, ref ${ref}) and inventory deducted once.`,
+        });
+
+        await createD1Notification(
+          env.DB,
+          env,
+          {
+            type: 'payment_verified',
+            category: 'payments',
+            title: `Payment Verified — ${orderNumber}`,
+            description: `${String(orderRow.customer_name || 'Customer')} • ${Number(
+              orderRow.total || 0
+            )} ${String(orderRow.currency || 'MAD')} • Ref ${ref}`,
+            orderId: String(orderRow.id),
+            orderNumber,
+            customerLabel: String(orderRow.customer_name || ''),
+            targetSection: 'orders',
+            dedupeKey: `payment_verified:${orderNumber}`,
+          },
+          waitUntil
+        );
       }
     }
 
     return jsonResponse(request, {
       verified: true,
-      verificationMode: webhookVerified ? 'provider_webhook_hmac' : 'manual_staff_approval',
+      verificationMode,
       method: webhookVerified ? 'nardo_signature' : `staff_${staffAuth?.role}`,
       reference: ref,
       verifiedAt,
       inventoryDeductedNow,
     });
+  }
+
+  // =========================================================================
+  // 12. SHOPIFY-STYLE NOTIFICATIONS CENTER, SSE STREAM & REAL WEB PUSH (VAPID)
+  // =========================================================================
+  if (path === '/api/club/notifications' && method === 'GET') {
+    const staffAuth = await extractAuth(request, ['admin', 'owner'], secret);
+    if (!staffAuth) return jsonResponse(request, { error: 'Authentication required.' }, 401);
+    if (!env.DB) return jsonResponse(request, { notifications: [], unreadCount: 0 });
+
+    const role = staffAuth.role === 'owner' ? 'owner' : 'admin';
+    const category = url.searchParams.get('category');
+    const notifications = await listD1NotificationsForRole(env.DB, role, category);
+    const allForCount =
+      category && category !== 'all'
+        ? await listD1NotificationsForRole(env.DB, role, null)
+        : notifications;
+    const unreadCount = allForCount.filter((n) => !n.read).length;
+
+    return jsonResponse(request, { notifications, unreadCount });
+  }
+
+  if (path === '/api/club/notifications/read-all' && method === 'POST') {
+    const staffAuth = await extractAuth(request, ['admin', 'owner'], secret);
+    if (!staffAuth) return jsonResponse(request, { error: 'Authentication required.' }, 401);
+    if (!env.DB) return jsonResponse(request, { ok: true, notifications: [], unreadCount: 0 });
+
+    const role = staffAuth.role === 'owner' ? 'owner' : 'admin';
+    const col = role === 'owner' ? 'is_read_owner' : 'is_read_admin';
+    await env.DB.prepare(`UPDATE notifications SET ${col} = 1`).run();
+    const notifications = await listD1NotificationsForRole(env.DB, role);
+    return jsonResponse(request, { ok: true, notifications, unreadCount: 0 });
+  }
+
+  if (path === '/api/club/notifications/clear-tests' && method === 'DELETE') {
+    const staffAuth = await extractAuth(request, ['admin', 'owner'], secret);
+    if (!staffAuth) return jsonResponse(request, { error: 'Authentication required.' }, 401);
+    if (!env.DB) return jsonResponse(request, { ok: true, notifications: [], unreadCount: 0 });
+
+    const role = staffAuth.role === 'owner' ? 'owner' : 'admin';
+    await env.DB.prepare('DELETE FROM notifications WHERE is_test = 1').run();
+    const notifications = await listD1NotificationsForRole(env.DB, role);
+    return jsonResponse(request, {
+      ok: true,
+      notifications,
+      unreadCount: notifications.filter((n) => !n.read).length,
+    });
+  }
+
+  if (path.startsWith('/api/club/notifications/') && path.endsWith('/read') && method === 'POST') {
+    const staffAuth = await extractAuth(request, ['admin', 'owner'], secret);
+    if (!staffAuth) return jsonResponse(request, { error: 'Authentication required.' }, 401);
+    if (!env.DB) return jsonResponse(request, { ok: true, notifications: [], unreadCount: 0 });
+
+    const id = decodeURIComponent(
+      path.replace('/api/club/notifications/', '').replace('/read', '').trim()
+    );
+    const body = (await request.json().catch(() => ({}))) as { read?: boolean };
+    const role = staffAuth.role === 'owner' ? 'owner' : 'admin';
+    const col = role === 'owner' ? 'is_read_owner' : 'is_read_admin';
+    await env.DB.prepare(`UPDATE notifications SET ${col} = ? WHERE id = ?`)
+      .bind(body.read !== false ? 1 : 0, id)
+      .run();
+    const notifications = await listD1NotificationsForRole(env.DB, role);
+    return jsonResponse(request, {
+      ok: true,
+      notifications,
+      unreadCount: notifications.filter((n) => !n.read).length,
+    });
+  }
+
+  if (path.startsWith('/api/club/notifications/') && method === 'DELETE') {
+    const staffAuth = await extractAuth(request, ['admin', 'owner'], secret);
+    if (!staffAuth) return jsonResponse(request, { error: 'Authentication required.' }, 401);
+    if (!env.DB) return jsonResponse(request, { ok: true, notifications: [], unreadCount: 0 });
+
+    const id = decodeURIComponent(path.replace('/api/club/notifications/', '').trim());
+    const role = staffAuth.role === 'owner' ? 'owner' : 'admin';
+    await env.DB.prepare('DELETE FROM notifications WHERE id = ?').bind(id).run();
+    const notifications = await listD1NotificationsForRole(env.DB, role);
+    return jsonResponse(request, {
+      ok: true,
+      deletedId: id,
+      notifications,
+      unreadCount: notifications.filter((n) => !n.read).length,
+    });
+  }
+
+  if (path === '/api/club/events/stream' && method === 'GET') {
+    const staffAuth = await extractAuth(request, ['admin', 'owner'], secret);
+    if (!staffAuth) return jsonResponse(request, { error: 'Authentication required.' }, 401);
+
+    const role = staffAuth.role === 'owner' ? 'owner' : 'admin';
+    const notifications = env.DB ? await listD1NotificationsForRole(env.DB, role) : [];
+    const unreadCount = notifications.filter((n) => !n.read).length;
+    const payload = `event: notification:sync\ndata: ${JSON.stringify({ unreadCount, latestId: notifications[0]?.id || null })}\n\n`;
+    return new Response(payload, {
+      status: 200,
+      headers: {
+        'Content-Type': 'text/event-stream; charset=utf-8',
+        'Cache-Control': 'no-cache, no-transform',
+        ...buildSameOriginCorsHeaders(request),
+      },
+    });
+  }
+
+  if (path === '/api/club/push/vapid-public-key' && method === 'GET') {
+    const pub = (env.VAPID_PUBLIC_KEY || '').trim();
+    const priv = (env.VAPID_PRIVATE_KEY || '').trim();
+    return jsonResponse(request, {
+      configured: Boolean(pub && priv),
+      publicKey: pub,
+    });
+  }
+
+  if (path === '/api/club/push/subscriptions' && method === 'GET') {
+    const staffAuth = await extractAuth(request, ['admin', 'owner'], secret);
+    if (!staffAuth) return jsonResponse(request, { error: 'Authentication required.' }, 401);
+    if (!env.DB) return jsonResponse(request, { subscriptions: [] });
+
+    const rows =
+      staffAuth.role === 'owner'
+        ? await env.DB.prepare('SELECT * FROM push_subscriptions ORDER BY created_at DESC').all<
+            Record<string, unknown>
+          >()
+        : await env.DB.prepare(
+            'SELECT * FROM push_subscriptions WHERE role = ? ORDER BY created_at DESC'
+          )
+            .bind('admin')
+            .all<Record<string, unknown>>();
+
+    const subscriptions = (rows.results || []).map((r) => ({
+      id: String(r.id),
+      role: String(r.role),
+      userEmail: String(r.user_email),
+      endpoint: String(r.endpoint),
+      userAgent: r.user_agent ? String(r.user_agent) : undefined,
+      enabled: Boolean(r.enabled),
+      lastError: r.last_error ? String(r.last_error) : undefined,
+      lastSentAt: r.last_sent_at ? String(r.last_sent_at) : undefined,
+      createdAt: String(r.created_at),
+      updatedAt: String(r.updated_at),
+    }));
+    return jsonResponse(request, { subscriptions });
+  }
+
+  if (path === '/api/club/push/subscribe' && method === 'POST') {
+    const staffAuth = await extractAuth(request, ['admin', 'owner'], secret);
+    if (!staffAuth) return jsonResponse(request, { error: 'Authentication required.' }, 401);
+    if (!env.DB) return jsonResponse(request, { error: 'Cloudflare D1 binding DB is not bound.' }, 503);
+
+    const body = (await request.json().catch(() => ({}))) as {
+      endpoint?: string;
+      keys?: { p256dh?: string; auth?: string };
+      p256dh?: string;
+      auth?: string;
+      userAgent?: string;
+    };
+    const endpoint = String(body.endpoint || '').trim();
+    const p256dh = String(body.keys?.p256dh || body.p256dh || '').trim();
+    const auth = String(body.keys?.auth || body.auth || '').trim();
+    if (!endpoint.startsWith('https://') || !p256dh || !auth) {
+      return jsonResponse(
+        request,
+        { error: 'Valid HTTPS Web Push endpoint and encryption keys (p256dh, auth) are required.' },
+        400
+      );
+    }
+
+    const id = `push-${Date.now()}-${Math.floor(100 + Math.random() * 899)}`;
+    const now = new Date().toISOString();
+    const role = staffAuth.role === 'owner' ? 'owner' : 'admin';
+    const userAgent = String(body.userAgent || request.headers.get('User-Agent') || '').slice(0, 260);
+
+    await env.DB.prepare(
+      `INSERT INTO push_subscriptions (
+        id, role, user_email, endpoint, p256dh, auth, user_agent, enabled, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
+      ON CONFLICT(endpoint) DO UPDATE SET
+        role = excluded.role,
+        user_email = excluded.user_email,
+        p256dh = excluded.p256dh,
+        auth = excluded.auth,
+        user_agent = excluded.user_agent,
+        enabled = 1,
+        last_error = NULL,
+        updated_at = excluded.updated_at`
+    )
+      .bind(id, role, staffAuth.email || role, endpoint, p256dh, auth, userAgent, now, now)
+      .run();
+
+    const saved = await env.DB.prepare('SELECT * FROM push_subscriptions WHERE endpoint = ?')
+      .bind(endpoint)
+      .first<Record<string, unknown>>();
+
+    return jsonResponse(request, {
+      ok: true,
+      subscription: saved
+        ? {
+            id: String(saved.id),
+            role: String(saved.role),
+            userEmail: String(saved.user_email),
+            endpoint: String(saved.endpoint),
+            userAgent: saved.user_agent ? String(saved.user_agent) : undefined,
+            enabled: Boolean(saved.enabled),
+            createdAt: String(saved.created_at),
+            updatedAt: String(saved.updated_at),
+          }
+        : null,
+    });
+  }
+
+  if (path === '/api/club/push/unsubscribe' && method === 'POST') {
+    const staffAuth = await extractAuth(request, ['admin', 'owner'], secret);
+    if (!staffAuth) return jsonResponse(request, { error: 'Authentication required.' }, 401);
+    if (!env.DB) return jsonResponse(request, { ok: true });
+
+    const body = (await request.json().catch(() => ({}))) as { endpoint?: string; id?: string };
+    if (body.endpoint) {
+      await env.DB.prepare('DELETE FROM push_subscriptions WHERE endpoint = ?')
+        .bind(String(body.endpoint))
+        .run();
+    } else if (body.id) {
+      await env.DB.prepare('DELETE FROM push_subscriptions WHERE id = ?')
+        .bind(String(body.id))
+        .run();
+    }
+    return jsonResponse(request, { ok: true });
+  }
+
+  if (path.startsWith('/api/club/push/subscriptions/') && method === 'DELETE') {
+    const staffAuth = await extractAuth(request, ['admin', 'owner'], secret);
+    if (!staffAuth) return jsonResponse(request, { error: 'Authentication required.' }, 401);
+    if (!env.DB) return jsonResponse(request, { ok: true });
+
+    const subId = decodeURIComponent(path.replace('/api/club/push/subscriptions/', '').trim());
+    if (staffAuth.role === 'owner') {
+      await env.DB.prepare('DELETE FROM push_subscriptions WHERE id = ?').bind(subId).run();
+    } else {
+      await env.DB.prepare('DELETE FROM push_subscriptions WHERE id = ? AND role = ?')
+        .bind(subId, 'admin')
+        .run();
+    }
+    return jsonResponse(request, { ok: true, deletedId: subId });
+  }
+
+  if (path === '/api/club/push/test' && method === 'POST') {
+    const staffAuth = await extractAuth(request, ['admin', 'owner'], secret);
+    if (!staffAuth) return jsonResponse(request, { error: 'Authentication required.' }, 401);
+    if (!env.DB) return jsonResponse(request, { error: 'Cloudflare D1 binding DB is not bound.' }, 503);
+
+    const body = (await request.json().catch(() => ({}))) as {
+      subscriptionId?: string;
+      title?: string;
+      body?: string;
+    };
+    const role = staffAuth.role === 'owner' ? 'owner' : 'admin';
+    const result = await dispatchWebPushToStaff(
+      env.DB,
+      env,
+      role,
+      {
+        title: String(body.title || 'CRESCENT CLUB® — Push Active'),
+        body: String(
+          body.body || `Real Web Push verified for ${role.toUpperCase()} (${staffAuth.email || 'staff'}).`
+        ),
+        url: role === 'owner' ? '/owner?tab=notifications' : '/admin?tab=orders',
+        tag: `push-test-${Date.now()}`,
+      },
+      body.subscriptionId ? String(body.subscriptionId) : undefined
+    );
+
+    if (result.sentCount === 0 && result.errors.length > 0) {
+      return jsonResponse(request, { ok: false, ...result }, 422);
+    }
+    return jsonResponse(request, { ok: true, ...result });
   }
 
   // Protected notification event hooks when called on Pages Edge
@@ -2871,6 +4179,23 @@ export async function onRequest(context: {
   ) {
     const staffAuth = await extractAuth(request, ['admin', 'owner'], secret);
     if (!staffAuth) return jsonResponse(request, { error: 'Authentication required.' }, 401);
+    if (env.DB) {
+      const body = (await request.json().catch(() => ({}))) as Record<string, unknown>;
+      if (path === '/api/club/events/store-status') {
+        await createD1Notification(
+          env.DB,
+          env,
+          {
+            type: 'store_status',
+            category: 'orders',
+            title: body.storeOpen === false ? 'Storefront Closed' : 'Storefront Updated',
+            description: `Store visibility updated by ${staffAuth.role}.`,
+            targetSection: 'settings',
+          },
+          waitUntil
+        );
+      }
+    }
     return jsonResponse(request, { ok: true });
   }
 
@@ -2890,6 +4215,7 @@ export async function onRequest(context: {
       hasAdminPassword: Boolean(envAdminPass),
       hasOwnerPassword: Boolean(envOwnerPass),
       hasCronSecret: Boolean((env.CRON_SECRET || '').trim()),
+      hasVapidKeys: Boolean((env.VAPID_PUBLIC_KEY || '').trim() && (env.VAPID_PRIVATE_KEY || '').trim()),
       sseClients: 0,
     });
   }

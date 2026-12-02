@@ -37,6 +37,7 @@ import {
 import { BrandLogo } from '../components/BrandLogo.tsx';
 import { CrescentBackdrop } from '../components/CrescentBackdrop.tsx';
 import { EarlyAccessSchedulerPanel } from '../components/EarlyAccessSchedulerPanel.tsx';
+import { NotificationCenter } from '../components/NotificationCenter.tsx';
 import { OrderReceiptModal } from '../components/OrderReceiptModal.tsx';
 import { StorefrontFeatureSettingsPanel } from '../components/StorefrontFeatureSettingsPanel.tsx';
 import {
@@ -62,12 +63,20 @@ import type {
   ClubOrder,
   ClubProduct,
   IntegrationsConfig,
+  OwnerNotification,
   SizeOption,
   StoreSettings,
 } from '../types.ts';
 
 type AdminTab = 'settings' | 'early_access' | 'products' | 'orders' | 'integrations';
-type AdminOrderFilter = 'all' | 'pending_verification' | 'verified_paid' | 'whatsapp_order';
+type AdminOrderFilter =
+  | 'all'
+  | 'pending_verification'
+  | 'verified_paid'
+  | 'whatsapp_order'
+  | 'confirmed'
+  | 'cancelled'
+  | 'receipt_failed';
 
 function fileToDataUrl(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -94,6 +103,7 @@ function createEmptyProduct(): ClubProduct {
     sizes: ['S', 'M', 'L', 'XL'],
     stock: 10,
     featured: false,
+    active: true,
     createdAt: new Date().toISOString(),
   };
 }
@@ -124,6 +134,8 @@ export function AdminDashboardPage({ initialMode }: { initialMode?: 'login' | 'c
     resendCustomerReceipt,
     resendOwnerReceipt,
     updateOrderStatus,
+    confirmOrder,
+    cancelOrder,
     resetDemoCatalog,
     syncAllToD1,
   } = useClub();
@@ -203,6 +215,8 @@ export function AdminDashboardPage({ initialMode }: { initialMode?: 'login' | 'c
   const [orderSearch, setOrderSearch] = useState('');
   const [orderFilter, setOrderFilter] = useState<AdminOrderFilter>('all');
   const [selectedReceiptId, setSelectedReceiptId] = useState<string | null>(null);
+  const [cancelTargetId, setCancelTargetId] = useState<string | null>(null);
+  const [cancelReasonText, setCancelReasonText] = useState('');
   const [showShippingSummary, setShowShippingSummary] = useState(false);
   const [busyOrderAction, setBusyOrderAction] = useState<string | null>(null);
 
@@ -228,6 +242,41 @@ export function AdminDashboardPage({ initialMode }: { initialMode?: 'login' | 'c
       }
     }
   }, [adminStatus.authenticated, adminStatus.authenticatedEmail, loadIntegrationSecrets, newAdminEmail]);
+
+  const adminDeepLinkRef = React.useRef<string>('');
+  useEffect(() => {
+    if (!adminStatus.authenticated) return;
+    const params = new URLSearchParams(window.location.search);
+    const tabParam = (params.get('tab') || '').trim();
+    const orderParam = (params.get('order') || '').trim();
+    const sig = `${tabParam}:${orderParam}`;
+    if (!tabParam && !orderParam) return;
+    if (adminDeepLinkRef.current === sig) return;
+
+    if (
+      tabParam === 'settings' ||
+      tabParam === 'early_access' ||
+      tabParam === 'products' ||
+      tabParam === 'orders' ||
+      tabParam === 'integrations'
+    ) {
+      setActiveTab(tabParam);
+    }
+    if (orderParam) {
+      setActiveTab('orders');
+      if (state.orders.length > 0) {
+        const found = state.orders.find(
+          (o) => o.id === orderParam || o.orderNumber === orderParam
+        );
+        if (found) {
+          setSelectedReceiptId(found.id);
+          adminDeepLinkRef.current = sig;
+        }
+      }
+    } else if (tabParam) {
+      adminDeepLinkRef.current = sig;
+    }
+  }, [adminStatus.authenticated, state.orders]);
 
   const effectiveAuthMode: 'login' | 'claim' =
     userAuthMode ||
@@ -724,6 +773,66 @@ export function AdminDashboardPage({ initialMode }: { initialMode?: 'login' | 'c
     }
   };
 
+  const handleConfirmOrder = async (orderId: string) => {
+    setBusyOrderAction(`confirm-${orderId}`);
+    try {
+      const res = await confirmOrder(orderId);
+      if (!res.ok) {
+        showToast(res.error || 'Could not confirm order.');
+        return;
+      }
+      showToast('Order confirmed for fulfillment.');
+    } finally {
+      setBusyOrderAction(null);
+    }
+  };
+
+  const handleCancelOrder = async (orderId: string, reason = '') => {
+    setBusyOrderAction(`cancel-${orderId}`);
+    try {
+      const res = await cancelOrder(orderId, reason);
+      if (!res.ok) {
+        showToast(res.error || 'Could not cancel order.');
+        return;
+      }
+      setCancelTargetId(null);
+      setCancelReasonText('');
+      showToast(
+        res.inventoryRestoredNow
+          ? 'Order cancelled and deducted stock restored to inventory.'
+          : 'Order cancelled.'
+      );
+    } finally {
+      setBusyOrderAction(null);
+    }
+  };
+
+  const handleSelectNotification = (notif: OwnerNotification) => {
+    if (notif.orderId || notif.orderNumber) {
+      setActiveTab('orders');
+      const found = state.orders.find(
+        (o) =>
+          (notif.orderId && o.id === notif.orderId) ||
+          (notif.orderNumber && o.orderNumber === notif.orderNumber)
+      );
+      if (found) {
+        setSelectedReceiptId(found.id);
+      } else if (notif.orderNumber) {
+        setOrderSearch(notif.orderNumber);
+      }
+      return;
+    }
+    if (notif.targetSection === 'early_access') {
+      setActiveTab('early_access');
+    } else if (notif.targetSection === 'products') {
+      setActiveTab('products');
+    } else if (notif.targetSection === 'settings') {
+      setActiveTab('settings');
+    } else if (notif.targetSection === 'orders') {
+      setActiveTab('orders');
+    }
+  };
+
   const handleResendCustomer = async (orderId: string) => {
     setBusyOrderAction(`cust-${orderId}`);
     try {
@@ -756,7 +865,21 @@ export function AdminDashboardPage({ initialMode }: { initialMode?: 'login' | 'c
   const filteredOrders = useMemo(() => {
     const q = orderSearch.trim().toLowerCase();
     return state.orders.filter((order) => {
-      if (orderFilter !== 'all' && order.paymentStatus !== orderFilter) {
+      if (orderFilter === 'confirmed' && order.status !== 'confirmed') return false;
+      if (orderFilter === 'cancelled' && order.status !== 'cancelled') return false;
+      if (
+        orderFilter === 'receipt_failed' &&
+        order.customerReceiptStatus !== 'failed' &&
+        order.ownerReceiptStatus !== 'failed'
+      ) {
+        return false;
+      }
+      if (
+        (orderFilter === 'pending_verification' ||
+          orderFilter === 'verified_paid' ||
+          orderFilter === 'whatsapp_order') &&
+        order.paymentStatus !== orderFilter
+      ) {
         return false;
       }
       if (!q) return true;
@@ -776,7 +899,10 @@ export function AdminDashboardPage({ initialMode }: { initialMode?: 'login' | 'c
   );
 
   const totalRevenue = useMemo(
-    () => state.orders.reduce((sum, o) => sum + o.total, 0),
+    () =>
+      state.orders
+        .filter((o) => o.status !== 'cancelled')
+        .reduce((sum, o) => sum + o.total, 0),
     [state.orders]
   );
 
@@ -976,10 +1102,14 @@ export function AdminDashboardPage({ initialMode }: { initialMode?: 'login' | 'c
           </div>
 
           <div className="flex items-center gap-2">
+            <NotificationCenter
+              role="admin"
+              onSelectNotification={handleSelectNotification}
+            />
             <button
               type="button"
               onClick={() => navigate('/store')}
-              className="inline-flex items-center gap-1.5 border border-[#282832] hover:border-white px-3 py-1.5 text-[10px] uppercase tracking-[0.18em] text-white transition-colors cursor-pointer"
+              className="inline-flex items-center gap-1.5 border border-[#282832] hover:border-white px-3 py-1.5 text-[10px] uppercase tracking-[0.18em] text-white transition-colors cursor-pointer whitespace-nowrap shrink-0"
             >
               <Eye className="h-3.5 w-3.5" />
               <span>PREVIEW STORE</span>
@@ -987,7 +1117,7 @@ export function AdminDashboardPage({ initialMode }: { initialMode?: 'login' | 'c
             <button
               type="button"
               onClick={() => navigate('/')}
-              className="inline-flex items-center gap-1.5 border border-[#282832] hover:border-white px-3 py-1.5 text-[10px] uppercase tracking-[0.18em] text-[#A0A0AC] hover:text-white transition-colors cursor-pointer"
+              className="inline-flex items-center gap-1.5 border border-[#282832] hover:border-white px-3 py-1.5 text-[10px] uppercase tracking-[0.18em] text-[#A0A0AC] hover:text-white transition-colors cursor-pointer whitespace-nowrap shrink-0"
             >
               <ExternalLink className="h-3.5 w-3.5" />
               <span className="hidden sm:inline">GATE</span>
@@ -995,7 +1125,7 @@ export function AdminDashboardPage({ initialMode }: { initialMode?: 'login' | 'c
             <button
               type="button"
               onClick={() => void logoutAdmin()}
-              className="inline-flex items-center gap-1.5 border border-[#282832] hover:border-red-400 px-3 py-1.5 text-[10px] uppercase tracking-[0.18em] text-[#888892] hover:text-red-400 transition-colors cursor-pointer"
+              className="inline-flex items-center gap-1.5 border border-[#282832] hover:border-red-400 px-3 py-1.5 text-[10px] uppercase tracking-[0.18em] text-[#888892] hover:text-red-400 transition-colors cursor-pointer whitespace-nowrap shrink-0"
             >
               <LogOut className="h-3.5 w-3.5" />
               <span className="hidden sm:inline">SIGN OUT</span>
@@ -2146,28 +2276,39 @@ export function AdminDashboardPage({ initialMode }: { initialMode?: 'login' | 'c
                             </span>
                           )}
                         </div>
-                        <p className="text-[10px] uppercase tracking-[0.14em] text-[#888892]">
-                          STOCK:{' '}
-                          <span
-                            className={
-                              isSoldOut
-                                ? 'text-red-400'
+                        <div className="flex items-center justify-between gap-2">
+                          <p className="text-[10px] uppercase tracking-[0.14em] text-[#888892]">
+                            STOCK:{' '}
+                            <span
+                              className={
+                                isSoldOut
+                                  ? 'text-red-400'
+                                  : isLow
+                                  ? 'text-[#FBB03B]'
+                                  : 'text-white'
+                              }
+                            >
+                              {isSoldOut
+                                ? '0 (SOLD OUT)'
                                 : isLow
-                                ? 'text-[#FBB03B]'
-                                : 'text-white'
-                            }
+                                ? `${product.stock} (LOW STOCK)`
+                                : product.stock}
+                            </span>
+                          </p>
+                          <span
+                            className={`px-1.5 py-0.5 text-[9px] uppercase tracking-[0.14em] border ${
+                              product.active !== false
+                                ? 'border-emerald-500/40 text-emerald-400'
+                                : 'border-[#33333E] text-[#888892]'
+                            }`}
                           >
-                            {isSoldOut
-                              ? '0 (SOLD OUT)'
-                              : isLow
-                              ? `${product.stock} (LOW STOCK)`
-                              : product.stock}
+                            {product.active !== false ? 'STORE + 3D' : 'HIDDEN'}
                           </span>
-                        </p>
+                        </div>
                       </div>
                     </div>
 
-                    <div className="flex items-center gap-2 pt-2 border-t border-[#1A1A22]">
+                    <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-[#1A1A22]">
                       <button
                         type="button"
                         onClick={() => {
@@ -2177,9 +2318,37 @@ export function AdminDashboardPage({ initialMode }: { initialMode?: 'login' | 'c
                           setUploadProgress(null);
                           setEditingProduct({ ...product });
                         }}
-                        className="flex-1 border border-[#282832] hover:border-white py-2 text-[10px] uppercase tracking-[0.18em] text-white transition-colors cursor-pointer"
+                        className="flex-1 border border-[#282832] hover:border-white py-2 text-[10px] uppercase tracking-[0.18em] text-white transition-colors cursor-pointer whitespace-nowrap shrink-0"
                       >
                         EDIT
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          void (async () => {
+                            const nextActive = product.active === false;
+                            const res = await upsertProduct({
+                              ...product,
+                              active: nextActive,
+                            });
+                            if (!res.ok) {
+                              showToast(res.error || 'Could not update visibility.');
+                              return;
+                            }
+                            showToast(
+                              nextActive
+                                ? 'Product active on storefront & 3D showroom.'
+                                : 'Product hidden from storefront & 3D showroom.'
+                            );
+                          })();
+                        }}
+                        className={`border px-2.5 py-2 text-[10px] uppercase tracking-[0.14em] cursor-pointer whitespace-nowrap shrink-0 ${
+                          product.active !== false
+                            ? 'border-emerald-500/40 text-emerald-300 hover:border-emerald-400'
+                            : 'border-[#282832] text-[#888892] hover:border-white hover:text-white'
+                        }`}
+                      >
+                        {product.active !== false ? 'ACTIVE' : 'HIDDEN'}
                       </button>
                       <button
                         type="button"
@@ -2194,7 +2363,7 @@ export function AdminDashboardPage({ initialMode }: { initialMode?: 'login' | 'c
                             }
                           })();
                         }}
-                        className="border border-[#282832] hover:border-white px-3 py-2 text-[10px] uppercase tracking-[0.14em] text-[#A0A0AC] hover:text-white cursor-pointer"
+                        className="border border-[#282832] hover:border-white px-3 py-2 text-[10px] uppercase tracking-[0.14em] text-[#A0A0AC] hover:text-white cursor-pointer whitespace-nowrap shrink-0"
                       >
                         {product.stock > 0 ? 'SET SOLD OUT' : 'RESTOCK'}
                       </button>
@@ -2211,7 +2380,7 @@ export function AdminDashboardPage({ initialMode }: { initialMode?: 'login' | 'c
                           })();
                         }}
                         aria-label="Delete product"
-                        className="border border-[#282832] hover:border-red-400 p-2 text-[#888892] hover:text-red-400 cursor-pointer"
+                        className="border border-[#282832] hover:border-red-400 p-2 text-[#888892] hover:text-red-400 cursor-pointer shrink-0"
                       >
                         <Trash2 className="h-3.5 w-3.5" />
                       </button>
@@ -2276,13 +2445,16 @@ export function AdminDashboardPage({ initialMode }: { initialMode?: 'login' | 'c
                     { id: 'pending_verification', label: 'Pending NardoPay' },
                     { id: 'whatsapp_order', label: 'WhatsApp Order' },
                     { id: 'verified_paid', label: 'Verified Paid' },
+                    { id: 'confirmed', label: 'Confirmed' },
+                    { id: 'cancelled', label: 'Cancelled' },
+                    { id: 'receipt_failed', label: 'Email Errors' },
                   ] as const
                 ).map((f) => (
                   <button
                     key={f.id}
                     type="button"
                     onClick={() => setOrderFilter(f.id)}
-                    className={`px-3 py-2 text-[10px] uppercase tracking-[0.16em] border cursor-pointer ${
+                    className={`px-3 py-2 text-[10px] uppercase tracking-[0.16em] border cursor-pointer whitespace-nowrap shrink-0 ${
                       orderFilter === f.id
                         ? 'bg-white text-black border-white font-semibold'
                         : 'bg-black text-[#8E8E99] border-[#26262E] hover:text-white'
@@ -2319,6 +2491,8 @@ export function AdminDashboardPage({ initialMode }: { initialMode?: 'login' | 'c
                                   ? 'border-emerald-500/40 text-emerald-400'
                                   : order.paymentStatus === 'whatsapp_order'
                                   ? 'border-white/40 text-white'
+                                  : order.paymentStatus === 'failed'
+                                  ? 'border-red-500/40 text-red-400'
                                   : 'border-[#FBB03B]/40 text-[#FBB03B]'
                               }`}
                             >
@@ -2335,7 +2509,15 @@ export function AdminDashboardPage({ initialMode }: { initialMode?: 'login' | 'c
                                 ? 'PAYMENT FAILED'
                                 : 'PENDING NARDOPAY'}
                             </span>
-                            <span className="inline-flex items-center px-2 py-0.5 text-[9px] uppercase tracking-[0.16em] border border-[#2A2A34] text-[#B5B5C0]">
+                            <span
+                              className={`inline-flex items-center px-2 py-0.5 text-[9px] uppercase tracking-[0.16em] border ${
+                                order.status === 'cancelled'
+                                  ? 'border-red-500/40 text-red-400'
+                                  : order.status === 'confirmed'
+                                  ? 'border-emerald-500/40 text-emerald-400'
+                                  : 'border-[#2A2A34] text-[#B5B5C0]'
+                              }`}
+                            >
                               STATUS: {order.status}
                             </span>
                             <span className="text-[10px] text-[#7E7E8A]">
@@ -2359,8 +2541,14 @@ export function AdminDashboardPage({ initialMode }: { initialMode?: 'login' | 'c
                         <div className="flex flex-wrap items-center gap-2">
                           <select
                             value={order.status}
+                            disabled={order.status === 'cancelled'}
                             onChange={(e) => {
                               const nextStatus = e.target.value as ClubOrder['status'];
+                              if (nextStatus === 'cancelled') {
+                                setCancelTargetId(order.id);
+                                setCancelReasonText('');
+                                return;
+                              }
                               void (async () => {
                                 const res = await updateOrderStatus(order.id, nextStatus);
                                 if (!res.ok) {
@@ -2369,25 +2557,43 @@ export function AdminDashboardPage({ initialMode }: { initialMode?: 'login' | 'c
                               })();
                             }}
                             aria-label={`Order ${order.orderNumber} status`}
-                            className="bg-black border border-[#26262E] px-2.5 py-2 text-[10px] uppercase tracking-[0.16em] text-white focus:border-white focus:outline-none"
+                            className="bg-black border border-[#26262E] px-2.5 py-2 text-[10px] uppercase tracking-[0.16em] text-white focus:border-white focus:outline-none disabled:opacity-50"
                           >
                             <option value="pending">PENDING</option>
                             <option value="paid">PAID</option>
                             <option value="confirmed">CONFIRMED</option>
                             <option value="shipped">SHIPPED</option>
                             <option value="delivered">DELIVERED</option>
+                            <option value="completed">COMPLETED</option>
+                            <option value="cancelled">CANCELLED</option>
                           </select>
 
                           <button
                             type="button"
                             onClick={() => setSelectedReceiptId(order.id)}
-                            className="inline-flex items-center gap-1.5 border border-white px-3.5 py-2 text-[10px] uppercase tracking-[0.16em] text-white hover:bg-white hover:text-black transition-colors cursor-pointer"
+                            className="inline-flex items-center gap-1.5 border border-white px-3.5 py-2 text-[10px] uppercase tracking-[0.16em] text-white hover:bg-white hover:text-black transition-colors cursor-pointer whitespace-nowrap shrink-0"
                           >
                             <Receipt className="h-3.5 w-3.5" />
                             <span>VIEW / PRINT RECEIPT</span>
                           </button>
                         </div>
                       </div>
+
+                      {order.status === 'cancelled' && (
+                        <div className="border border-red-900/50 bg-[#140A0A] px-3 py-2 text-[11px] text-red-300 flex flex-wrap items-center justify-between gap-2">
+                          <span>
+                            Cancelled{order.cancelledAt ? ` on ${new Date(order.cancelledAt).toLocaleString()}` : ''}
+                            {order.cancellationReason ? ` — ${order.cancellationReason}` : ''}
+                          </span>
+                          <span className="text-[10px] uppercase tracking-[0.14em] text-[#B5B5C0]">
+                            {order.inventoryRestored
+                              ? 'STOCK RESTORED'
+                              : order.inventoryDeducted
+                              ? 'STOCK DEDUCTED'
+                              : 'NO STOCK DEDUCTION'}
+                          </span>
+                        </div>
+                      )}
 
                       <div className="space-y-1 border-y border-[#1A1A22] py-2.5 text-xs">
                         {order.items.map((item, idx) => (
@@ -2461,37 +2667,35 @@ export function AdminDashboardPage({ initialMode }: { initialMode?: 'login' | 'c
                       )}
 
                       <div className="flex flex-wrap gap-2">
-                        {order.paymentMethod === 'whatsapp' && order.status === 'pending' && (
+                        {order.status !== 'cancelled' && order.status !== 'confirmed' && (
                           <button
                             type="button"
-                            onClick={() => {
-                              void (async () => {
-                                const res = await updateOrderStatus(order.id, 'confirmed');
-                                if (!res.ok) {
-                                  showToast(res.error || 'Could not confirm WhatsApp order.');
-                                  return;
-                                }
-                                showToast(`WhatsApp order ${order.orderNumber} marked as Confirmed.`);
-                              })();
-                            }}
-                            className="inline-flex items-center gap-1.5 bg-white text-black hover:bg-[#E5E5E5] px-3.5 py-2 text-[10px] font-bold uppercase tracking-[0.16em] cursor-pointer"
+                            disabled={busyOrderAction !== null}
+                            onClick={() => void handleConfirmOrder(order.id)}
+                            className="inline-flex items-center gap-1.5 border border-emerald-500/50 bg-emerald-950/30 hover:border-emerald-400 px-3.5 py-2 text-[10px] font-bold uppercase tracking-[0.16em] text-emerald-300 cursor-pointer disabled:opacity-50 whitespace-nowrap shrink-0"
                           >
                             <CheckCircle2 className="h-3.5 w-3.5" />
-                            <span>CONFIRM WHATSAPP ORDER</span>
+                            <span>
+                              {busyOrderAction === `confirm-${order.id}`
+                                ? 'CONFIRMING...'
+                                : 'CONFIRM ORDER'}
+                            </span>
                           </button>
                         )}
-                        {!isPaid && (
+                        {order.status !== 'cancelled' && !isPaid && (
                           <button
                             type="button"
                             disabled={busyOrderAction !== null}
                             onClick={() => void handleVerifyOrder(order.id)}
-                            className="inline-flex items-center gap-1.5 bg-[#FBB03B] text-black hover:bg-[#f6be61] px-3.5 py-2 text-[10px] font-bold uppercase tracking-[0.16em] cursor-pointer disabled:opacity-50"
+                            className="inline-flex items-center gap-1.5 bg-[#FBB03B] text-black hover:bg-[#f6be61] px-3.5 py-2 text-[10px] font-bold uppercase tracking-[0.16em] cursor-pointer disabled:opacity-50 whitespace-nowrap shrink-0"
                           >
                             <CheckCircle2 className="h-3.5 w-3.5" />
                             <span>
                               {busyOrderAction === `verify-${order.id}`
-                                ? 'VERIFYING...'
-                                : 'VERIFY PAYMENT & SEND RECEIPTS'}
+                                ? 'CHECKING...'
+                                : order.paymentMethod === 'nardo_pay'
+                                ? 'CHECK NARDOPAY STATUS'
+                                : 'VERIFY WHATSAPP ORDER'}
                             </span>
                           </button>
                         )}
@@ -2499,7 +2703,7 @@ export function AdminDashboardPage({ initialMode }: { initialMode?: 'login' | 'c
                           type="button"
                           disabled={busyOrderAction !== null}
                           onClick={() => void handleResendCustomer(order.id)}
-                          className="inline-flex items-center gap-1.5 border border-[#282832] hover:border-white px-3 py-2 text-[10px] uppercase tracking-[0.16em] text-white cursor-pointer disabled:opacity-50"
+                          className="inline-flex items-center gap-1.5 border border-[#282832] hover:border-white px-3 py-2 text-[10px] uppercase tracking-[0.16em] text-white cursor-pointer disabled:opacity-50 whitespace-nowrap shrink-0"
                         >
                           <Mail className="h-3 w-3" />
                           <span>RESEND CUSTOMER RECEIPT</span>
@@ -2508,12 +2712,59 @@ export function AdminDashboardPage({ initialMode }: { initialMode?: 'login' | 'c
                           type="button"
                           disabled={busyOrderAction !== null}
                           onClick={() => void handleResendOwner(order.id)}
-                          className="inline-flex items-center gap-1.5 border border-[#282832] hover:border-white px-3 py-2 text-[10px] uppercase tracking-[0.16em] text-white cursor-pointer disabled:opacity-50"
+                          className="inline-flex items-center gap-1.5 border border-[#282832] hover:border-white px-3 py-2 text-[10px] uppercase tracking-[0.16em] text-white cursor-pointer disabled:opacity-50 whitespace-nowrap shrink-0"
                         >
                           <Send className="h-3 w-3" />
                           <span>RESEND OWNER RECEIPT</span>
                         </button>
+                        {order.status !== 'cancelled' && (
+                          <button
+                            type="button"
+                            disabled={busyOrderAction !== null}
+                            onClick={() => {
+                              setCancelTargetId(order.id);
+                              setCancelReasonText('');
+                            }}
+                            className="inline-flex items-center gap-1.5 border border-red-900/70 hover:border-red-400 px-3 py-2 text-[10px] uppercase tracking-[0.16em] text-red-400 cursor-pointer disabled:opacity-50 whitespace-nowrap shrink-0"
+                          >
+                            <span>CANCEL ORDER</span>
+                          </button>
+                        )}
                       </div>
+
+                      {cancelTargetId === order.id && order.status !== 'cancelled' && (
+                        <div className="border border-red-900/60 bg-red-950/20 p-3 space-y-2">
+                          <p className="text-[10px] font-bold uppercase tracking-[0.16em] text-red-300">
+                            CANCEL {order.orderNumber} (STOCK RESTORES IF ALREADY DEDUCTED)
+                          </p>
+                          <div className="flex flex-col sm:flex-row gap-2">
+                            <input
+                              type="text"
+                              value={cancelReasonText}
+                              onChange={(e) => setCancelReasonText(e.target.value)}
+                              placeholder="Optional cancellation reason..."
+                              className="flex-1 bg-[#09090B] border border-[#2A2A32] px-3 py-1.5 text-xs text-white focus:border-red-400 focus:outline-none"
+                            />
+                            <button
+                              type="button"
+                              disabled={busyOrderAction !== null}
+                              onClick={() => void handleCancelOrder(order.id, cancelReasonText)}
+                              className="bg-red-600 hover:bg-red-500 text-white px-3.5 py-1.5 text-[10px] font-bold uppercase tracking-[0.16em] cursor-pointer whitespace-nowrap shrink-0"
+                            >
+                              {busyOrderAction === `cancel-${order.id}`
+                                ? 'CANCELLING...'
+                                : 'CONFIRM CANCEL'}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setCancelTargetId(null)}
+                              className="border border-[#2A2A34] px-3 py-1.5 text-[10px] uppercase tracking-[0.16em] text-[#A0A0AC] hover:text-white cursor-pointer whitespace-nowrap shrink-0"
+                            >
+                              DISMISS
+                            </button>
+                          </div>
+                        </div>
+                      )}
                     </div>
                   );
                 })}
@@ -3248,7 +3499,7 @@ export function AdminDashboardPage({ initialMode }: { initialMode?: 'login' | 'c
                 </div>
 
                 {/* Stock & Pricing */}
-                <div className="grid grid-cols-2 sm:grid-cols-3 gap-4">
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
                   <div className="space-y-1.5">
                     <label className="block text-[10px] uppercase tracking-[0.2em] text-[#888892]">
                       STOCK (0 = SOLD OUT)
@@ -3293,6 +3544,17 @@ export function AdminDashboardPage({ initialMode }: { initialMode?: 'login' | 'c
                       className="h-4 w-4 accent-white"
                     />
                     <span className="text-xs uppercase tracking-[0.14em]">ON SALE</span>
+                  </label>
+                  <label className="flex items-end gap-2 pb-2.5 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={editingProduct.active !== false}
+                      onChange={(e) =>
+                        setEditingProduct({ ...editingProduct, active: e.target.checked })
+                      }
+                      className="h-4 w-4 accent-white"
+                    />
+                    <span className="text-xs uppercase tracking-[0.14em]">SHOW IN STORE & 3D</span>
                   </label>
                 </div>
 
@@ -3568,6 +3830,8 @@ export function AdminDashboardPage({ initialMode }: { initialMode?: 'login' | 'c
         onClose={() => setSelectedReceiptId(null)}
         showStaffActions
         onVerifyPayment={handleVerifyOrder}
+        onConfirmOrder={handleConfirmOrder}
+        onCancelOrder={handleCancelOrder}
         onResendCustomer={handleResendCustomer}
         onResendOwner={handleResendOwner}
         busyAction={busyOrderAction}

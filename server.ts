@@ -43,18 +43,26 @@ import {
   updateScheduleRecord,
 } from './server/schedulerStore.ts';
 import {
+  appendOrderHistory,
   clearTestNotifications,
   createTestOrderRecord,
+  deleteNotificationById,
   deleteTestOrderRecord,
+  dispatchLocalWebPush,
   emitOwnerNotification,
+  getOrderHistory,
   getSseClientCount,
-  loadNotificationsStore,
+  listNotificationsForRole,
+  listPushSubscriptionsForStaff,
   loadTestOrders,
   markAllNotificationsRead,
   markNotificationRead,
   registerSseClient,
+  removePushSubscriptionByEndpoint,
+  removePushSubscriptionById,
   unregisterSseClient,
   updateTestOrderRecord,
+  upsertPushSubscription,
 } from './server/notificationStore.ts';
 
 const PORT = Number(process.env.PORT) || 3000;
@@ -611,6 +619,10 @@ async function startServer() {
       hasAdminPassword: Boolean((process.env.ADMIN_PASSWORD || '').trim() || secrets.adminPasswordHash),
       hasOwnerPassword: Boolean((process.env.OWNER_PASSWORD || '').trim() || secrets.ownerPasswordHash),
       hasCronSecret: Boolean((process.env.CRON_SECRET || '').trim()),
+      hasVapidKeys: Boolean(
+        (process.env.VAPID_PUBLIC_KEY || '').trim() && (process.env.VAPID_PRIVATE_KEY || '').trim()
+      ),
+      vapidPublicKey: (process.env.VAPID_PUBLIC_KEY || '').trim(),
       smsProviderConfigured: false,
     });
   });
@@ -683,6 +695,9 @@ async function startServer() {
     const isGated = storeOpen === false || lockStorefront === true;
     const redactProducts = isGated && !accessToken;
     const products = Array.isArray(fileData?.products) ? fileData.products : [];
+    const visibleProducts = staffToken
+      ? products
+      : products.filter((p) => (p as { active?: unknown })?.active !== false);
 
     res.json({
       ok: true,
@@ -694,7 +709,7 @@ async function startServer() {
       productsRedacted: redactProducts,
       settings,
       integrations: fileData?.integrations ?? null,
-      products: redactProducts ? [] : products,
+      products: redactProducts ? [] : visibleProducts,
       accessPasswords: staffToken ? loadServerPasscodes() : [],
     });
   });
@@ -764,9 +779,24 @@ async function startServer() {
     }
     for (const p of incoming) {
       if (!p || typeof p !== 'object' || !p.id || !p.title) continue;
+      const normalized = { ...p, active: (p as { active?: unknown }).active !== false };
       const idx = current.findIndex((c) => c.id === p.id);
-      if (idx !== -1) current[idx] = p;
-      else current.unshift(p);
+      if (idx !== -1) current[idx] = normalized;
+      else current.unshift(normalized);
+      const stockNum = Number((normalized as { stock?: unknown }).stock);
+      if (Number.isFinite(stockNum) && stockNum <= 3) {
+        emitOwnerNotification({
+          type: 'low_stock',
+          category: 'orders',
+          title:
+            stockNum === 0
+              ? `Sold Out — ${String(normalized.title)}`
+              : `Low Stock (${stockNum} left) — ${String(normalized.title)}`,
+          description: `${String(normalized.title)} stock updated to ${stockNum} unit(s).`,
+          targetSection: 'products',
+          dedupeKey: `low-stock:${String(normalized.id)}:${stockNum}`,
+        });
+      }
     }
     state.initialized = true;
     state.products = current;
@@ -898,12 +928,39 @@ async function startServer() {
       ownerReceiptStatus: 'not_sent',
       status: 'pending',
       inventoryDeducted: false,
+      inventoryRestored: false,
       createdAt: new Date().toISOString(),
     };
 
     state.orders = [newOrder, ...orders.filter((o: { id?: string }) => o.id !== id)];
     state.updatedAt = new Date().toISOString();
     saveClubStateFile(state);
+
+    appendOrderHistory({
+      orderId: id,
+      orderNumber,
+      eventType: 'order_created',
+      actorRole: 'customer',
+      actorEmail: body.customerEmail ? String(body.customerEmail).trim() : undefined,
+      details: `${customerName} placed ${
+        paymentMethod === 'nardo_pay' ? 'NardoPay' : 'WhatsApp'
+      } order for ${serverSubtotal} ${newOrder.currency} (${verifiedItems.length} item(s)).`,
+    });
+
+    emitOwnerNotification({
+      type: 'order_new',
+      category: 'orders',
+      title: `New Order — ${orderNumber}`,
+      description: `${customerName} • ${serverSubtotal} ${newOrder.currency} • ${
+        paymentMethod === 'nardo_pay' ? 'NardoPay Pending' : 'WhatsApp Order'
+      }`,
+      orderId: id,
+      orderNumber,
+      customerLabel: customerName,
+      targetSection: 'orders',
+      dedupeKey: `order-new:${orderNumber}`,
+    });
+
     res.json({ ok: true, id, orderNumber, order: newOrder });
   });
 
@@ -912,14 +969,215 @@ async function startServer() {
     res.json({ orders: state.orders ?? [] });
   });
 
+  app.get('/api/club/admin/orders/:id/history', requireAdminOrOwner, (req, res) => {
+    const orderId = decodeURIComponent(String(req.params.id || '').trim());
+    res.json({ history: getOrderHistory(orderId) });
+  });
+
+  function cancelLocalOrderAtomically(
+    orderId: string,
+    actor: { role: 'owner' | 'admin'; email?: string },
+    reason: string
+  ): {
+    found: boolean;
+    order?: Record<string, unknown>;
+    inventoryRestoredNow: boolean;
+    alreadyCancelled?: boolean;
+  } {
+    const state = loadClubStateFile() ?? {};
+    const orders = Array.isArray(state.orders) ? [...state.orders] : [];
+    const idx = orders.findIndex(
+      (o) => String(o.id || '') === orderId || String(o.orderNumber || '') === orderId
+    );
+    if (idx === -1) {
+      return { found: false, inventoryRestoredNow: false };
+    }
+    const existing = orders[idx];
+    if (String(existing.status || '') === 'cancelled') {
+      return {
+        found: true,
+        order: existing,
+        inventoryRestoredNow: false,
+        alreadyCancelled: true,
+      };
+    }
+
+    const now = new Date().toISOString();
+    const cleanReason = reason.trim() || `Cancelled by ${actor.role}`;
+    const shouldRestoreStock = Boolean(existing.inventoryDeducted) && !Boolean(existing.inventoryRestored);
+
+    if (shouldRestoreStock && Array.isArray(state.products)) {
+      const items = Array.isArray(existing.items)
+        ? (existing.items as Array<{ productId?: string; id?: string; quantity?: number }>)
+        : [];
+      state.products = state.products.map((p) => {
+        const matched = items.filter(
+          (i) => String(i.productId || i.id || '') === String(p.id || '')
+        );
+        if (matched.length === 0) return p;
+        const qty = matched.reduce(
+          (sum, i) => sum + Math.max(0, Math.floor(Number(i.quantity) || 0)),
+          0
+        );
+        return { ...p, stock: Math.max(0, (Number(p.stock) || 0) + qty) };
+      });
+    }
+
+    const updatedOrder = {
+      ...existing,
+      status: 'cancelled',
+      inventoryRestored: shouldRestoreStock ? true : Boolean(existing.inventoryRestored),
+      cancelledAt: now,
+      cancelledBy: actor.email || actor.role,
+      cancellationReason: cleanReason,
+      updatedAt: now,
+    };
+    orders[idx] = updatedOrder;
+    state.orders = orders;
+    state.updatedAt = now;
+    saveClubStateFile(state);
+
+    const orderNumber = String(existing.orderNumber || orderId);
+    appendOrderHistory({
+      orderId: String(existing.id || orderId),
+      orderNumber,
+      eventType: 'order_cancelled',
+      actorRole: actor.role,
+      actorEmail: actor.email,
+      details: `${cleanReason}${
+        shouldRestoreStock ? ' • Reserved stock restored to inventory.' : ''
+      }`,
+      metadata: {
+        previousStatus: existing.status,
+        paymentStatus: existing.paymentStatus,
+        inventoryRestored: shouldRestoreStock,
+      },
+    });
+
+    emitOwnerNotification({
+      type: 'order_cancelled',
+      category: 'cancellations',
+      title: `Order Cancelled — ${orderNumber}`,
+      description: `${String(existing.customerName || 'Customer')} • ${cleanReason}`,
+      orderId: String(existing.id || orderId),
+      orderNumber,
+      customerLabel: String(existing.customerName || ''),
+      targetSection: 'orders',
+      dedupeKey: `order-cancelled:${orderNumber}`,
+    });
+
+    return {
+      found: true,
+      order: updatedOrder,
+      inventoryRestoredNow: shouldRestoreStock,
+    };
+  }
+
+  app.post('/api/club/admin/orders/:id/confirm', requireAdminOrOwner, (req, res) => {
+    const orderId = decodeURIComponent(String(req.params.id || '').trim());
+    const staffToken = extractToken(req, ['admin', 'owner'])!;
+    const state = loadClubStateFile() ?? {};
+    const orders = Array.isArray(state.orders) ? [...state.orders] : [];
+    const idx = orders.findIndex(
+      (o) => String(o.id || '') === orderId || String(o.orderNumber || '') === orderId
+    );
+    if (idx === -1) {
+      res.status(404).json({ error: 'Order not found.' });
+      return;
+    }
+    const existing = orders[idx];
+    if (String(existing.status || '') === 'cancelled') {
+      res.status(400).json({ error: 'Cancelled orders cannot be confirmed.' });
+      return;
+    }
+    const now = new Date().toISOString();
+    orders[idx] = { ...existing, status: 'confirmed', updatedAt: now };
+    state.orders = orders;
+    state.updatedAt = now;
+    saveClubStateFile(state);
+
+    const orderNumber = String(existing.orderNumber || orderId);
+    appendOrderHistory({
+      orderId: String(existing.id || orderId),
+      orderNumber,
+      eventType: 'order_confirmed',
+      actorRole: staffToken.role,
+      actorEmail: staffToken.email,
+      details: `Order confirmed for fulfillment by ${staffToken.email || staffToken.role}.`,
+    });
+
+    emitOwnerNotification({
+      type: 'order_confirmed',
+      category: 'orders',
+      title: `Order Confirmed — ${orderNumber}`,
+      description: `${String(existing.customerName || 'Customer')} • Confirmed by ${staffToken.role}.`,
+      orderId: String(existing.id || orderId),
+      orderNumber,
+      customerLabel: String(existing.customerName || ''),
+      targetSection: 'orders',
+      dedupeKey: `order-confirmed:${orderNumber}:${now.slice(0, 16)}`,
+    });
+
+    res.json({ ok: true, order: orders[idx] });
+  });
+
+  app.post('/api/club/admin/orders/:id/cancel', requireAdminOrOwner, (req, res) => {
+    const orderId = decodeURIComponent(String(req.params.id || '').trim());
+    const staffToken = extractToken(req, ['admin', 'owner'])!;
+    const reason = typeof req.body?.reason === 'string' ? req.body.reason : '';
+    const result = cancelLocalOrderAtomically(
+      orderId,
+      { role: staffToken.role === 'owner' ? 'owner' : 'admin', email: staffToken.email },
+      reason
+    );
+    if (!result.found) {
+      res.status(404).json({ error: 'Order not found.' });
+      return;
+    }
+    res.json({
+      ok: true,
+      order: result.order,
+      inventoryRestoredNow: result.inventoryRestoredNow,
+      alreadyCancelled: Boolean(result.alreadyCancelled),
+    });
+  });
+
   app.patch('/api/club/admin/orders/:id', requireAdminOrOwner, (req, res) => {
     const orderId = decodeURIComponent(String(req.params.id || '').trim());
     const status = String(req.body?.status || '').trim();
-    const allowed = new Set(['pending', 'paid', 'confirmed', 'shipped', 'delivered']);
+    const allowed = new Set([
+      'pending',
+      'paid',
+      'confirmed',
+      'shipped',
+      'delivered',
+      'completed',
+      'cancelled',
+    ]);
     if (!allowed.has(status)) {
       res.status(400).json({ error: 'Valid order status is required.' });
       return;
     }
+    const staffToken = extractToken(req, ['admin', 'owner'])!;
+    if (status === 'cancelled') {
+      const reason = typeof req.body?.reason === 'string' ? req.body.reason : '';
+      const result = cancelLocalOrderAtomically(
+        orderId,
+        { role: staffToken.role === 'owner' ? 'owner' : 'admin', email: staffToken.email },
+        reason
+      );
+      if (!result.found) {
+        res.status(404).json({ error: 'Order not found.' });
+        return;
+      }
+      res.json({
+        ok: true,
+        order: result.order,
+        inventoryRestoredNow: result.inventoryRestoredNow,
+      });
+      return;
+    }
+
     const state = loadClubStateFile() ?? {};
     const orders = Array.isArray(state.orders) ? state.orders : [];
     const idx = orders.findIndex(
@@ -929,10 +1187,27 @@ async function startServer() {
       res.status(404).json({ error: 'Order not found.' });
       return;
     }
+    if (String(orders[idx].status || '') === 'cancelled') {
+      res.status(400).json({
+        error: 'Cancelled orders cannot be transitioned back to active fulfillment.',
+      });
+      return;
+    }
+    const prevStatus = String(orders[idx].status || 'pending');
     orders[idx] = { ...orders[idx], status, updatedAt: new Date().toISOString() };
     state.orders = orders;
     state.updatedAt = new Date().toISOString();
     saveClubStateFile(state);
+
+    appendOrderHistory({
+      orderId: String(orders[idx].id || orderId),
+      orderNumber: String(orders[idx].orderNumber || orderId),
+      eventType: 'status_updated',
+      actorRole: staffToken.role,
+      actorEmail: staffToken.email,
+      details: `Order status changed from ${prevStatus} to ${status}.`,
+    });
+
     res.json({ ok: true, order: orders[idx] });
   });
 
@@ -1037,28 +1312,76 @@ async function startServer() {
 
   // Server-side Resend Email Dispatch Proxy (protected — admin or owner only)
   app.post('/api/club/resend/send', requireAdminOrOwner, async (req, res) => {
-    const { to, from, subject, html, text } = req.body ?? {};
+    const {
+      to,
+      from,
+      subject,
+      html,
+      text,
+      orderId,
+      orderNumber,
+      receiptTarget,
+      purpose,
+    } = req.body ?? {};
     if (!isValidEmail(to)) {
       res.status(400).json({ sent: false, error: 'Valid recipient email is required.' });
       return;
     }
 
+    const staffToken = extractToken(req, ['admin', 'owner'])!;
     const isTest = Boolean(req.body?.isTest);
     const secrets = loadSecrets();
     const apiKey = getEffectiveResendKey(secrets);
+
+    const recordLocalOrderReceipt = (status: 'sent' | 'failed', errMsg?: string) => {
+      if (!orderId || (receiptTarget !== 'customer' && receiptTarget !== 'owner')) return;
+      const state = loadClubStateFile() ?? {};
+      const orders = Array.isArray(state.orders) ? [...state.orders] : [];
+      const idx = orders.findIndex(
+        (o) => String(o.id || '') === String(orderId) || String(o.orderNumber || '') === String(orderId)
+      );
+      if (idx !== -1) {
+        orders[idx] = {
+          ...orders[idx],
+          ...(receiptTarget === 'owner'
+            ? { ownerReceiptStatus: status, ownerReceiptError: errMsg }
+            : { customerReceiptStatus: status, customerReceiptError: errMsg }),
+          updatedAt: new Date().toISOString(),
+        };
+        state.orders = orders;
+        saveClubStateFile(state);
+      }
+      appendOrderHistory({
+        orderId: String(orderId),
+        orderNumber: String(orderNumber || orderId),
+        eventType: status === 'sent' ? 'email_sent' : 'email_failed',
+        actorRole: staffToken.role,
+        actorEmail: staffToken.email,
+        details:
+          status === 'sent'
+            ? `${receiptTarget} receipt email sent to ${to.trim()}.`
+            : `${receiptTarget} receipt email failed: ${errMsg || 'Error'}`,
+      });
+    };
+
     if (!apiKey) {
+      const failMsg = 'RESEND_API_KEY is not configured in server Secrets.';
       if (!isTest) {
+        recordLocalOrderReceipt('failed', failMsg);
         emitOwnerNotification({
-          type: 'email_failed',
-          title: 'Email Delivery Failed (Resend Missing)',
-          description: `Could not email ${to.trim()}: RESEND_API_KEY is not configured in server Secrets.`,
+          type: purpose === 'early_access' ? 'early_access_email_failed' : 'email_failed',
+          category: 'email_errors',
+          title: 'Email Dispatch Not Sent (Missing Key)',
+          description: `To ${to.trim()}: ${failMsg}`,
+          orderId: typeof orderId === 'string' ? orderId : undefined,
+          orderNumber: typeof orderNumber === 'string' ? orderNumber : undefined,
           customerLabel: to.trim(),
-          targetSection: 'notifications',
+          targetSection: purpose === 'early_access' ? 'early_access' : 'orders',
         });
       }
       res.json({
         sent: false,
-        reason: 'RESEND_API_KEY is not configured in server Secrets.',
+        reason: failMsg,
       });
       return;
     }
@@ -1096,12 +1419,16 @@ async function startServer() {
       if (!resendRes.ok) {
         const errMsg = data.message || `Resend returned ${resendRes.status}`;
         if (!isTest) {
+          recordLocalOrderReceipt('failed', errMsg);
           emitOwnerNotification({
-            type: 'email_failed',
-            title: 'Resend Email Delivery Failed',
+            type: purpose === 'early_access' ? 'early_access_email_failed' : 'email_failed',
+            category: 'email_errors',
+            title: `Email Failed (${String(orderNumber || to.trim())})`,
             description: `Failed sending "${mailSubject}" to ${to.trim()}: ${errMsg}`,
+            orderId: typeof orderId === 'string' ? orderId : undefined,
+            orderNumber: typeof orderNumber === 'string' ? orderNumber : undefined,
             customerLabel: to.trim(),
-            targetSection: 'notifications',
+            targetSection: purpose === 'early_access' ? 'early_access' : 'orders',
           });
         }
         res.status(502).json({
@@ -1110,16 +1437,36 @@ async function startServer() {
         });
         return;
       }
+
+      if (!isTest) {
+        recordLocalOrderReceipt('sent');
+        if (purpose === 'order_receipt' || orderId) {
+          emitOwnerNotification({
+            type: 'order_email_sent',
+            category: 'orders',
+            title: `Order Email Sent — ${String(orderNumber || to.trim())}`,
+            description: `Receipt delivered to ${to.trim()} via Resend.`,
+            orderId: typeof orderId === 'string' ? orderId : undefined,
+            orderNumber: typeof orderNumber === 'string' ? orderNumber : undefined,
+            customerLabel: to.trim(),
+            targetSection: 'orders',
+          });
+        }
+      }
       res.json({ sent: true, id: data.id || '' });
     } catch (err) {
       const errMsg = err instanceof Error ? err.message : 'Failed to reach Resend API.';
       if (!isTest) {
+        recordLocalOrderReceipt('failed', errMsg);
         emitOwnerNotification({
-          type: 'email_failed',
+          type: purpose === 'early_access' ? 'early_access_email_failed' : 'email_failed',
+          category: 'email_errors',
           title: 'Email Network Error',
           description: `Could not reach Resend API for ${to.trim()}: ${errMsg}`,
+          orderId: typeof orderId === 'string' ? orderId : undefined,
+          orderNumber: typeof orderNumber === 'string' ? orderNumber : undefined,
           customerLabel: to.trim(),
-          targetSection: 'notifications',
+          targetSection: purpose === 'early_access' ? 'early_access' : 'orders',
         });
       }
       res.status(502).json({
@@ -1274,8 +1621,8 @@ async function startServer() {
     }
   });
 
-  // NardoPay Payment Verification & Webhook (HMAC-SHA256 OR Admin/Owner approval, atomic once-only stock deduction)
-  const handleNardoVerifyOrWebhook = (req: express.Request, res: express.Response) => {
+  // NardoPay Payment Verification & Webhook (strict webhook or provider endpoint for nardo_pay)
+  const handleNardoVerifyOrWebhook = async (req: express.Request, res: express.Response) => {
     const body = (req.body ?? {}) as Record<string, unknown>;
     const orderNumber = String(body.orderNumber || body.order_number || body.reference || '').trim();
     if (!orderNumber) {
@@ -1310,6 +1657,7 @@ async function startServer() {
       if (!webhookVerified) {
         emitOwnerNotification({
           type: 'payment_failed',
+          category: 'payments',
           title: `Payment Verification Failed: ${orderNumber}`,
           description: 'Invalid NardoPay verification signature received.',
           orderNumber,
@@ -1339,14 +1687,106 @@ async function startServer() {
 
     const order = orders[orderIdx];
     const now = new Date().toISOString();
+    const ref = String(body.transactionRef || body.transaction_id || `VERIFIED-${orderNumber}`);
     const webhookStatus = String(body.status || '').toLowerCase();
+
     if (webhookVerified && (webhookStatus === 'failed' || webhookStatus === 'cancelled')) {
       orders[orderIdx] = { ...order, paymentStatus: 'failed', updatedAt: now };
       state.orders = orders;
       state.updatedAt = now;
       saveClubStateFile(state);
+      appendOrderHistory({
+        orderId: String(order.id || orderNumber),
+        orderNumber,
+        eventType: 'payment_failed',
+        actorRole: 'nardopay_webhook',
+        details: `NardoPay reported payment ${webhookStatus}.`,
+      });
+      emitOwnerNotification({
+        type: 'payment_failed',
+        category: 'payments',
+        title: `Payment Failed — ${orderNumber}`,
+        description: `${String(order.customerName || 'Customer')} • NardoPay status: ${webhookStatus}.`,
+        orderId: String(order.id || orderNumber),
+        orderNumber,
+        targetSection: 'orders',
+      });
       res.json({ verified: false, status: 'failed', orderNumber });
       return;
+    }
+
+    if (!webhookVerified && String(order.paymentStatus) === 'verified_paid') {
+      res.json({
+        verified: true,
+        verificationMode: 'provider_webhook_hmac',
+        reference: String(order.paymentReference || ref),
+        verifiedAt: String(order.paymentVerifiedAt || now),
+        inventoryDeductedNow: false,
+        alreadyVerified: true,
+      });
+      return;
+    }
+
+    const isNardoMethod = String(order.paymentMethod || 'nardo_pay') === 'nardo_pay';
+    let verificationMode = webhookVerified ? 'provider_webhook_hmac' : 'provider_api_verified';
+
+    if (!webhookVerified && isNardoMethod) {
+      const verifyEndpoint = (
+        process.env.NARDO_PAY_VERIFICATION_ENDPOINT ||
+        process.env.NARDOPAY_VERIFICATION_ENDPOINT ||
+        ''
+      ).trim();
+      const nardoKey = getEffectiveNardoKey(secrets);
+      let providerConfirmed = false;
+
+      if (verifyEndpoint && nardoKey) {
+        try {
+          const pRes = await fetch(verifyEndpoint, {
+            method: 'POST',
+            headers: {
+              Authorization: `Bearer ${nardoKey}`,
+              'Content-Type': 'application/json',
+            },
+            body: JSON.stringify({
+              orderNumber,
+              reference: orderNumber,
+              transactionRef: body.transactionRef || body.transaction_id || '',
+            }),
+          });
+          const pData = (await pRes.json().catch(() => ({}))) as {
+            paid?: boolean;
+            verified?: boolean;
+            status?: string;
+            amount?: number;
+          };
+          const pStatus = String(pData.status || '').toLowerCase();
+          const amountMatches =
+            pData.amount === undefined ||
+            Math.abs(Number(pData.amount) - Number(order.total || 0)) <= 0.01;
+          providerConfirmed =
+            pRes.ok &&
+            amountMatches &&
+            (Boolean(pData.verified) ||
+              Boolean(pData.paid) ||
+              pStatus === 'paid' ||
+              pStatus === 'completed' ||
+              pStatus === 'succeeded');
+        } catch {
+          providerConfirmed = false;
+        }
+      }
+
+      if (!providerConfirmed) {
+        res.status(422).json({
+          verified: false,
+          awaitingWebhook: true,
+          error:
+            'Payment cannot be marked paid yet. Awaiting signed NardoPay webhook or confirmed NardoPay server verification.',
+        });
+        return;
+      }
+    } else if (!webhookVerified && !isNardoMethod) {
+      verificationMode = `staff_${staffToken!.role}_whatsapp_reconciled`;
     }
 
     if (webhookVerified && body.amount !== undefined) {
@@ -1358,7 +1798,6 @@ async function startServer() {
       }
     }
 
-    const ref = String(body.transactionRef || body.transaction_id || `VERIFIED-${orderNumber}`);
     const alreadyDeducted = Boolean(order.inventoryDeducted);
     let inventoryDeductedNow = false;
 
@@ -1377,7 +1816,21 @@ async function startServer() {
             (sum, i) => sum + Math.max(0, Math.floor(Number(i.quantity) || 0)),
             0
           );
-          return { ...p, stock: Math.max(0, (Number(p.stock) || 0) - totalQty) };
+          const nextStock = Math.max(0, (Number(p.stock) || 0) - totalQty);
+          if (nextStock <= 3) {
+            emitOwnerNotification({
+              type: 'low_stock',
+              category: 'orders',
+              title:
+                nextStock === 0
+                  ? `Sold Out — ${String(p.title)}`
+                  : `Low Stock (${nextStock} left) — ${String(p.title)}`,
+              description: `${String(p.title)} reached ${nextStock} unit(s) after order ${orderNumber}.`,
+              targetSection: 'products',
+              dedupeKey: `low-stock:${String(p.id)}:${nextStock}`,
+            });
+          }
+          return { ...p, stock: nextStock };
         });
       }
     }
@@ -1395,20 +1848,34 @@ async function startServer() {
     state.updatedAt = now;
     saveClubStateFile(state);
 
+    if (inventoryDeductedNow) {
+      appendOrderHistory({
+        orderId: String(order.id || orderNumber),
+        orderNumber,
+        eventType: 'payment_verified',
+        actorRole: webhookVerified ? 'nardopay_webhook' : staffToken?.role || 'system',
+        actorEmail: staffToken?.email,
+        details: `Payment verified (${verificationMode}, ref ${ref}) and inventory deducted once.`,
+      });
+    }
+
     emitOwnerNotification({
       type: 'payment_verified',
-      title: `Payment Verified: ${orderNumber}`,
-      description: webhookVerified
-        ? `NardoPay webhook settlement confirmed (${body.amount ?? order.total} ${body.currency ?? order.currency}) • Ref: ${ref}`
-        : `Settlement confirmed by ${staffToken!.role.toUpperCase()} (${staffToken!.email}) • Ref: ${ref}`,
+      category: 'payments',
+      title: `Payment Verified — ${orderNumber}`,
+      description: `${String(order.customerName || 'Customer')} • ${Number(order.total || 0)} ${String(
+        order.currency || 'MAD'
+      )} • Ref ${ref}`,
+      orderId: String(order.id || orderNumber),
       orderNumber,
+      customerLabel: String(order.customerName || ''),
       targetSection: 'orders',
       dedupeKey: `payment-verified:${orderNumber}`,
     });
 
     res.json({
       verified: true,
-      verificationMode: webhookVerified ? 'provider_webhook_hmac' : 'manual_staff_approval',
+      verificationMode,
       method: webhookVerified ? 'nardo_signature' : `staff_${staffToken!.role}`,
       reference: ref,
       verifiedAt: now,
@@ -1665,17 +2132,20 @@ async function startServer() {
   // 5. REAL-TIME OWNER NOTIFICATION STREAM (SSE) & ISOLATED TEST CENTER API
   // =========================================================================
   app.get('/api/club/events/stream', requireAdminOrOwner, (req, res) => {
+    const staffToken = extractToken(req, ['admin', 'owner'])!;
+    const role = staffToken.role === 'owner' ? 'owner' : 'admin';
+
     res.setHeader('Content-Type', 'text/event-stream');
     res.setHeader('Cache-Control', 'no-cache, no-transform');
     res.setHeader('Connection', 'keep-alive');
     res.flushHeaders?.();
 
     registerSseClient(res);
-    const store = loadNotificationsStore();
+    const scoped = listNotificationsForRole(role);
     res.write(
       `event: connected\ndata: ${JSON.stringify({
         connectedAt: new Date().toISOString(),
-        unreadCount: store.notifications.filter((n) => !n.read).length,
+        unreadCount: scoped.filter((n) => !n.read).length,
       })}\n\n`
     );
 
@@ -1694,19 +2164,26 @@ async function startServer() {
     });
   });
 
-  app.get('/api/club/notifications', requireAdminOrOwner, (_req, res) => {
-    const store = loadNotificationsStore();
+  app.get('/api/club/notifications', requireAdminOrOwner, (req, res) => {
+    const staffToken = extractToken(req, ['admin', 'owner'])!;
+    const role = staffToken.role === 'owner' ? 'owner' : 'admin';
+    const category = typeof req.query.category === 'string' ? req.query.category : null;
+    const notifications = listNotificationsForRole(role, category);
+    const allForCount =
+      category && category !== 'all' ? listNotificationsForRole(role, null) : notifications;
     res.json({
-      notifications: store.notifications,
-      unreadCount: store.notifications.filter((n) => !n.read).length,
+      notifications,
+      unreadCount: allForCount.filter((n) => !n.read).length,
       connectedClients: getSseClientCount(),
     });
   });
 
   app.post('/api/club/notifications/:id/read', requireAdminOrOwner, (req, res) => {
-    const id = String(req.params.id || '').trim();
+    const staffToken = extractToken(req, ['admin', 'owner'])!;
+    const role = staffToken.role === 'owner' ? 'owner' : 'admin';
+    const id = decodeURIComponent(String(req.params.id || '').trim());
     const read = typeof req.body?.read === 'boolean' ? req.body.read : true;
-    const notifications = markNotificationRead(id, read);
+    const notifications = markNotificationRead(id, read, role);
     res.json({
       ok: true,
       notifications,
@@ -1714,18 +2191,116 @@ async function startServer() {
     });
   });
 
-  app.post('/api/club/notifications/read-all', requireAdminOrOwner, (_req, res) => {
-    const notifications = markAllNotificationsRead();
+  app.post('/api/club/notifications/read-all', requireAdminOrOwner, (req, res) => {
+    const staffToken = extractToken(req, ['admin', 'owner'])!;
+    const role = staffToken.role === 'owner' ? 'owner' : 'admin';
+    const notifications = markAllNotificationsRead(role);
     res.json({ ok: true, notifications, unreadCount: 0 });
   });
 
-  app.delete('/api/club/notifications/clear-tests', requireAdminOrOwner, (_req, res) => {
-    const notifications = clearTestNotifications();
+  app.delete('/api/club/notifications/clear-tests', requireAdminOrOwner, (req, res) => {
+    const staffToken = extractToken(req, ['admin', 'owner'])!;
+    const role = staffToken.role === 'owner' ? 'owner' : 'admin';
+    const notifications = clearTestNotifications(role);
     res.json({
       ok: true,
       notifications,
       unreadCount: notifications.filter((n) => !n.read).length,
     });
+  });
+
+  app.delete('/api/club/notifications/:id', requireAdminOrOwner, (req, res) => {
+    const staffToken = extractToken(req, ['admin', 'owner'])!;
+    const role = staffToken.role === 'owner' ? 'owner' : 'admin';
+    const id = decodeURIComponent(String(req.params.id || '').trim());
+    const notifications = deleteNotificationById(id, role);
+    res.json({
+      ok: true,
+      deletedId: id,
+      notifications,
+      unreadCount: notifications.filter((n) => !n.read).length,
+    });
+  });
+
+  // Web Push (VAPID) Endpoints
+  app.get('/api/club/push/vapid-public-key', (_req, res) => {
+    const pub = (process.env.VAPID_PUBLIC_KEY || '').trim();
+    const priv = (process.env.VAPID_PRIVATE_KEY || '').trim();
+    res.json({
+      configured: Boolean(pub && priv),
+      publicKey: pub,
+    });
+  });
+
+  app.get('/api/club/push/subscriptions', requireAdminOrOwner, (req, res) => {
+    const staffToken = extractToken(req, ['admin', 'owner'])!;
+    const role = staffToken.role === 'owner' ? 'owner' : 'admin';
+    res.json({ subscriptions: listPushSubscriptionsForStaff(role) });
+  });
+
+  app.post('/api/club/push/subscribe', requireAdminOrOwner, (req, res) => {
+    const staffToken = extractToken(req, ['admin', 'owner'])!;
+    const role = staffToken.role === 'owner' ? 'owner' : 'admin';
+    const endpoint = String(req.body?.endpoint || '').trim();
+    const p256dh = String(req.body?.keys?.p256dh || req.body?.p256dh || '').trim();
+    const auth = String(req.body?.keys?.auth || req.body?.auth || '').trim();
+    if (!endpoint.startsWith('https://') || !p256dh || !auth) {
+      res.status(400).json({
+        error: 'Valid HTTPS Web Push endpoint and encryption keys (p256dh, auth) are required.',
+      });
+      return;
+    }
+    const saved = upsertPushSubscription({
+      role,
+      userEmail: staffToken.email || role,
+      endpoint,
+      p256dh,
+      auth,
+      userAgent: String(req.body?.userAgent || req.headers['user-agent'] || '').slice(0, 260),
+    });
+    const { p256dh: _p, auth: _a, ...pubView } = saved;
+    res.json({ ok: true, subscription: pubView });
+  });
+
+  app.post('/api/club/push/unsubscribe', requireAdminOrOwner, (req, res) => {
+    const staffToken = extractToken(req, ['admin', 'owner'])!;
+    const role = staffToken.role === 'owner' ? 'owner' : 'admin';
+    if (req.body?.endpoint) {
+      removePushSubscriptionByEndpoint(String(req.body.endpoint));
+    } else if (req.body?.id) {
+      removePushSubscriptionById(String(req.body.id), role);
+    }
+    res.json({ ok: true });
+  });
+
+  app.delete('/api/club/push/subscriptions/:id', requireAdminOrOwner, (req, res) => {
+    const staffToken = extractToken(req, ['admin', 'owner'])!;
+    const role = staffToken.role === 'owner' ? 'owner' : 'admin';
+    const id = decodeURIComponent(String(req.params.id || '').trim());
+    removePushSubscriptionById(id, role);
+    res.json({ ok: true, deletedId: id });
+  });
+
+  app.post('/api/club/push/test', requireAdminOrOwner, async (req, res) => {
+    const staffToken = extractToken(req, ['admin', 'owner'])!;
+    const role = staffToken.role === 'owner' ? 'owner' : 'admin';
+    const result = await dispatchLocalWebPush(
+      role,
+      {
+        title: String(req.body?.title || 'CRESCENT CLUB® — Push Active'),
+        body: String(
+          req.body?.body || `Real Web Push verified for ${role.toUpperCase()} (${staffToken.email || 'staff'}).`
+        ),
+        url: role === 'owner' ? '/owner?tab=notifications' : '/admin?tab=orders',
+        tag: `push-test-${Date.now()}`,
+      },
+      req.body?.subscriptionId ? String(req.body.subscriptionId) : undefined
+    );
+    if (result.sentCount === 0 && result.errors.length > 0) {
+      res.status(422).json({ ok: false, ...result });
+      return;
+    }
+    res.json({ ok: true, ...result });
   });
 
   // Real Storefront Order Event Emitter (broadcasts immediately to open Owner App)
@@ -1908,6 +2483,9 @@ async function startServer() {
       hasAdminPassword: Boolean((process.env.ADMIN_PASSWORD || '').trim() || secrets.adminPasswordHash),
       hasOwnerPassword: Boolean((process.env.OWNER_PASSWORD || '').trim() || secrets.ownerPasswordHash),
       hasCronSecret: Boolean((process.env.CRON_SECRET || '').trim()),
+      hasVapidKeys: Boolean(
+        (process.env.VAPID_PUBLIC_KEY || '').trim() && (process.env.VAPID_PRIVATE_KEY || '').trim()
+      ),
       sseClients: getSseClientCount(),
     });
   });

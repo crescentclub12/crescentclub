@@ -20,6 +20,7 @@ export interface ClubProduct {
   sizes: SizeOption[];
   stock: number; // 0 = Sold out
   featured: boolean;
+  active?: boolean;
   createdAt: string;
 }
 
@@ -125,7 +126,25 @@ export interface ClubOrder {
   customerReceiptError?: string;
   ownerReceiptStatus: 'not_sent' | 'sent' | 'failed';
   ownerReceiptError?: string;
-  status: 'pending' | 'paid' | 'confirmed' | 'shipped' | 'delivered';
+  status: 'pending' | 'paid' | 'confirmed' | 'shipped' | 'delivered' | 'cancelled' | 'completed';
+  inventoryDeducted?: boolean;
+  inventoryRestored?: boolean;
+  cancelledAt?: string;
+  cancelledBy?: string;
+  cancellationReason?: string;
+  updatedAt?: string;
+  createdAt: string;
+}
+
+export interface OrderHistoryEntry {
+  id: string;
+  orderId: string;
+  orderNumber: string;
+  eventType: string;
+  actorRole: string;
+  actorEmail?: string;
+  details: string;
+  metadata?: Record<string, unknown>;
   createdAt: string;
 }
 
@@ -187,36 +206,67 @@ export interface SchedulerStateResponse {
 
 export type OwnerNotificationType =
   | 'order_new'
+  | 'order_confirmed'
+  | 'order_cancelled'
   | 'payment_verified'
   | 'payment_failed'
+  | 'order_email_sent'
   | 'early_access_request'
   | 'early_access_approved'
+  | 'early_access_email_sent'
+  | 'early_access_email_failed'
   | 'schedule_completed'
   | 'email_failed'
   | 'low_stock'
   | 'store_status'
   | 'system_error';
 
+export type NotificationCategory =
+  | 'all'
+  | 'orders'
+  | 'early_access'
+  | 'payments'
+  | 'email_errors'
+  | 'cancellations';
+
 export type OwnerSectionTarget =
   | 'overview'
   | 'notifications'
   | 'orders'
   | 'early_access'
+  | 'products'
   | 'settings';
 
 export interface OwnerNotification {
   id: string;
   type: OwnerNotificationType;
+  category?: NotificationCategory | string;
   title: string;
   description: string;
   createdAt: string;
   read: boolean;
   isTest: boolean;
+  targetRole?: 'both' | 'owner' | 'admin';
   orderId?: string;
   orderNumber?: string;
+  subscriberId?: string;
   customerLabel?: string;
   targetSection: OwnerSectionTarget;
+  metadata?: Record<string, unknown>;
   testOrderSnapshot?: ClubOrder;
+}
+
+export interface PushSubscriptionInfo {
+  id: string;
+  role: 'owner' | 'admin';
+  userEmail: string;
+  endpoint: string;
+  userAgent?: string;
+  enabled: boolean;
+  lastError?: string;
+  lastSentAt?: string;
+  createdAt: string;
+  updatedAt: string;
 }
 
 export interface OwnerNotificationPreferences {

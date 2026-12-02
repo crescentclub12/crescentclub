@@ -4,18 +4,34 @@ import path from 'path';
 import type express from 'express';
 import type {
   ClubOrder,
+  NotificationCategory,
+  OrderHistoryEntry,
   OwnerNotification,
   OwnerNotificationType,
   OwnerSectionTarget,
+  PushSubscriptionInfo,
   TestOrderRecord,
 } from '../src/types.ts';
+import { sendWebPushNotification } from './webPush.ts';
 
 const DATA_DIR = path.resolve(process.env.CLUB_DATA_DIR || path.join(process.cwd(), '.data'));
 const NOTIFICATIONS_FILE = path.join(DATA_DIR, 'owner-notifications.json');
 const TEST_ORDERS_FILE = path.join(DATA_DIR, 'test-orders.json');
+const ORDER_HISTORY_FILE = path.join(DATA_DIR, 'order-history.json');
+const PUSH_SUBSCRIPTIONS_FILE = path.join(DATA_DIR, 'push-subscriptions.json');
+
+export interface StoredNotification extends OwnerNotification {
+  readByOwner?: boolean;
+  readByAdmin?: boolean;
+}
+
+export interface StoredPushSubscription extends PushSubscriptionInfo {
+  p256dh: string;
+  auth: string;
+}
 
 interface NotificationsStoreData {
-  notifications: OwnerNotification[];
+  notifications: StoredNotification[];
   dedupeKeys: string[];
 }
 
@@ -85,34 +101,284 @@ export function broadcastSseEvent(eventName: string, payload: unknown) {
 
 export interface EmitNotificationInput {
   type: OwnerNotificationType;
+  category?: NotificationCategory | string;
   title: string;
   description: string;
   isTest?: boolean;
+  targetRole?: 'both' | 'owner' | 'admin';
   orderId?: string;
   orderNumber?: string;
+  subscriberId?: string;
   customerLabel?: string;
   targetSection?: OwnerSectionTarget;
   dedupeKey?: string;
+  metadata?: Record<string, unknown>;
   testOrderSnapshot?: ClubOrder;
+}
+
+export function resolveNotificationCategory(
+  type: OwnerNotificationType | string,
+  explicit?: string
+): NotificationCategory {
+  if (
+    explicit === 'orders' ||
+    explicit === 'early_access' ||
+    explicit === 'payments' ||
+    explicit === 'email_errors' ||
+    explicit === 'cancellations'
+  ) {
+    return explicit;
+  }
+  switch (type) {
+    case 'order_cancelled':
+      return 'cancellations';
+    case 'payment_verified':
+    case 'payment_failed':
+      return 'payments';
+    case 'email_failed':
+    case 'early_access_email_failed':
+      return 'email_errors';
+    case 'early_access_request':
+    case 'early_access_approved':
+    case 'early_access_email_sent':
+    case 'schedule_completed':
+      return 'early_access';
+    case 'order_new':
+    case 'order_confirmed':
+    case 'order_email_sent':
+    case 'low_stock':
+    case 'store_status':
+    case 'system_error':
+    default:
+      return 'orders';
+  }
 }
 
 function defaultTargetSection(type: OwnerNotificationType): OwnerSectionTarget {
   switch (type) {
     case 'order_new':
+    case 'order_confirmed':
+    case 'order_cancelled':
+    case 'order_email_sent':
     case 'payment_verified':
     case 'payment_failed':
       return 'orders';
     case 'early_access_request':
     case 'early_access_approved':
-      return 'early_access';
+    case 'early_access_email_sent':
+    case 'early_access_email_failed':
     case 'schedule_completed':
-    case 'email_failed':
+      return 'early_access';
     case 'low_stock':
+      return 'products';
+    case 'email_failed':
     case 'store_status':
     case 'system_error':
     default:
       return 'overview';
   }
+}
+
+function mapNotificationForRole(
+  n: StoredNotification,
+  role: 'owner' | 'admin'
+): OwnerNotification {
+  const read =
+    role === 'owner'
+      ? n.readByOwner !== undefined
+        ? Boolean(n.readByOwner)
+        : Boolean(n.read)
+      : n.readByAdmin !== undefined
+      ? Boolean(n.readByAdmin)
+      : Boolean(n.read);
+  return {
+    id: n.id,
+    type: n.type,
+    category: resolveNotificationCategory(n.type, n.category),
+    title: n.title,
+    description: n.description,
+    createdAt: n.createdAt,
+    read,
+    isTest: Boolean(n.isTest),
+    targetRole: n.targetRole || 'both',
+    orderId: n.orderId,
+    orderNumber: n.orderNumber,
+    subscriberId: n.subscriberId,
+    customerLabel: n.customerLabel,
+    targetSection: n.targetSection,
+    metadata: n.metadata,
+    testOrderSnapshot: n.testOrderSnapshot,
+  };
+}
+
+export function listNotificationsForRole(
+  role: 'owner' | 'admin',
+  category?: string | null
+): OwnerNotification[] {
+  const store = loadNotificationsStore();
+  const scoped = store.notifications
+    .filter((n) => !n.targetRole || n.targetRole === 'both' || n.targetRole === role)
+    .map((n) => mapNotificationForRole(n, role));
+  if (!category || category === 'all') {
+    return scoped;
+  }
+  return scoped.filter((n) => n.category === category);
+}
+
+// =========================================================================
+// WEB PUSH SUBSCRIPTIONS STORAGE (.data/push-subscriptions.json)
+// =========================================================================
+export function loadPushSubscriptions(): StoredPushSubscription[] {
+  ensureDir();
+  if (!fs.existsSync(PUSH_SUBSCRIPTIONS_FILE)) {
+    atomicWrite(PUSH_SUBSCRIPTIONS_FILE, []);
+    return [];
+  }
+  try {
+    const raw = fs.readFileSync(PUSH_SUBSCRIPTIONS_FILE, 'utf8');
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as StoredPushSubscription[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+export function savePushSubscriptions(subs: StoredPushSubscription[]) {
+  atomicWrite(PUSH_SUBSCRIPTIONS_FILE, subs.slice(0, 100));
+}
+
+export function listPushSubscriptionsForStaff(role: 'owner' | 'admin'): PushSubscriptionInfo[] {
+  return loadPushSubscriptions()
+    .filter((s) => role === 'owner' || s.role === 'admin')
+    .map(({ p256dh: _p, auth: _a, ...rest }) => rest);
+}
+
+export function upsertPushSubscription(input: {
+  role: 'owner' | 'admin';
+  userEmail: string;
+  endpoint: string;
+  p256dh: string;
+  auth: string;
+  userAgent?: string;
+}): StoredPushSubscription {
+  const now = new Date().toISOString();
+  const subs = loadPushSubscriptions();
+  const existingIdx = subs.findIndex((s) => s.endpoint === input.endpoint);
+  if (existingIdx !== -1) {
+    subs[existingIdx] = {
+      ...subs[existingIdx],
+      role: input.role,
+      userEmail: input.userEmail,
+      p256dh: input.p256dh,
+      auth: input.auth,
+      userAgent: input.userAgent,
+      enabled: true,
+      lastError: undefined,
+      updatedAt: now,
+    };
+    savePushSubscriptions(subs);
+    return subs[existingIdx];
+  }
+  const created: StoredPushSubscription = {
+    id: `push-${Date.now()}-${crypto.randomBytes(2).toString('hex')}`,
+    role: input.role,
+    userEmail: input.userEmail,
+    endpoint: input.endpoint,
+    p256dh: input.p256dh,
+    auth: input.auth,
+    userAgent: input.userAgent,
+    enabled: true,
+    createdAt: now,
+    updatedAt: now,
+  };
+  savePushSubscriptions([created, ...subs]);
+  return created;
+}
+
+export function removePushSubscriptionByEndpoint(endpoint: string) {
+  const next = loadPushSubscriptions().filter((s) => s.endpoint !== endpoint);
+  savePushSubscriptions(next);
+}
+
+export function removePushSubscriptionById(id: string, role?: 'owner' | 'admin') {
+  const next = loadPushSubscriptions().filter((s) => {
+    if (s.id !== id) return true;
+    if (role === 'admin' && s.role !== 'admin') return true;
+    return false;
+  });
+  savePushSubscriptions(next);
+}
+
+export async function dispatchLocalWebPush(
+  targetRole: 'both' | 'owner' | 'admin',
+  payload: {
+    title: string;
+    body: string;
+    url?: string;
+    tag?: string;
+    badgeCount?: number;
+    notificationId?: string;
+    orderNumber?: string;
+    type?: string;
+  },
+  specificSubId?: string
+): Promise<{ sentCount: number; failedCount: number; removedCount: number; errors: string[] }> {
+  const publicKey = (process.env.VAPID_PUBLIC_KEY || '').trim();
+  const privateKey = (process.env.VAPID_PRIVATE_KEY || '').trim();
+  const subject = (process.env.VAPID_SUBJECT || 'mailto:crescentclub012@gmail.com').trim();
+  if (!publicKey || !privateKey) {
+    return {
+      sentCount: 0,
+      failedCount: 0,
+      removedCount: 0,
+      errors: ['VAPID keys not configured.'],
+    };
+  }
+
+  let subs = loadPushSubscriptions().filter((s) => s.enabled);
+  if (specificSubId) {
+    subs = subs.filter((s) => s.id === specificSubId);
+  } else if (targetRole !== 'both') {
+    subs = subs.filter((s) => s.role === targetRole);
+  }
+  if (subs.length === 0) {
+    return { sentCount: 0, failedCount: 0, removedCount: 0, errors: [] };
+  }
+
+  let sentCount = 0;
+  let failedCount = 0;
+  let removedCount = 0;
+  const errors: string[] = [];
+  const allSubs = loadPushSubscriptions();
+  const now = new Date().toISOString();
+
+  for (const sub of subs) {
+    const res = await sendWebPushNotification(
+      { endpoint: sub.endpoint, p256dh: sub.p256dh, auth: sub.auth },
+      payload,
+      { publicKey, privateKey, subject }
+    );
+    const idx = allSubs.findIndex((item) => item.id === sub.id);
+    if (res.ok) {
+      sentCount += 1;
+      if (idx !== -1) {
+        allSubs[idx] = { ...allSubs[idx], lastSentAt: now, lastError: undefined, updatedAt: now };
+      }
+    } else if (res.expired) {
+      removedCount += 1;
+      if (idx !== -1) {
+        allSubs.splice(idx, 1);
+      }
+    } else {
+      failedCount += 1;
+      if (res.error) errors.push(res.error);
+      if (idx !== -1) {
+        allSubs[idx] = { ...allSubs[idx], lastError: res.error || 'Push failed', updatedAt: now };
+      }
+    }
+  }
+  savePushSubscriptions(allSubs);
+  return { sentCount, failedCount, removedCount, errors };
 }
 
 export function emitOwnerNotification(input: EmitNotificationInput): OwnerNotification | null {
@@ -125,19 +391,28 @@ export function emitOwnerNotification(input: EmitNotificationInput): OwnerNotifi
   const isTest = Boolean(input.isTest);
   const rawTitle = input.title.trim();
   const title = isTest && !rawTitle.startsWith('[TEST]') ? `[TEST] ${rawTitle}` : rawTitle;
+  const category = resolveNotificationCategory(input.type, input.category);
+  const targetRole = input.targetRole || 'both';
+  const targetSection = input.targetSection || defaultTargetSection(input.type);
 
-  const notification: OwnerNotification = {
+  const notification: StoredNotification = {
     id: `notif-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`,
     type: input.type,
+    category,
     title,
     description: input.description.trim(),
     createdAt: new Date().toISOString(),
     read: false,
+    readByOwner: false,
+    readByAdmin: false,
     isTest,
+    targetRole,
     orderId: input.orderId,
     orderNumber: input.orderNumber,
+    subscriberId: input.subscriberId,
     customerLabel: input.customerLabel,
-    targetSection: input.targetSection || defaultTargetSection(input.type),
+    targetSection,
+    metadata: input.metadata,
     testOrderSnapshot: input.testOrderSnapshot,
   };
 
@@ -148,33 +423,132 @@ export function emitOwnerNotification(input: EmitNotificationInput): OwnerNotifi
   saveNotificationsStore(store);
 
   broadcastSseEvent('notification:new', notification);
-  return notification;
+
+  if (!isTest) {
+    const unreadOwner = store.notifications.filter((n) => !n.readByOwner).length;
+    const baseRoute = '/owner';
+    const url = notification.orderNumber
+      ? `${baseRoute}?tab=orders&order=${encodeURIComponent(notification.orderNumber)}`
+      : `${baseRoute}?tab=${encodeURIComponent(targetSection)}`;
+    void dispatchLocalWebPush(targetRole, {
+      title,
+      body: notification.description,
+      url,
+      tag: notification.orderNumber ? `cc-${notification.orderNumber}` : notification.type,
+      badgeCount: unreadOwner,
+      notificationId: notification.id,
+      orderNumber: notification.orderNumber,
+      type: notification.type,
+    }).catch(() => {});
+  }
+
+  return mapNotificationForRole(notification, 'owner');
 }
 
-export function markNotificationRead(id: string, read: boolean): OwnerNotification[] {
+export function markNotificationRead(
+  id: string,
+  read: boolean,
+  role: 'owner' | 'admin' = 'owner'
+): OwnerNotification[] {
+  const store = loadNotificationsStore();
+  store.notifications = store.notifications.map((n) => {
+    if (n.id !== id) return n;
+    if (role === 'owner') {
+      return { ...n, read, readByOwner: read };
+    }
+    return { ...n, readByAdmin: read };
+  });
+  saveNotificationsStore(store);
+  const mapped = listNotificationsForRole(role);
+  broadcastSseEvent('notification:sync', {
+    unreadCount: mapped.filter((n) => !n.read).length,
+  });
+  return mapped;
+}
+
+export function markAllNotificationsRead(role: 'owner' | 'admin' = 'owner'): OwnerNotification[] {
   const store = loadNotificationsStore();
   store.notifications = store.notifications.map((n) =>
-    n.id === id ? { ...n, read } : n
+    role === 'owner' ? { ...n, read: true, readByOwner: true } : { ...n, readByAdmin: true }
   );
   saveNotificationsStore(store);
-  broadcastSseEvent('notification:sync', { unreadCount: store.notifications.filter((n) => !n.read).length });
-  return store.notifications;
-}
-
-export function markAllNotificationsRead(): OwnerNotification[] {
-  const store = loadNotificationsStore();
-  store.notifications = store.notifications.map((n) => ({ ...n, read: true }));
-  saveNotificationsStore(store);
   broadcastSseEvent('notification:sync', { unreadCount: 0 });
-  return store.notifications;
+  return listNotificationsForRole(role);
 }
 
-export function clearTestNotifications(): OwnerNotification[] {
+export function deleteNotificationById(
+  id: string,
+  role: 'owner' | 'admin' = 'owner'
+): OwnerNotification[] {
+  const store = loadNotificationsStore();
+  store.notifications = store.notifications.filter((n) => n.id !== id);
+  saveNotificationsStore(store);
+  const mapped = listNotificationsForRole(role);
+  broadcastSseEvent('notification:sync', {
+    unreadCount: mapped.filter((n) => !n.read).length,
+  });
+  return mapped;
+}
+
+export function clearTestNotifications(role: 'owner' | 'admin' = 'owner'): OwnerNotification[] {
   const store = loadNotificationsStore();
   store.notifications = store.notifications.filter((n) => !n.isTest);
   saveNotificationsStore(store);
-  broadcastSseEvent('notification:sync', { unreadCount: store.notifications.filter((n) => !n.read).length });
-  return store.notifications;
+  const mapped = listNotificationsForRole(role);
+  broadcastSseEvent('notification:sync', {
+    unreadCount: mapped.filter((n) => !n.read).length,
+  });
+  return mapped;
+}
+
+// =========================================================================
+// ORDER AUDIT HISTORY (.data/order-history.json)
+// =========================================================================
+export function loadAllOrderHistory(): OrderHistoryEntry[] {
+  ensureDir();
+  if (!fs.existsSync(ORDER_HISTORY_FILE)) {
+    atomicWrite(ORDER_HISTORY_FILE, []);
+    return [];
+  }
+  try {
+    const raw = fs.readFileSync(ORDER_HISTORY_FILE, 'utf8');
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as OrderHistoryEntry[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+export function appendOrderHistory(input: {
+  orderId: string;
+  orderNumber: string;
+  eventType: string;
+  actorRole: string;
+  actorEmail?: string;
+  details: string;
+  metadata?: Record<string, unknown>;
+}): OrderHistoryEntry {
+  const entries = loadAllOrderHistory();
+  const record: OrderHistoryEntry = {
+    id: `hist-${Date.now()}-${crypto.randomBytes(2).toString('hex')}`,
+    orderId: input.orderId,
+    orderNumber: input.orderNumber,
+    eventType: input.eventType,
+    actorRole: input.actorRole,
+    actorEmail: input.actorEmail,
+    details: input.details,
+    metadata: input.metadata,
+    createdAt: new Date().toISOString(),
+  };
+  atomicWrite(ORDER_HISTORY_FILE, [record, ...entries].slice(0, 1000));
+  return record;
+}
+
+export function getOrderHistory(orderIdOrNumber: string): OrderHistoryEntry[] {
+  const key = orderIdOrNumber.trim();
+  return loadAllOrderHistory().filter(
+    (entry) => entry.orderId === key || entry.orderNumber === key
+  );
 }
 
 // =========================================================================

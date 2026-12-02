@@ -6,8 +6,11 @@ import type {
   EarlyAccessPassword,
   EarlyAccessSubscriber,
   IntegrationsConfig,
+  NotificationCategory,
+  OrderHistoryEntry,
   OwnerNotification,
   OwnerNotificationType,
+  PushSubscriptionInfo,
   SchedulerStateResponse,
   StoreSettings,
   TestOrderRecord,
@@ -146,6 +149,8 @@ export interface AdminIntegrationsStatusResponse {
   hasAdminPassword?: boolean;
   hasOwnerPassword?: boolean;
   hasCronSecret?: boolean;
+  hasVapidKeys?: boolean;
+  vapidPublicKey?: string;
   smsProviderConfigured?: boolean;
   error?: string;
 }
@@ -168,9 +173,13 @@ export interface NardoCheckoutResponse {
 
 export interface NardoVerifyResponse {
   verified: boolean;
+  awaitingWebhook?: boolean;
+  verificationMode?: string;
   method?: string;
   reference?: string;
   verifiedAt?: string;
+  inventoryDeductedNow?: boolean;
+  alreadyVerified?: boolean;
   error?: string;
 }
 
@@ -444,6 +453,10 @@ export async function sendResendEmail(payload: {
   html: string;
   text?: string;
   isTest?: boolean;
+  orderId?: string;
+  orderNumber?: string;
+  receiptTarget?: 'customer' | 'owner';
+  purpose?: 'order_receipt' | 'early_access' | 'general';
 }) {
   return apiFetch<ResendSendResponse>('/api/club/resend/send', {
     method: 'POST',
@@ -612,8 +625,10 @@ export interface NotificationsListResponse {
   error?: string;
 }
 
-export async function fetchOwnerNotifications() {
-  return apiFetch<NotificationsListResponse>('/api/club/notifications');
+export async function fetchOwnerNotifications(category?: NotificationCategory) {
+  const qs =
+    category && category !== 'all' ? `?category=${encodeURIComponent(category)}` : '';
+  return apiFetch<NotificationsListResponse>(`/api/club/notifications${qs}`);
 }
 
 export async function setNotificationRead(id: string, read = true) {
@@ -633,11 +648,82 @@ export async function markAllOwnerNotificationsRead() {
   );
 }
 
+export async function deleteOwnerNotification(id: string) {
+  return apiFetch<NotificationsListResponse & { ok?: boolean; deletedId?: string }>(
+    `/api/club/notifications/${encodeURIComponent(id)}`,
+    { method: 'DELETE' }
+  );
+}
+
 export async function clearAllTestNotifications() {
   return apiFetch<NotificationsListResponse & { ok?: boolean }>(
     '/api/club/notifications/clear-tests',
     { method: 'DELETE' }
   );
+}
+
+// =========================================================================
+// REAL WEB PUSH (VAPID) SUBSCRIPTIONS API
+// =========================================================================
+
+export async function fetchVapidPublicKey() {
+  return apiFetch<{ configured: boolean; publicKey: string; error?: string }>(
+    '/api/club/push/vapid-public-key',
+    { method: 'GET' }
+  );
+}
+
+export async function fetchPushSubscriptions() {
+  return apiFetch<{ subscriptions: PushSubscriptionInfo[]; error?: string }>(
+    '/api/club/push/subscriptions',
+    { method: 'GET' }
+  );
+}
+
+export async function subscribeWebPush(payload: {
+  endpoint: string;
+  keys: { p256dh: string; auth: string };
+  userAgent?: string;
+}) {
+  return apiFetch<{ ok?: boolean; subscription?: PushSubscriptionInfo; error?: string }>(
+    '/api/club/push/subscribe',
+    {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }
+  );
+}
+
+export async function unsubscribeWebPush(payload: { endpoint?: string; id?: string }) {
+  return apiFetch<{ ok?: boolean; error?: string }>('/api/club/push/unsubscribe', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function deletePushSubscription(id: string) {
+  return apiFetch<{ ok?: boolean; deletedId?: string; error?: string }>(
+    `/api/club/push/subscriptions/${encodeURIComponent(id)}`,
+    { method: 'DELETE' }
+  );
+}
+
+export async function sendTestPushNotification(payload?: {
+  subscriptionId?: string;
+  title?: string;
+  body?: string;
+}) {
+  return apiFetch<{
+    ok?: boolean;
+    sentCount?: number;
+    failedCount?: number;
+    removedCount?: number;
+    errors?: string[];
+    error?: string;
+  }>('/api/club/push/test', {
+    method: 'POST',
+    body: JSON.stringify(payload || {}),
+  });
 }
 
 export async function emitRealOrderEvent(payload: {
@@ -1011,14 +1097,52 @@ export async function apiFetchOrders(): Promise<{
 
 export async function apiUpdateOrderStatus(
   id: string,
-  status: ClubOrder['status']
+  status: ClubOrder['status'],
+  reason?: string
 ): Promise<{
   ok: boolean;
-  data: { ok?: boolean; order?: ClubOrder | null; error?: string };
+  data: { ok?: boolean; order?: ClubOrder | null; inventoryRestoredNow?: boolean; error?: string };
 }> {
   return apiFetch(`/api/club/admin/orders/${encodeURIComponent(id)}`, {
     method: 'PATCH',
-    body: JSON.stringify({ status }),
+    body: JSON.stringify({ status, ...(reason ? { reason } : {}) }),
+  }, 'auto');
+}
+
+export async function apiConfirmOrder(id: string): Promise<{
+  ok: boolean;
+  data: { ok?: boolean; order?: ClubOrder | null; error?: string };
+}> {
+  return apiFetch(`/api/club/admin/orders/${encodeURIComponent(id)}/confirm`, {
+    method: 'POST',
+  }, 'auto');
+}
+
+export async function apiCancelOrder(
+  id: string,
+  reason?: string
+): Promise<{
+  ok: boolean;
+  data: {
+    ok?: boolean;
+    order?: ClubOrder | null;
+    inventoryRestoredNow?: boolean;
+    alreadyCancelled?: boolean;
+    error?: string;
+  };
+}> {
+  return apiFetch(`/api/club/admin/orders/${encodeURIComponent(id)}/cancel`, {
+    method: 'POST',
+    body: JSON.stringify({ reason: reason || '' }),
+  }, 'auto');
+}
+
+export async function apiFetchOrderHistory(id: string): Promise<{
+  ok: boolean;
+  data: { history?: OrderHistoryEntry[]; error?: string };
+}> {
+  return apiFetch(`/api/club/admin/orders/${encodeURIComponent(id)}/history`, {
+    method: 'GET',
   }, 'auto');
 }
 

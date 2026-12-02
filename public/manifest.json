@@ -1,18 +1,31 @@
 {
   "name": "CRESCENT CLUB®",
   "short_name": "CRESCENT",
-  "description": "CRESCENT CLUB® — NOT MADE TO BLEND. Limited luxury dark-mode streetwear drops.",
-  "start_url": "/",
+  "description": "CRESCENT CLUB® — Tactical Luxury Apparel & Private Drop Command.",
+  "start_url": "/owner",
+  "scope": "/",
   "display": "standalone",
-  "background_color": "#000000",
-  "theme_color": "#000000",
-  "orientation": "portrait-primary",
+  "orientation": "portrait",
+  "background_color": "#050507",
+  "theme_color": "#050507",
   "icons": [
     {
-      "src": "/assets/aistudio/WhatsApp_Image_2026-08-31_at_21.12.51-removebg-preview_03f64547.png",
+      "src": "/pwa-192x192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/pwa-512x512.png",
       "sizes": "512x512",
       "type": "image/png",
-      "purpose": "any maskable"
+      "purpose": "any"
+    },
+    {
+      "src": "/pwa-maskable-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
     }
   ]
 }

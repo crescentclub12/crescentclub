@@ -8,10 +8,14 @@ import type {
   EarlyAccessPassword,
   EarlyAccessSubscriber,
   IntegrationsConfig,
+  NotificationCategory,
+  OwnerNotification,
   SizeOption,
   StoreSettings,
 } from '../types.ts';
 import {
+  apiCancelOrder,
+  apiConfirmOrder,
   apiDeleteProduct,
   apiDeleteSubscriber,
   apiFetchOrders,
@@ -26,6 +30,7 @@ import {
   apiUpsertSingleProduct,
   claimAdminCredentials as apiClaimAdminCredentials,
   claimOwnerCredentials as apiClaimOwnerCredentials,
+  deleteOwnerNotification,
   emitEarlyAccessApprovedEvent,
   emitEarlyAccessSignupEvent,
   emitLowStockEvent,
@@ -33,6 +38,7 @@ import {
   emitStoreStatusEvent,
   fetchAdminStatus,
   fetchEarlyAccessStatus,
+  fetchOwnerNotifications,
   fetchOwnerStatus,
   fetchPublicClubState,
   lockEarlyAccessSession,
@@ -40,10 +46,13 @@ import {
   loginOwner as apiLoginOwner,
   logoutAdmin as apiLogoutAdmin,
   logoutOwner as apiLogoutOwner,
+  markAllOwnerNotificationsRead,
   sendResendEmail,
   setAdminToken,
   setEarlyAccessToken,
+  setNotificationRead,
   setOwnerToken,
+  subscribeOwnerEventStream,
   syncAccessPasswordsToServer,
   syncClubStateToBackend,
   verifyEarlyAccessCode,
@@ -115,6 +124,12 @@ function migrateOrders(rawOrders: unknown): ClubOrder[] {
     ownerReceiptStatus: o.ownerReceiptStatus || 'not_sent',
     ownerReceiptError: o.ownerReceiptError,
     status: o.status || 'pending',
+    inventoryDeducted: Boolean(o.inventoryDeducted),
+    inventoryRestored: Boolean(o.inventoryRestored),
+    cancelledAt: o.cancelledAt,
+    cancelledBy: o.cancelledBy,
+    cancellationReason: o.cancellationReason,
+    updatedAt: o.updatedAt,
     createdAt: o.createdAt || new Date().toISOString(),
   }));
 }
@@ -329,8 +344,29 @@ interface ClubContextValue {
   resendOwnerReceipt: (orderId: string) => Promise<{ sent: boolean; message: string }>;
   updateOrderStatus: (
     orderId: string,
-    status: ClubOrder['status']
+    status: ClubOrder['status'],
+    reason?: string
   ) => Promise<{ ok: boolean; error?: string }>;
+  confirmOrder: (
+    orderId: string
+  ) => Promise<{ ok: boolean; order?: ClubOrder | null; error?: string }>;
+  cancelOrder: (
+    orderId: string,
+    reason?: string
+  ) => Promise<{
+    ok: boolean;
+    order?: ClubOrder | null;
+    inventoryRestoredNow?: boolean;
+    error?: string;
+  }>;
+  notifications: OwnerNotification[];
+  unreadNotificationsCount: number;
+  notificationsLoading: boolean;
+  refreshNotifications: (category?: NotificationCategory) => Promise<void>;
+  markNotificationRead: (id: string, read?: boolean) => Promise<void>;
+  markAllNotificationsRead: () => Promise<void>;
+  removeNotification: (id: string) => Promise<void>;
+  refreshOrdersAndStaffData: () => Promise<void>;
   resetDemoCatalog: () => Promise<{ ok: boolean; error?: string }>;
   syncAllToD1: () => Promise<{ ok: boolean; message?: string }>;
 }
@@ -413,6 +449,93 @@ export function ClubProvider({ children }: { children: React.ReactNode }) {
     authenticatedEmail: '',
     loading: true,
   });
+  const [notifications, setNotifications] = useState<OwnerNotification[]>([]);
+  const [unreadNotificationsCount, setUnreadNotificationsCount] = useState<number>(0);
+  const [notificationsLoading, setNotificationsLoading] = useState<boolean>(false);
+
+  const syncDeviceBadge = useCallback((count: number) => {
+    try {
+      const nav = navigator as Navigator & {
+        setAppBadge?: (c?: number) => Promise<void>;
+        clearAppBadge?: () => Promise<void>;
+      };
+      if (count > 0) {
+        void nav.setAppBadge?.(count).catch(() => {});
+      } else {
+        void nav.clearAppBadge?.().catch(() => {});
+      }
+      if ('serviceWorker' in navigator && navigator.serviceWorker.controller) {
+        navigator.serviceWorker.controller.postMessage({
+          type: 'BADGE_SYNC',
+          unreadCount: count,
+        });
+      }
+    } catch {
+      // ignore unsupported badge environments
+    }
+  }, []);
+
+  const refreshNotifications = useCallback(
+    async (category?: NotificationCategory) => {
+      if (!adminStatus.authenticated && !ownerStatus.authenticated) return;
+      setNotificationsLoading(true);
+      try {
+        const res = await fetchOwnerNotifications(category);
+        if (res.ok && Array.isArray(res.data.notifications)) {
+          setNotifications(res.data.notifications);
+          const count = Number(res.data.unreadCount) || 0;
+          setUnreadNotificationsCount(count);
+          syncDeviceBadge(count);
+        }
+      } finally {
+        setNotificationsLoading(false);
+      }
+    },
+    [adminStatus.authenticated, ownerStatus.authenticated, syncDeviceBadge]
+  );
+
+  const markNotificationRead = useCallback(
+    async (id: string, read = true) => {
+      const res = await setNotificationRead(id, read);
+      if (res.ok && Array.isArray(res.data.notifications)) {
+        setNotifications(res.data.notifications);
+        const count = Number(res.data.unreadCount) || 0;
+        setUnreadNotificationsCount(count);
+        syncDeviceBadge(count);
+      } else {
+        setNotifications((prev) => prev.map((n) => (n.id === id ? { ...n, read } : n)));
+      }
+    },
+    [syncDeviceBadge]
+  );
+
+  const markAllNotificationsRead = useCallback(async () => {
+    const res = await markAllOwnerNotificationsRead();
+    if (res.ok && Array.isArray(res.data.notifications)) {
+      setNotifications(res.data.notifications);
+      setUnreadNotificationsCount(0);
+      syncDeviceBadge(0);
+    } else {
+      setNotifications((prev) => prev.map((n) => ({ ...n, read: true })));
+      setUnreadNotificationsCount(0);
+      syncDeviceBadge(0);
+    }
+  }, [syncDeviceBadge]);
+
+  const removeNotification = useCallback(
+    async (id: string) => {
+      const res = await deleteOwnerNotification(id);
+      if (res.ok && Array.isArray(res.data.notifications)) {
+        setNotifications(res.data.notifications);
+        const count = Number(res.data.unreadCount) || 0;
+        setUnreadNotificationsCount(count);
+        syncDeviceBadge(count);
+      } else {
+        setNotifications((prev) => prev.filter((n) => n.id !== id));
+      }
+    },
+    [syncDeviceBadge]
+  );
 
   useEffect(() => {
     try {
@@ -577,15 +700,56 @@ export function ClubProvider({ children }: { children: React.ReactNode }) {
   }, [refreshAdminStatus, refreshClubBackendState, refreshEarlyAccessStatus, refreshOwnerStatus]);
 
   useEffect(() => {
-    if (adminStatus.authenticated || ownerStatus.authenticated) {
-      void refreshClubBackendState();
-      void refreshStaffBackendData();
+    if (!adminStatus.authenticated && !ownerStatus.authenticated) {
+      setNotifications([]);
+      setUnreadNotificationsCount(0);
+      syncDeviceBadge(0);
+      return;
     }
+
+    void refreshClubBackendState();
+    void refreshStaffBackendData();
+    void refreshNotifications();
+
+    const stream = subscribeOwnerEventStream({
+      roleToken: ownerStatus.authenticated ? 'owner' : 'admin',
+      onStatusChange: () => {},
+      onNotification: () => {
+        void refreshNotifications();
+        void refreshStaffBackendData();
+      },
+      onSync: () => {
+        void refreshNotifications();
+      },
+    });
+
+    const interval = window.setInterval(() => {
+      void refreshNotifications();
+      void refreshStaffBackendData();
+    }, 12_000);
+
+    const handleFocus = () => {
+      if (document.visibilityState === 'visible') {
+        void refreshNotifications();
+        void refreshStaffBackendData();
+      }
+    };
+    window.addEventListener('focus', handleFocus);
+    document.addEventListener('visibilitychange', handleFocus);
+
+    return () => {
+      stream.close();
+      window.clearInterval(interval);
+      window.removeEventListener('focus', handleFocus);
+      document.removeEventListener('visibilitychange', handleFocus);
+    };
   }, [
     adminStatus.authenticated,
     ownerStatus.authenticated,
     refreshClubBackendState,
+    refreshNotifications,
     refreshStaffBackendData,
+    syncDeviceBadge,
   ]);
 
   const claimAdmin = useCallback(
@@ -1011,23 +1175,27 @@ export function ClubProvider({ children }: { children: React.ReactNode }) {
 
   const upsertProduct = useCallback(
     async (product: ClubProduct): Promise<{ ok: boolean; error?: string }> => {
-      const res = await apiUpsertSingleProduct(product);
+      const normalized: ClubProduct = {
+        ...product,
+        active: product.active !== false,
+      };
+      const res = await apiUpsertSingleProduct(normalized);
       if (!res.ok) {
         return { ok: false, error: res.data?.error || 'Could not save product to database.' };
       }
       setState((prev) => {
-        const exists = prev.products.some((p) => p.id === product.id);
+        const exists = prev.products.some((p) => p.id === normalized.id);
         const nextProducts = exists
-          ? prev.products.map((p) => (p.id === product.id ? product : p))
-          : [product, ...prev.products];
+          ? prev.products.map((p) => (p.id === normalized.id ? normalized : p))
+          : [normalized, ...prev.products];
         return { ...prev, products: nextProducts };
       });
       await refreshClubBackendState();
-      if (product.stock <= 3) {
+      if (normalized.stock <= 3) {
         void emitLowStockEvent({
-          productId: product.id,
-          title: product.title,
-          stock: product.stock,
+          productId: normalized.id,
+          title: normalized.title,
+          stock: normalized.stock,
         });
       }
       return { ok: true };
@@ -1108,6 +1276,7 @@ export function ClubProvider({ children }: { children: React.ReactNode }) {
         subject: state.integrations.resendSubject,
         html,
         text,
+        purpose: 'early_access',
       });
 
       if (res.ok && res.data.sent) {
@@ -1578,6 +1747,10 @@ export function ClubProvider({ children }: { children: React.ReactNode }) {
             from: state.integrations.resendFromEmail,
             subject: `${state.settings.brandName || 'CRESCENT CLUB®'} — Order Receipt ${order.orderNumber}`,
             html,
+            orderId: order.id,
+            orderNumber: order.orderNumber,
+            receiptTarget: 'customer',
+            purpose: 'order_receipt',
           });
           if (res.ok && res.data.sent) {
             custStatus = 'sent';
@@ -1602,6 +1775,10 @@ export function ClubProvider({ children }: { children: React.ReactNode }) {
             from: state.integrations.resendFromEmail,
             subject: `[NEW ORDER] ${order.orderNumber} — ${order.customerName} (${order.country})`,
             html,
+            orderId: order.id,
+            orderNumber: order.orderNumber,
+            receiptTarget: 'owner',
+            purpose: 'order_receipt',
           });
           if (res.ok && res.data.sent) {
             ownStatus = 'sent';
@@ -1724,19 +1901,89 @@ export function ClubProvider({ children }: { children: React.ReactNode }) {
   const updateOrderStatus = useCallback(
     async (
       orderId: string,
-      status: ClubOrder['status']
+      status: ClubOrder['status'],
+      reason?: string
     ): Promise<{ ok: boolean; error?: string }> => {
-      const res = await apiUpdateOrderStatus(orderId, status);
+      const res = await apiUpdateOrderStatus(orderId, status, reason);
       if (!res.ok) {
         return { ok: false, error: res.data?.error || 'Could not update order status.' };
       }
       setState((prev) => ({
         ...prev,
-        orders: prev.orders.map((o) => (o.id === orderId ? { ...o, status } : o)),
+        orders: prev.orders.map((o) =>
+          o.id === orderId
+            ? res.data?.order
+              ? { ...o, ...res.data.order }
+              : { ...o, status }
+            : o
+        ),
       }));
+      await Promise.allSettled([
+        refreshClubBackendState(),
+        refreshStaffBackendData(),
+        refreshNotifications(),
+      ]);
       return { ok: true };
     },
-    []
+    [refreshClubBackendState, refreshNotifications, refreshStaffBackendData]
+  );
+
+  const confirmOrder = useCallback(
+    async (
+      orderId: string
+    ): Promise<{ ok: boolean; order?: ClubOrder | null; error?: string }> => {
+      const res = await apiConfirmOrder(orderId);
+      if (!res.ok) {
+        return { ok: false, error: res.data?.error || 'Could not confirm order.' };
+      }
+      if (res.data?.order) {
+        setState((prev) => ({
+          ...prev,
+          orders: prev.orders.map((o) =>
+            o.id === orderId ? { ...o, ...res.data.order! } : o
+          ),
+        }));
+      }
+      await Promise.allSettled([refreshStaffBackendData(), refreshNotifications()]);
+      return { ok: true, order: res.data?.order || null };
+    },
+    [refreshNotifications, refreshStaffBackendData]
+  );
+
+  const cancelOrder = useCallback(
+    async (
+      orderId: string,
+      reason?: string
+    ): Promise<{
+      ok: boolean;
+      order?: ClubOrder | null;
+      inventoryRestoredNow?: boolean;
+      error?: string;
+    }> => {
+      const res = await apiCancelOrder(orderId, reason);
+      if (!res.ok) {
+        return { ok: false, error: res.data?.error || 'Could not cancel order.' };
+      }
+      if (res.data?.order) {
+        setState((prev) => ({
+          ...prev,
+          orders: prev.orders.map((o) =>
+            o.id === orderId ? { ...o, ...res.data.order! } : o
+          ),
+        }));
+      }
+      await Promise.allSettled([
+        refreshClubBackendState(),
+        refreshStaffBackendData(),
+        refreshNotifications(),
+      ]);
+      return {
+        ok: true,
+        order: res.data?.order || null,
+        inventoryRestoredNow: Boolean(res.data?.inventoryRestoredNow),
+      };
+    },
+    [refreshClubBackendState, refreshNotifications, refreshStaffBackendData]
   );
 
   const resetDemoCatalog = useCallback(async (): Promise<{ ok: boolean; error?: string }> => {
@@ -1833,6 +2080,16 @@ export function ClubProvider({ children }: { children: React.ReactNode }) {
         resendCustomerReceipt,
         resendOwnerReceipt,
         updateOrderStatus,
+        confirmOrder,
+        cancelOrder,
+        notifications,
+        unreadNotificationsCount,
+        notificationsLoading,
+        refreshNotifications,
+        markNotificationRead,
+        markAllNotificationsRead,
+        removeNotification,
+        refreshOrdersAndStaffData: refreshStaffBackendData,
         resetDemoCatalog,
         syncAllToD1,
       }}
