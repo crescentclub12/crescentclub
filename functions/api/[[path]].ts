@@ -378,24 +378,24 @@ function safeJsonParse<T>(raw: unknown, fallback: T): T {
 // =========================================================================
 async function ensureD1Tables(db: D1Database): Promise<void> {
   if (tablesInitialized) return;
-await db.exec('CREATE TABLE IF NOT EXISTS club_settings (key TEXT PRIMARY KEY, value_json TEXT NOT NULL, updated_at TEXT NOT NULL);');
-    CREATE TABLE IF NOT EXISTS products (
-      id TEXT PRIMARY KEY,
-      title TEXT NOT NULL,
-      category TEXT NOT NULL,
-      description TEXT NOT NULL,
-      image_url TEXT NOT NULL,
-      back_image_url TEXT,
-      gallery_json TEXT NOT NULL DEFAULT '[]',
-      price REAL NOT NULL,
-      on_sale INTEGER NOT NULL DEFAULT 0,
-      old_price REAL NOT NULL DEFAULT 0,
-      sale_price REAL NOT NULL DEFAULT 0,
-      sizes_json TEXT NOT NULL DEFAULT '["S","M","L","XL"]',
-      stock INTEGER NOT NULL DEFAULT 0,
-      featured INTEGER NOT NULL DEFAULT 0,
-      created_at TEXT NOT NULL,
-      updated_at TEXT NOT NULL
+await db.exec(`CREATE TABLE IF NOT EXISTS products (
+    id TEXT PRIMARY KEY,
+    title TEXT NOT NULL,
+    category TEXT NOT NULL,
+    description TEXT NOT NULL,
+    image_url TEXT NOT NULL,
+    back_image_url TEXT,
+    gallery_json TEXT NOT NULL DEFAULT '[]',
+    price REAL NOT NULL,
+    on_sale INTEGER NOT NULL DEFAULT 0,
+    old_price REAL NOT NULL DEFAULT 0,
+    sale_price REAL NOT NULL DEFAULT 0,
+    sizes_json TEXT NOT NULL DEFAULT '["S","M","L","XL"]',
+    stock INTEGER NOT NULL DEFAULT 0,
+    featured INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  );`);
     );
     CREATE TABLE IF NOT EXISTS subscribers (
       id TEXT PRIMARY KEY,
