@@ -118,7 +118,7 @@ export function NotificationCenter({
   const loadPushState = useCallback(async () => {
     const [keyRes, subsRes] = await Promise.all([
       fetchVapidPublicKey(),
-      fetchPushSubscriptions(),
+      fetchPushSubscriptions(role),
     ]);
     if (keyRes.ok) {
       setVapidConfigured(Boolean(keyRes.data.configured && keyRes.data.publicKey));
@@ -139,7 +139,7 @@ export function NotificationCenter({
         setCurrentEndpoint('');
       }
     }
-  }, []);
+  }, [role]);
 
   useEffect(() => {
     if (open) {
@@ -218,11 +218,14 @@ export function NotificationCenter({
         return;
       }
 
-      const saveRes = await subscribeWebPush({
-        endpoint: sub.endpoint,
-        keys: { p256dh, auth },
-        userAgent: navigator.userAgent,
-      });
+      const saveRes = await subscribeWebPush(
+        {
+          endpoint: sub.endpoint,
+          keys: { p256dh, auth },
+          userAgent: navigator.userAgent,
+        },
+        role
+      );
       if (!saveRes.ok) {
         setPushFeedback({
           ok: false,
@@ -255,11 +258,11 @@ export function NotificationCenter({
         const reg = await navigator.serviceWorker.getRegistration();
         const sub = await reg?.pushManager?.getSubscription();
         if (sub) {
-          await unsubscribeWebPush({ endpoint: sub.endpoint });
+          await unsubscribeWebPush({ endpoint: sub.endpoint }, role);
           await sub.unsubscribe().catch(() => {});
         }
       } else if (currentEndpoint) {
-        await unsubscribeWebPush({ endpoint: currentEndpoint });
+        await unsubscribeWebPush({ endpoint: currentEndpoint }, role);
       }
       setCurrentEndpoint('');
       await loadPushState();
@@ -278,7 +281,7 @@ export function NotificationCenter({
     setPushBusy(true);
     setPushFeedback(null);
     try {
-      const res = await sendTestPushNotification();
+      const res = await sendTestPushNotification(undefined, role);
       if (!res.ok) {
         setPushFeedback({
           ok: false,
@@ -309,7 +312,7 @@ export function NotificationCenter({
   const handleRemoveSubscription = async (id: string) => {
     setPushBusy(true);
     try {
-      await deletePushSubscription(id);
+      await deletePushSubscription(id, role);
       await loadPushState();
     } finally {
       setPushBusy(false);

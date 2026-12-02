@@ -199,9 +199,36 @@ export function AdminDashboardPage({ initialMode }: { initialMode?: 'login' | 'c
     setDraftIntegrations(state.integrations);
   }, [state.integrations]);
 
+  const pickAdminEditableSettings = useCallback(
+    (s: StoreSettings) => ({
+      brandName: s.brandName,
+      brandTagline: s.brandTagline,
+      brandLogoUrl: s.brandLogoUrl,
+      brandFaviconUrl: s.brandFaviconUrl,
+      brandWatermarkText: s.brandWatermarkText,
+      announcementText: s.announcementText,
+      footerText: s.footerText,
+      countdownTargetIso: s.countdownTargetIso,
+      earlyAccessHeadline: s.earlyAccessHeadline,
+      earlyAccessSubtext: s.earlyAccessSubtext,
+      lockStorefront: s.lockStorefront,
+      instagramUrl: s.instagramUrl,
+      twitterUrl: s.twitterUrl,
+      discordUrl: s.discordUrl,
+      tiktokUrl: s.tiktokUrl,
+      currency: s.currency,
+      accentStyle: s.accentStyle,
+      autoSendResendReceipts: s.autoSendResendReceipts,
+      discountShowcase: s.discountShowcase,
+    }),
+    []
+  );
+
   const hasUnsavedSettings = useMemo(
-    () => JSON.stringify(draftSettings) !== JSON.stringify(state.settings),
-    [draftSettings, state.settings]
+    () =>
+      JSON.stringify(pickAdminEditableSettings(draftSettings)) !==
+      JSON.stringify(pickAdminEditableSettings(state.settings)),
+    [draftSettings, state.settings, pickAdminEditableSettings]
   );
 
   const hasUnsavedIntegrations = useMemo(
@@ -355,7 +382,7 @@ export function AdminDashboardPage({ initialMode }: { initialMode?: 'login' | 'c
 
   const handleSaveSettings = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
-    const res = await updateSettings(draftSettings);
+    const res = await updateSettings(pickAdminEditableSettings(draftSettings));
     if (!res.ok) {
       showToast(res.error || 'Could not save settings to database.');
       return;
@@ -1224,37 +1251,18 @@ export function AdminDashboardPage({ initialMode }: { initialMode?: 'login' | 'c
                   Store Status & Gate Lock
                 </h2>
 
-                <label className="flex items-center justify-between gap-4 py-2 border-b border-[#1D1D24] cursor-pointer">
-                  <div>
-                    <p className="text-xs font-medium uppercase tracking-[0.14em]">
-                      Storefront Open ({draftSettings.storeOpen !== false ? 'OPEN' : 'CLOSED'})
-                    </p>
-                    <p className="text-[11px] text-[#8E8E99] mt-0.5">
-                      When disabled, public visitors visiting /boutique or /store are sent to /closed.
-                    </p>
+                <div className="border border-[#1D1D24] bg-black/50 p-3.5 space-y-1.5">
+                  <div className="flex items-center justify-between gap-4">
+                    <span className="text-xs font-medium uppercase tracking-[0.14em] text-white">
+                      Storefront Availability
+                    </span>
+                    <span className="text-[11px] font-medium uppercase tracking-[0.16em] text-[#A4A4AE]">
+                      {state.settings.storeOpen !== false ? 'OPEN' : 'CLOSED'}
+                    </span>
                   </div>
-                  <input
-                    type="checkbox"
-                    checked={draftSettings.storeOpen !== false}
-                    onChange={(e) =>
-                      setDraftSettings((prev) => ({ ...prev, storeOpen: e.target.checked }))
-                    }
-                    className="h-4 w-4 accent-white shrink-0"
-                  />
-                </label>
-
-                <div className="space-y-1.5">
-                  <label className="block text-[10px] uppercase tracking-[0.2em] text-[#888892]">
-                    STORE CLOSED MESSAGE
-                  </label>
-                  <textarea
-                    rows={2}
-                    value={draftSettings.closedMessage}
-                    onChange={(e) =>
-                      setDraftSettings((prev) => ({ ...prev, closedMessage: e.target.value }))
-                    }
-                    className="w-full bg-black border border-[#26262E] px-3.5 py-2.5 text-xs text-white focus:border-white focus:outline-none"
-                  />
+                  <p className="text-[11px] text-[#8E8E99]">
+                    Opening/closing the storefront, closed-store copy, and Owner contact emails are managed exclusively in the Owner Command App (/owner).
+                  </p>
                 </div>
 
                 <label className="flex items-center justify-between gap-4 py-2 border-b border-[#1D1D24] cursor-pointer">
@@ -1493,36 +1501,6 @@ export function AdminDashboardPage({ initialMode }: { initialMode?: 'login' | 'c
                   </div>
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                  <div className="space-y-1.5">
-                    <label className="block text-[10px] uppercase tracking-[0.2em] text-[#888892]">
-                      OWNER RECEIPT COPY EMAIL
-                    </label>
-                    <input
-                      type="email"
-                      value={draftSettings.ownerEmail}
-                      onChange={(e) =>
-                        setDraftSettings((prev) => ({ ...prev, ownerEmail: e.target.value }))
-                      }
-                      placeholder="crescentclub012@gmail.com"
-                      className="w-full bg-black border border-[#26262E] px-3.5 py-2.5 text-xs text-white focus:border-white focus:outline-none"
-                    />
-                  </div>
-                  <div className="space-y-1.5">
-                    <label className="block text-[10px] uppercase tracking-[0.2em] text-[#888892]">
-                      CUSTOMER SUPPORT EMAIL
-                    </label>
-                    <input
-                      type="email"
-                      value={draftSettings.supportEmail}
-                      onChange={(e) =>
-                        setDraftSettings((prev) => ({ ...prev, supportEmail: e.target.value }))
-                      }
-                      placeholder="crescentclub012@gmail.com"
-                      className="w-full bg-black border border-[#26262E] px-3.5 py-2.5 text-xs text-white focus:border-white focus:outline-none"
-                    />
-                  </div>
-                </div>
 
                 <div className="space-y-1.5">
                   <label className="block text-[10px] uppercase tracking-[0.2em] text-[#888892]">

@@ -249,7 +249,7 @@ export function savePushSubscriptions(subs: StoredPushSubscription[]) {
 
 export function listPushSubscriptionsForStaff(role: 'owner' | 'admin'): PushSubscriptionInfo[] {
   return loadPushSubscriptions()
-    .filter((s) => role === 'owner' || s.role === 'admin')
+    .filter((s) => s.role === role)
     .map(({ p256dh: _p, auth: _a, ...rest }) => rest);
 }
 
@@ -303,7 +303,7 @@ export function removePushSubscriptionByEndpoint(endpoint: string) {
 export function removePushSubscriptionById(id: string, role?: 'owner' | 'admin') {
   const next = loadPushSubscriptions().filter((s) => {
     if (s.id !== id) return true;
-    if (role === 'admin' && s.role !== 'admin') return true;
+    if (role && s.role !== role) return true;
     return false;
   });
   savePushSubscriptions(next);
@@ -425,21 +425,35 @@ export function emitOwnerNotification(input: EmitNotificationInput): OwnerNotifi
   broadcastSseEvent('notification:new', notification);
 
   if (!isTest) {
-    const unreadOwner = store.notifications.filter((n) => !n.readByOwner).length;
-    const baseRoute = '/owner';
-    const url = notification.orderNumber
-      ? `${baseRoute}?tab=orders&order=${encodeURIComponent(notification.orderNumber)}`
-      : `${baseRoute}?tab=${encodeURIComponent(targetSection)}`;
-    void dispatchLocalWebPush(targetRole, {
-      title,
-      body: notification.description,
-      url,
-      tag: notification.orderNumber ? `cc-${notification.orderNumber}` : notification.type,
-      badgeCount: unreadOwner,
-      notificationId: notification.id,
-      orderNumber: notification.orderNumber,
-      type: notification.type,
-    }).catch(() => {});
+    const buildRolePushUrl = (r: 'owner' | 'admin') => {
+      const baseRoute = r === 'owner' ? '/owner' : '/admin';
+      return notification.orderNumber
+        ? `${baseRoute}?tab=orders&order=${encodeURIComponent(notification.orderNumber)}`
+        : `${baseRoute}?tab=${encodeURIComponent(targetSection)}`;
+    };
+
+    const dispatchForRole = (r: 'owner' | 'admin') => {
+      const unreadCount = store.notifications.filter((n) =>
+        r === 'owner' ? !n.readByOwner : !n.readByAdmin
+      ).length;
+      void dispatchLocalWebPush(r, {
+        title,
+        body: notification.description,
+        url: buildRolePushUrl(r),
+        tag: notification.orderNumber ? `cc-${notification.orderNumber}` : notification.type,
+        badgeCount: unreadCount,
+        notificationId: notification.id,
+        orderNumber: notification.orderNumber,
+        type: notification.type,
+      }).catch(() => {});
+    };
+
+    if (targetRole === 'both') {
+      dispatchForRole('owner');
+      dispatchForRole('admin');
+    } else {
+      dispatchForRole(targetRole);
+    }
   }
 
   return mapNotificationForRole(notification, 'owner');

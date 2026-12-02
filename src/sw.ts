@@ -31,7 +31,7 @@ self.addEventListener('push', (event) => {
   let payload: PushMessageData = {
     title: 'CRESCENT CLUB®',
     body: 'New store activity requires your attention.',
-    url: '/owner?tab=orders',
+    url: '/',
   };
 
   if (event.data) {
@@ -48,7 +48,7 @@ self.addEventListener('push', (event) => {
 
   const title = String(payload.title || 'CRESCENT CLUB®').slice(0, 120);
   const body = String(payload.body || 'New store activity.').slice(0, 260);
-  const targetUrl = String(payload.url || '/owner');
+  const targetUrl = String(payload.url || '/');
   const tag = payload.tag || payload.notificationId || `crescent-${Date.now()}`;
 
   const badgeTask = (async () => {
@@ -84,7 +84,7 @@ self.addEventListener('push', (event) => {
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
   const data = (event.notification.data || {}) as { url?: string };
-  const targetUrl = typeof data.url === 'string' && data.url ? data.url : '/owner';
+  const targetUrl = typeof data.url === 'string' && data.url ? data.url : '/';
 
   event.waitUntil(
     (async () => {

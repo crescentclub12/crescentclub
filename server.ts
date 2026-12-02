@@ -11,6 +11,7 @@ import {
   OWNER_COOKIE,
   clearAuthCookie,
   extractToken,
+  getRequestedRoleHeader,
   hasConfiguredSessionSecret,
   hashPassword,
   isProductionMode,
@@ -80,6 +81,43 @@ function timingSafeStrEqual(aStr: string, bStr: string): boolean {
   const a = Buffer.from(aStr, 'utf8');
   const b = Buffer.from(bStr, 'utf8');
   return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+
+const OWNER_SETTING_KEYS = ['storeOpen', 'closedMessage', 'ownerEmail', 'supportEmail'] as const;
+
+function extractOwnerSettingsSlice(settings: Record<string, unknown> | null | undefined) {
+  return {
+    storeOpen: settings ? settings.storeOpen !== false : true,
+    closedMessage: typeof settings?.closedMessage === 'string' ? settings.closedMessage : '',
+    ownerEmail: typeof settings?.ownerEmail === 'string' ? settings.ownerEmail : '',
+    supportEmail: typeof settings?.supportEmail === 'string' ? settings.supportEmail : '',
+  };
+}
+
+function stripOwnerSettingsKeys(settings: Record<string, unknown>): Record<string, unknown> {
+  const copy: Record<string, unknown> = { ...settings };
+  for (const k of OWNER_SETTING_KEYS) {
+    delete copy[k];
+  }
+  return copy;
+}
+
+function mergeAdminSettingsPreservingOwner(
+  existingSettings: Record<string, unknown> | undefined,
+  incomingAdminSettings: Record<string, unknown>
+): Record<string, unknown> {
+  const prev = existingSettings && typeof existingSettings === 'object' ? existingSettings : {};
+  const sanitized = stripOwnerSettingsKeys(incomingAdminSettings);
+  const merged: Record<string, unknown> = {
+    ...prev,
+    ...sanitized,
+  };
+  for (const k of OWNER_SETTING_KEYS) {
+    if (prev[k] !== undefined) {
+      merged[k] = prev[k];
+    }
+  }
+  return merged;
 }
 
 function computeServerUnitPrice(
@@ -278,11 +316,30 @@ async function startServer() {
 
   function requireAdmin(req: express.Request, res: express.Response, next: express.NextFunction) {
     const auth = extractToken(req, ['admin']);
-    if (!auth) {
-      res.status(401).json({ error: 'Admin authentication required.' });
+    if (auth) {
+      next();
       return;
     }
-    next();
+    const requestedRole = getRequestedRoleHeader(req);
+    if (requestedRole === 'owner' || (!requestedRole && extractToken(req, ['owner']))) {
+      res.status(403).json({ error: 'Access denied. Admin role required.' });
+      return;
+    }
+    res.status(401).json({ error: 'Admin authentication required.' });
+  }
+
+  function requireOwner(req: express.Request, res: express.Response, next: express.NextFunction) {
+    const auth = extractToken(req, ['owner']);
+    if (auth) {
+      next();
+      return;
+    }
+    const requestedRole = getRequestedRoleHeader(req);
+    if (requestedRole === 'admin' || (!requestedRole && extractToken(req, ['admin']))) {
+      res.status(403).json({ error: 'Access denied. Owner role required.' });
+      return;
+    }
+    res.status(401).json({ error: 'Owner authentication required.' });
   }
 
   app.put('/api/club/admin/password', requireAdmin, (req, res) => {
@@ -450,6 +507,59 @@ async function startServer() {
     res.json({ ok: true });
   });
 
+  app.get('/api/club/owner/settings', requireOwner, (_req, res) => {
+    const existing = loadClubStateFile() ?? {};
+    const existingSettings = (existing.settings || null) as Record<string, unknown> | null;
+    res.json({
+      ok: true,
+      ownerSettings: extractOwnerSettingsSlice(existingSettings),
+      settings: existingSettings,
+    });
+  });
+
+  app.put('/api/club/owner/settings', requireOwner, (req, res) => {
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const payload = (
+      body.ownerSettings && typeof body.ownerSettings === 'object'
+        ? body.ownerSettings
+        : body.settings && typeof body.settings === 'object'
+        ? body.settings
+        : body
+    ) as Record<string, unknown>;
+
+    const existing = loadClubStateFile() ?? {};
+    const prevSettings =
+      existing.settings && typeof existing.settings === 'object'
+        ? { ...(existing.settings as Record<string, unknown>) }
+        : {};
+
+    if (typeof payload.storeOpen === 'boolean') {
+      prevSettings.storeOpen = payload.storeOpen;
+    }
+    if (typeof payload.closedMessage === 'string') {
+      prevSettings.closedMessage = payload.closedMessage;
+    }
+    if (typeof payload.ownerEmail === 'string') {
+      prevSettings.ownerEmail = payload.ownerEmail.trim();
+    }
+    if (typeof payload.supportEmail === 'string') {
+      prevSettings.supportEmail = payload.supportEmail.trim();
+    }
+
+    const updated = {
+      ...existing,
+      initialized: true,
+      settings: prevSettings,
+      updatedAt: new Date().toISOString(),
+    };
+    saveClubStateFile(updated);
+    res.json({
+      ok: true,
+      ownerSettings: extractOwnerSettingsSlice(prevSettings),
+      settings: prevSettings,
+    });
+  });
+
   function requireAdminOrOwner(
     req: express.Request,
     res: express.Response,
@@ -502,11 +612,11 @@ async function startServer() {
     res.json({ ok: true });
   });
 
-  app.get('/api/club/admin/access-passwords', requireAdminOrOwner, (_req, res) => {
+  app.get('/api/club/admin/access-passwords', requireAdmin, (_req, res) => {
     res.json({ passcodes: loadServerPasscodes() });
   });
 
-  app.get('/api/club/early-access/passwords', requireAdminOrOwner, (_req, res) => {
+  app.get('/api/club/early-access/passwords', requireAdmin, (_req, res) => {
     res.json({ passcodes: loadServerPasscodes() });
   });
 
@@ -544,10 +654,10 @@ async function startServer() {
     res.json({ ok: true, count: cleaned.length });
   };
 
-  app.put('/api/club/admin/access-passwords', requireAdminOrOwner, saveAccessPasscodesHandler);
-  app.put('/api/club/early-access/passwords', requireAdminOrOwner, saveAccessPasscodesHandler);
+  app.put('/api/club/admin/access-passwords', requireAdmin, saveAccessPasscodesHandler);
+  app.put('/api/club/early-access/passwords', requireAdmin, saveAccessPasscodesHandler);
 
-  app.delete('/api/club/admin/access-passwords/:id', requireAdminOrOwner, (req, res) => {
+  app.delete('/api/club/admin/access-passwords/:id', requireAdmin, (req, res) => {
     const pid = decodeURIComponent(String(req.params.id || '').trim());
     const next = loadServerPasscodes().filter((p) => p.id !== pid);
     saveServerPasscodes(next);
@@ -586,7 +696,7 @@ async function startServer() {
   // =========================================================================
   // 3. INTEGRATIONS & FILE UPLOADS
   // =========================================================================
-  app.get('/api/club/admin/integrations', requireAdminOrOwner, (_req, res) => {
+  app.get('/api/club/admin/integrations', requireAdmin, (_req, res) => {
     const secrets = loadSecrets();
     const effectiveResend = getEffectiveResendKey(secrets);
     const effectiveNardo = getEffectiveNardoKey(secrets);
@@ -627,7 +737,7 @@ async function startServer() {
     });
   });
 
-  app.put('/api/club/admin/integrations', requireAdminOrOwner, (req, res) => {
+  app.put('/api/club/admin/integrations', requireAdmin, (req, res) => {
     const { resendApiKey, nardoMerchantKey, clearResendKey, clearNardoKey, integrations } =
       req.body ?? {};
     const secrets = loadSecrets();
@@ -714,30 +824,41 @@ async function startServer() {
     });
   });
 
-  app.put('/api/club/admin/settings', requireAdminOrOwner, (req, res) => {
+  app.put('/api/club/admin/settings', requireAdmin, (req, res) => {
     const body = req.body ?? {};
     const settingsObj = (body.settings && typeof body.settings === 'object' ? body.settings : body) as Record<
       string,
       unknown
     >;
     const existing = loadClubStateFile() ?? {};
+    const merged = mergeAdminSettingsPreservingOwner(
+      existing.settings as Record<string, unknown> | undefined,
+      settingsObj
+    );
     const updated = {
       ...existing,
       initialized: true,
-      settings: settingsObj,
+      settings: merged,
       updatedAt: new Date().toISOString(),
     };
     saveClubStateFile(updated);
-    res.json({ ok: true, settings: settingsObj });
+    res.json({ ok: true, settings: merged });
   });
 
-  app.post('/api/club/admin/sync-state', requireAdminOrOwner, (req, res) => {
+  app.post('/api/club/admin/sync-state', requireAdmin, (req, res) => {
     const { settings, integrations, products, accessPasswords, subscribers, orders } = req.body ?? {};
     const existing = loadClubStateFile() ?? {};
+    const mergedSettings =
+      settings && typeof settings === 'object'
+        ? mergeAdminSettingsPreservingOwner(
+            existing.settings as Record<string, unknown> | undefined,
+            settings as Record<string, unknown>
+          )
+        : existing.settings;
     const updated = {
       ...existing,
       initialized: true,
-      settings: settings ?? existing.settings,
+      settings: mergedSettings,
       integrations: integrations ?? existing.integrations,
       products: Array.isArray(products) ? products : existing.products,
       accessPasswords: Array.isArray(accessPasswords) ? accessPasswords : existing.accessPasswords,
@@ -754,7 +875,7 @@ async function startServer() {
     });
   });
 
-  app.put('/api/club/admin/products', requireAdminOrOwner, (req, res) => {
+  app.put('/api/club/admin/products', requireAdmin, (req, res) => {
     const { products } = req.body ?? {};
     if (!Array.isArray(products)) {
       res.status(400).json({ error: 'Products array is required.' });
@@ -768,7 +889,7 @@ async function startServer() {
     res.json({ ok: true, savedCount: products.length });
   });
 
-  app.post('/api/club/admin/products', requireAdminOrOwner, (req, res) => {
+  app.post('/api/club/admin/products', requireAdmin, (req, res) => {
     const { product, products } = req.body ?? {};
     const state = loadClubStateFile() ?? {};
     const current = Array.isArray(state.products) ? [...state.products] : [];
@@ -805,7 +926,7 @@ async function startServer() {
     res.json({ ok: true, savedCount: incoming.length });
   });
 
-  app.delete('/api/club/admin/products/:id', requireAdminOrOwner, (req, res) => {
+  app.delete('/api/club/admin/products/:id', requireAdmin, (req, res) => {
     const productId = decodeURIComponent(String(req.params.id || '').trim());
     if (!productId) {
       res.status(400).json({ error: 'Product ID is required.' });
@@ -824,7 +945,7 @@ async function startServer() {
     res.json({ ok: true, deletedId: productId });
   });
 
-  app.delete('/api/club/admin/products', requireAdminOrOwner, (req, res) => {
+  app.delete('/api/club/admin/products', requireAdmin, (req, res) => {
     const productId = String(req.body?.id || req.query?.id || '').trim();
     if (!productId) {
       res.status(400).json({ error: 'Product ID is required.' });
@@ -1281,7 +1402,7 @@ async function startServer() {
     res.json({ ok: true, deletedId: subId });
   });
 
-  app.post('/api/club/admin/upload', requireAdminOrOwner, (req, res) => {
+  app.post('/api/club/admin/upload', requireAdmin, (req, res) => {
     const { dataUrl, prefix } = req.body ?? {};
     if (typeof dataUrl !== 'string') {
       res.status(400).json({ error: 'Missing image payload.' });
@@ -2421,7 +2542,7 @@ async function startServer() {
   });
 
   // Admin Test Center: Strictly Isolated Test Orders (.data/test-orders.json)
-  app.get('/api/club/admin/test-orders', requireAdminOrOwner, (_req, res) => {
+  app.get('/api/club/admin/test-orders', requireAdmin, (_req, res) => {
     res.json({ testOrders: loadTestOrders() });
   });
 

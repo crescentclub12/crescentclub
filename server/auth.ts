@@ -155,12 +155,26 @@ export function clearAuthCookie(res: Response, req: Request, name: string): void
   });
 }
 
+export function getRequestedRoleHeader(req: Request): UserRole | null {
+  const raw = String(req.headers['x-crescent-role'] || '').trim().toLowerCase();
+  if (raw === 'owner' || raw === 'admin' || raw === 'early_access') {
+    return raw;
+  }
+  return null;
+}
+
 export function extractToken(req: Request, preferredRoles: UserRole[]): TokenPayload | null {
+  const requestedRole = getRequestedRoleHeader(req);
+  if (requestedRole && !preferredRoles.includes(requestedRole)) {
+    return null;
+  }
+  const effectiveRoles: UserRole[] = requestedRole ? [requestedRole] : preferredRoles;
+
   const authHeader = req.headers.authorization;
   if (authHeader && authHeader.startsWith('Bearer ')) {
     const token = authHeader.slice(7).trim();
     const verified = verifyToken(token);
-    if (verified && preferredRoles.includes(verified.role)) {
+    if (verified && effectiveRoles.includes(verified.role)) {
       return verified;
     }
   }
@@ -173,9 +187,9 @@ export function extractToken(req: Request, preferredRoles: UserRole[]): TokenPay
   ];
 
   for (const entry of cookieOrder) {
-    if (!preferredRoles.includes(entry.role)) continue;
+    if (!effectiveRoles.includes(entry.role)) continue;
     const verified = verifyToken(cookies[entry.name]);
-    if (verified && preferredRoles.includes(verified.role)) {
+    if (verified && effectiveRoles.includes(verified.role)) {
       return verified;
     }
   }

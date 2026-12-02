@@ -61,6 +61,10 @@ async function apiFetch<T>(
     headers['Content-Type'] = 'application/json';
   }
 
+  if (roleToken === 'owner' || roleToken === 'admin') {
+    headers['X-Crescent-Role'] = roleToken;
+  }
+
   const chosenToken =
     roleToken === 'owner'
       ? memoryOwnerToken
@@ -298,6 +302,38 @@ export async function logoutOwner() {
   return res;
 }
 
+export interface OwnerSettingsPayload {
+  storeOpen?: boolean;
+  closedMessage?: string;
+  ownerEmail?: string;
+  supportEmail?: string;
+}
+
+export async function apiFetchOwnerSettings() {
+  return apiFetch<{
+    ok?: boolean;
+    ownerSettings?: OwnerSettingsPayload;
+    settings?: StoreSettings | null;
+    error?: string;
+  }>('/api/club/owner/settings', { method: 'GET' }, 'owner');
+}
+
+export async function apiSaveOwnerSettings(ownerSettings: OwnerSettingsPayload) {
+  return apiFetch<{
+    ok?: boolean;
+    ownerSettings?: OwnerSettingsPayload;
+    settings?: StoreSettings;
+    error?: string;
+  }>(
+    '/api/club/owner/settings',
+    {
+      method: 'PUT',
+      body: JSON.stringify({ ownerSettings }),
+    },
+    'owner'
+  );
+}
+
 export interface EarlyAccessStatusResponse {
   unlocked: boolean;
   role?: string;
@@ -353,12 +389,12 @@ export async function syncAccessPasswordsToServer(
       method: 'PUT',
       body: JSON.stringify({ passcodes }),
     },
-    'auto'
+    'admin'
   );
 }
 
 export async function fetchAdminIntegrations() {
-  return apiFetch<AdminIntegrationsStatusResponse>('/api/club/admin/integrations');
+  return apiFetch<AdminIntegrationsStatusResponse>('/api/club/admin/integrations', {}, 'admin');
 }
 
 export async function saveAdminIntegrations(payload: {
@@ -374,7 +410,7 @@ export async function saveAdminIntegrations(payload: {
       method: 'PUT',
       body: JSON.stringify(payload),
     },
-    'auto'
+    'admin'
   );
 }
 
@@ -385,7 +421,7 @@ export function uploadAdminImage(
 ): Promise<{ ok: boolean; status: number; data: { url?: string; error?: string; provider?: string } }> {
   const url = '/api/club/admin/upload';
   const fullUrl = API_BASE ? `${API_BASE}${url}` : url;
-  const chosenToken = memoryAdminToken || memoryOwnerToken;
+  const chosenToken = memoryAdminToken;
 
   if (typeof XMLHttpRequest === 'undefined') {
     return apiFetch<{ url?: string; error?: string; provider?: string }>(
@@ -394,7 +430,7 @@ export function uploadAdminImage(
         method: 'POST',
         body: JSON.stringify({ dataUrl, prefix }),
       },
-      'auto'
+      'admin'
     );
   }
 
@@ -404,6 +440,7 @@ export function uploadAdminImage(
     xhr.withCredentials = true;
     xhr.setRequestHeader('Content-Type', 'application/json');
     xhr.setRequestHeader('X-Requested-With', 'crescent-client');
+    xhr.setRequestHeader('X-Crescent-Role', 'admin');
     if (chosenToken) {
       xhr.setRequestHeader('Authorization', `Bearer ${chosenToken}`);
     }
@@ -446,22 +483,29 @@ export function uploadAdminImage(
   });
 }
 
-export async function sendResendEmail(payload: {
-  to: string;
-  from: string;
-  subject: string;
-  html: string;
-  text?: string;
-  isTest?: boolean;
-  orderId?: string;
-  orderNumber?: string;
-  receiptTarget?: 'customer' | 'owner';
-  purpose?: 'order_receipt' | 'early_access' | 'general';
-}) {
-  return apiFetch<ResendSendResponse>('/api/club/resend/send', {
-    method: 'POST',
-    body: JSON.stringify(payload),
-  });
+export async function sendResendEmail(
+  payload: {
+    to: string;
+    from: string;
+    subject: string;
+    html: string;
+    text?: string;
+    isTest?: boolean;
+    orderId?: string;
+    orderNumber?: string;
+    receiptTarget?: 'customer' | 'owner';
+    purpose?: 'order_receipt' | 'early_access' | 'general';
+  },
+  roleToken: 'owner' | 'admin' | 'auto' = 'auto'
+) {
+  return apiFetch<ResendSendResponse>(
+    '/api/club/resend/send',
+    {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    },
+    roleToken
+  );
 }
 
 export async function buildNardoCheckout(payload: {
@@ -482,17 +526,24 @@ export async function buildNardoCheckout(payload: {
   });
 }
 
-export async function verifyNardoPayment(payload: {
-  orderNumber: string;
-  amount?: number;
-  currency?: string;
-  transactionRef?: string;
-  signature?: string;
-}) {
-  return apiFetch<NardoVerifyResponse>('/api/club/nardo/verify', {
-    method: 'POST',
-    body: JSON.stringify(payload),
-  });
+export async function verifyNardoPayment(
+  payload: {
+    orderNumber: string;
+    amount?: number;
+    currency?: string;
+    transactionRef?: string;
+    signature?: string;
+  },
+  roleToken: 'owner' | 'admin' | 'auto' = 'auto'
+) {
+  return apiFetch<NardoVerifyResponse>(
+    '/api/club/nardo/verify',
+    {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    },
+    roleToken
+  );
 }
 
 export interface ScheduleMutationResponse extends SchedulerStateResponse {
@@ -625,40 +676,58 @@ export interface NotificationsListResponse {
   error?: string;
 }
 
-export async function fetchOwnerNotifications(category?: NotificationCategory) {
+export async function fetchOwnerNotifications(
+  category?: NotificationCategory,
+  roleToken: 'owner' | 'admin' | 'auto' = 'auto'
+) {
   const qs =
     category && category !== 'all' ? `?category=${encodeURIComponent(category)}` : '';
-  return apiFetch<NotificationsListResponse>(`/api/club/notifications${qs}`);
+  return apiFetch<NotificationsListResponse>(`/api/club/notifications${qs}`, {}, roleToken);
 }
 
-export async function setNotificationRead(id: string, read = true) {
+export async function setNotificationRead(
+  id: string,
+  read = true,
+  roleToken: 'owner' | 'admin' | 'auto' = 'auto'
+) {
   return apiFetch<NotificationsListResponse & { ok?: boolean }>(
     `/api/club/notifications/${encodeURIComponent(id)}/read`,
     {
       method: 'POST',
       body: JSON.stringify({ read }),
-    }
+    },
+    roleToken
   );
 }
 
-export async function markAllOwnerNotificationsRead() {
+export async function markAllOwnerNotificationsRead(
+  roleToken: 'owner' | 'admin' | 'auto' = 'auto'
+) {
   return apiFetch<NotificationsListResponse & { ok?: boolean }>(
     '/api/club/notifications/read-all',
-    { method: 'POST' }
+    { method: 'POST' },
+    roleToken
   );
 }
 
-export async function deleteOwnerNotification(id: string) {
+export async function deleteOwnerNotification(
+  id: string,
+  roleToken: 'owner' | 'admin' | 'auto' = 'auto'
+) {
   return apiFetch<NotificationsListResponse & { ok?: boolean; deletedId?: string }>(
     `/api/club/notifications/${encodeURIComponent(id)}`,
-    { method: 'DELETE' }
+    { method: 'DELETE' },
+    roleToken
   );
 }
 
-export async function clearAllTestNotifications() {
+export async function clearAllTestNotifications(
+  roleToken: 'owner' | 'admin' | 'auto' = 'auto'
+) {
   return apiFetch<NotificationsListResponse & { ok?: boolean }>(
     '/api/club/notifications/clear-tests',
-    { method: 'DELETE' }
+    { method: 'DELETE' },
+    roleToken
   );
 }
 
@@ -673,46 +742,65 @@ export async function fetchVapidPublicKey() {
   );
 }
 
-export async function fetchPushSubscriptions() {
+export async function fetchPushSubscriptions(roleToken: 'owner' | 'admin' | 'auto' = 'auto') {
   return apiFetch<{ subscriptions: PushSubscriptionInfo[]; error?: string }>(
     '/api/club/push/subscriptions',
-    { method: 'GET' }
+    { method: 'GET' },
+    roleToken
   );
 }
 
-export async function subscribeWebPush(payload: {
-  endpoint: string;
-  keys: { p256dh: string; auth: string };
-  userAgent?: string;
-}) {
+export async function subscribeWebPush(
+  payload: {
+    endpoint: string;
+    keys: { p256dh: string; auth: string };
+    userAgent?: string;
+  },
+  roleToken: 'owner' | 'admin' | 'auto' = 'auto'
+) {
   return apiFetch<{ ok?: boolean; subscription?: PushSubscriptionInfo; error?: string }>(
     '/api/club/push/subscribe',
     {
       method: 'POST',
       body: JSON.stringify(payload),
-    }
+    },
+    roleToken
   );
 }
 
-export async function unsubscribeWebPush(payload: { endpoint?: string; id?: string }) {
-  return apiFetch<{ ok?: boolean; error?: string }>('/api/club/push/unsubscribe', {
-    method: 'POST',
-    body: JSON.stringify(payload),
-  });
+export async function unsubscribeWebPush(
+  payload: { endpoint?: string; id?: string },
+  roleToken: 'owner' | 'admin' | 'auto' = 'auto'
+) {
+  return apiFetch<{ ok?: boolean; error?: string }>(
+    '/api/club/push/unsubscribe',
+    {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    },
+    roleToken
+  );
 }
 
-export async function deletePushSubscription(id: string) {
+export async function deletePushSubscription(
+  id: string,
+  roleToken: 'owner' | 'admin' | 'auto' = 'auto'
+) {
   return apiFetch<{ ok?: boolean; deletedId?: string; error?: string }>(
     `/api/club/push/subscriptions/${encodeURIComponent(id)}`,
-    { method: 'DELETE' }
+    { method: 'DELETE' },
+    roleToken
   );
 }
 
-export async function sendTestPushNotification(payload?: {
-  subscriptionId?: string;
-  title?: string;
-  body?: string;
-}) {
+export async function sendTestPushNotification(
+  payload?: {
+    subscriptionId?: string;
+    title?: string;
+    body?: string;
+  },
+  roleToken: 'owner' | 'admin' | 'auto' = 'auto'
+) {
   return apiFetch<{
     ok?: boolean;
     sentCount?: number;
@@ -720,10 +808,14 @@ export async function sendTestPushNotification(payload?: {
     removedCount?: number;
     errors?: string[];
     error?: string;
-  }>('/api/club/push/test', {
-    method: 'POST',
-    body: JSON.stringify(payload || {}),
-  });
+  }>(
+    '/api/club/push/test',
+    {
+      method: 'POST',
+      body: JSON.stringify(payload || {}),
+    },
+    roleToken
+  );
 }
 
 export async function emitRealOrderEvent(payload: {
@@ -753,32 +845,54 @@ export async function emitEarlyAccessSignupEvent(payload: {
   });
 }
 
-export async function emitEarlyAccessApprovedEvent(payload: {
-  subscriberId: string;
-  contact: string;
-}) {
-  return apiFetch<{ ok?: boolean }>('/api/club/events/early-access-approved', {
-    method: 'POST',
-    body: JSON.stringify(payload),
-  });
+export async function emitEarlyAccessApprovedEvent(
+  payload: {
+    subscriberId: string;
+    contact: string;
+  },
+  roleToken: 'owner' | 'admin' | 'auto' = 'auto'
+) {
+  return apiFetch<{ ok?: boolean }>(
+    '/api/club/events/early-access-approved',
+    {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    },
+    roleToken
+  );
 }
 
-export async function emitStoreStatusEvent(storeOpen: boolean, actor: string) {
-  return apiFetch<{ ok?: boolean }>('/api/club/events/store-status', {
-    method: 'POST',
-    body: JSON.stringify({ storeOpen, actor }),
-  });
+export async function emitStoreStatusEvent(
+  storeOpen: boolean,
+  actor: string,
+  roleToken: 'owner' | 'admin' | 'auto' = 'owner'
+) {
+  return apiFetch<{ ok?: boolean }>(
+    '/api/club/events/store-status',
+    {
+      method: 'POST',
+      body: JSON.stringify({ storeOpen, actor }),
+    },
+    roleToken
+  );
 }
 
-export async function emitLowStockEvent(payload: {
-  productId: string;
-  title: string;
-  stock: number;
-}) {
-  return apiFetch<{ ok?: boolean }>('/api/club/events/low-stock', {
-    method: 'POST',
-    body: JSON.stringify(payload),
-  });
+export async function emitLowStockEvent(
+  payload: {
+    productId: string;
+    title: string;
+    stock: number;
+  },
+  roleToken: 'owner' | 'admin' | 'auto' = 'admin'
+) {
+  return apiFetch<{ ok?: boolean }>(
+    '/api/club/events/low-stock',
+    {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    },
+    roleToken
+  );
 }
 
 export async function emitAdminTestNotification(payload: {
@@ -802,7 +916,9 @@ export async function emitAdminTestNotification(payload: {
 
 export async function fetchTestOrders() {
   return apiFetch<{ testOrders: TestOrderRecord[]; error?: string }>(
-    '/api/club/admin/test-orders'
+    '/api/club/admin/test-orders',
+    {},
+    'admin'
   );
 }
 
@@ -898,6 +1014,9 @@ export function subscribeOwnerEventStream(callbacks: {
     const headers: Record<string, string> = {
       Accept: 'text/event-stream',
     };
+    if (callbacks.roleToken === 'owner' || callbacks.roleToken === 'admin') {
+      headers['X-Crescent-Role'] = callbacks.roleToken;
+    }
     if (chosenToken) {
       headers['Authorization'] = `Bearer ${chosenToken}`;
     }
@@ -1006,11 +1125,13 @@ export interface PublicClubStateResponse {
   error?: string;
 }
 
-export async function fetchPublicClubState(): Promise<{
+export async function fetchPublicClubState(
+  roleToken: 'admin' | 'owner' | 'early_access' | 'auto' = 'auto'
+): Promise<{
   ok: boolean;
   data: PublicClubStateResponse;
 }> {
-  return apiFetch<PublicClubStateResponse>('/api/club/state', { method: 'GET' }, 'auto');
+  return apiFetch<PublicClubStateResponse>('/api/club/state', { method: 'GET' }, roleToken);
 }
 
 export async function syncClubStateToBackend(state: {
@@ -1021,50 +1142,70 @@ export async function syncClubStateToBackend(state: {
   subscribers?: EarlyAccessSubscriber[];
   orders?: ClubOrder[];
 }): Promise<{ ok: boolean; data: { ok: boolean; message?: string; syncedProductsCount?: number; error?: string } }> {
-  return apiFetch('/api/club/admin/sync-state', {
-    method: 'POST',
-    body: JSON.stringify(state),
-  }, 'auto');
+  return apiFetch(
+    '/api/club/admin/sync-state',
+    {
+      method: 'POST',
+      body: JSON.stringify(state),
+    },
+    'admin'
+  );
 }
 
 export async function apiSaveSettings(settings: StoreSettings): Promise<{
   ok: boolean;
   data: { ok?: boolean; settings?: StoreSettings; error?: string };
 }> {
-  return apiFetch('/api/club/admin/settings', {
-    method: 'PUT',
-    body: JSON.stringify({ settings }),
-  }, 'auto');
+  return apiFetch(
+    '/api/club/admin/settings',
+    {
+      method: 'PUT',
+      body: JSON.stringify({ settings }),
+    },
+    'admin'
+  );
 }
 
 export async function apiSaveIntegrationsConfig(integrations: IntegrationsConfig): Promise<{
   ok: boolean;
   data: { ok?: boolean; error?: string };
 }> {
-  return apiFetch('/api/club/admin/integrations', {
-    method: 'PUT',
-    body: JSON.stringify({ integrations }),
-  }, 'auto');
+  return apiFetch(
+    '/api/club/admin/integrations',
+    {
+      method: 'PUT',
+      body: JSON.stringify({ integrations }),
+    },
+    'admin'
+  );
 }
 
 export async function apiSaveProducts(products: ClubProduct[]): Promise<{
   ok: boolean;
   data: { ok: boolean; savedCount?: number; error?: string };
 }> {
-  return apiFetch('/api/club/admin/products', {
-    method: 'PUT',
-    body: JSON.stringify({ products }),
-  }, 'auto');
+  return apiFetch(
+    '/api/club/admin/products',
+    {
+      method: 'PUT',
+      body: JSON.stringify({ products }),
+    },
+    'admin'
+  );
 }
 
 export async function apiUpsertSingleProduct(product: ClubProduct): Promise<{
   ok: boolean;
   data: { ok: boolean; savedCount?: number; error?: string };
 }> {
-  return apiFetch('/api/club/admin/products', {
-    method: 'POST',
-    body: JSON.stringify({ product }),
-  }, 'auto');
+  return apiFetch(
+    '/api/club/admin/products',
+    {
+      method: 'POST',
+      body: JSON.stringify({ product }),
+    },
+    'admin'
+  );
 }
 
 export async function apiDeleteProduct(id: string): Promise<{
@@ -1072,9 +1213,13 @@ export async function apiDeleteProduct(id: string): Promise<{
   status: number;
   data: { ok: boolean; deletedId?: string; error?: string };
 }> {
-  return apiFetch(`/api/club/admin/products/${encodeURIComponent(id)}`, {
-    method: 'DELETE',
-  }, 'auto');
+  return apiFetch(
+    `/api/club/admin/products/${encodeURIComponent(id)}`,
+    {
+      method: 'DELETE',
+    },
+    'admin'
+  );
 }
 
 export async function apiPlaceOrder(order: ClubOrder): Promise<{
@@ -1088,39 +1233,54 @@ export async function apiPlaceOrder(order: ClubOrder): Promise<{
   }, 'auto');
 }
 
-export async function apiFetchOrders(): Promise<{
+export async function apiFetchOrders(
+  roleToken: 'owner' | 'admin' | 'auto' = 'auto'
+): Promise<{
   ok: boolean;
   data: { orders?: ClubOrder[]; error?: string };
 }> {
-  return apiFetch('/api/club/admin/orders', { method: 'GET' }, 'auto');
+  return apiFetch('/api/club/admin/orders', { method: 'GET' }, roleToken);
 }
 
 export async function apiUpdateOrderStatus(
   id: string,
   status: ClubOrder['status'],
-  reason?: string
+  reason?: string,
+  roleToken: 'owner' | 'admin' | 'auto' = 'auto'
 ): Promise<{
   ok: boolean;
   data: { ok?: boolean; order?: ClubOrder | null; inventoryRestoredNow?: boolean; error?: string };
 }> {
-  return apiFetch(`/api/club/admin/orders/${encodeURIComponent(id)}`, {
-    method: 'PATCH',
-    body: JSON.stringify({ status, ...(reason ? { reason } : {}) }),
-  }, 'auto');
+  return apiFetch(
+    `/api/club/admin/orders/${encodeURIComponent(id)}`,
+    {
+      method: 'PATCH',
+      body: JSON.stringify({ status, ...(reason ? { reason } : {}) }),
+    },
+    roleToken
+  );
 }
 
-export async function apiConfirmOrder(id: string): Promise<{
+export async function apiConfirmOrder(
+  id: string,
+  roleToken: 'owner' | 'admin' | 'auto' = 'auto'
+): Promise<{
   ok: boolean;
   data: { ok?: boolean; order?: ClubOrder | null; error?: string };
 }> {
-  return apiFetch(`/api/club/admin/orders/${encodeURIComponent(id)}/confirm`, {
-    method: 'POST',
-  }, 'auto');
+  return apiFetch(
+    `/api/club/admin/orders/${encodeURIComponent(id)}/confirm`,
+    {
+      method: 'POST',
+    },
+    roleToken
+  );
 }
 
 export async function apiCancelOrder(
   id: string,
-  reason?: string
+  reason?: string,
+  roleToken: 'owner' | 'admin' | 'auto' = 'auto'
 ): Promise<{
   ok: boolean;
   data: {
@@ -1131,19 +1291,30 @@ export async function apiCancelOrder(
     error?: string;
   };
 }> {
-  return apiFetch(`/api/club/admin/orders/${encodeURIComponent(id)}/cancel`, {
-    method: 'POST',
-    body: JSON.stringify({ reason: reason || '' }),
-  }, 'auto');
+  return apiFetch(
+    `/api/club/admin/orders/${encodeURIComponent(id)}/cancel`,
+    {
+      method: 'POST',
+      body: JSON.stringify({ reason: reason || '' }),
+    },
+    roleToken
+  );
 }
 
-export async function apiFetchOrderHistory(id: string): Promise<{
+export async function apiFetchOrderHistory(
+  id: string,
+  roleToken: 'owner' | 'admin' | 'auto' = 'auto'
+): Promise<{
   ok: boolean;
   data: { history?: OrderHistoryEntry[]; error?: string };
 }> {
-  return apiFetch(`/api/club/admin/orders/${encodeURIComponent(id)}/history`, {
-    method: 'GET',
-  }, 'auto');
+  return apiFetch(
+    `/api/club/admin/orders/${encodeURIComponent(id)}/history`,
+    {
+      method: 'GET',
+    },
+    roleToken
+  );
 }
 
 export async function apiRegisterSubscriber(subscriber: {
@@ -1160,28 +1331,42 @@ export async function apiRegisterSubscriber(subscriber: {
   }, 'auto');
 }
 
-export async function apiFetchSubscribers(): Promise<{
+export async function apiFetchSubscribers(
+  roleToken: 'owner' | 'admin' | 'auto' = 'auto'
+): Promise<{
   ok: boolean;
   data: { subscribers?: EarlyAccessSubscriber[]; error?: string };
 }> {
-  return apiFetch('/api/club/admin/subscribers', { method: 'GET' }, 'auto');
+  return apiFetch('/api/club/admin/subscribers', { method: 'GET' }, roleToken);
 }
 
 export async function apiUpdateSubscriberStatus(
   id: string,
-  patch: Partial<Pick<EarlyAccessSubscriber, 'status' | 'codeSent' | 'sentCode' | 'emailStatus' | 'resendMessage'>>
+  patch: Partial<Pick<EarlyAccessSubscriber, 'status' | 'codeSent' | 'sentCode' | 'emailStatus' | 'resendMessage'>>,
+  roleToken: 'owner' | 'admin' | 'auto' = 'auto'
 ): Promise<{ ok: boolean; data: { ok?: boolean; id?: string; error?: string } }> {
-  return apiFetch(`/api/club/admin/subscribers/${encodeURIComponent(id)}`, {
-    method: 'PATCH',
-    body: JSON.stringify(patch),
-  }, 'auto');
+  return apiFetch(
+    `/api/club/admin/subscribers/${encodeURIComponent(id)}`,
+    {
+      method: 'PATCH',
+      body: JSON.stringify(patch),
+    },
+    roleToken
+  );
 }
 
-export async function apiDeleteSubscriber(id: string): Promise<{
+export async function apiDeleteSubscriber(
+  id: string,
+  roleToken: 'owner' | 'admin' | 'auto' = 'auto'
+): Promise<{
   ok: boolean;
   data: { ok?: boolean; deletedId?: string; error?: string };
 }> {
-  return apiFetch(`/api/club/admin/subscribers/${encodeURIComponent(id)}`, {
-    method: 'DELETE',
-  }, 'auto');
+  return apiFetch(
+    `/api/club/admin/subscribers/${encodeURIComponent(id)}`,
+    {
+      method: 'DELETE',
+    },
+    roleToken
+  );
 }

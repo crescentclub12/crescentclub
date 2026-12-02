@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { RectAreaLightUniformsLib } from 'three/addons/lights/RectAreaLightUniformsLib.js';
 import {
   ArrowRight,
   ChevronLeft,
@@ -21,7 +22,12 @@ import {
   normalizeProductCategory,
 } from '../lib/clubData.ts';
 import { useClub } from '../lib/authContext.tsx';
-import { createBlackCamoTextures, createBoutiqueFloorTextures } from '../three/camoTextures.ts';
+import {
+  createBlackCamoTextures,
+  createBoutiqueFloorTextures,
+  createContactShadowTexture,
+  createGarmentWeaveTextures,
+} from '../three/camoTextures.ts';
 import { buildCrescentLogo3D } from '../three/CrescentLogo3D.ts';
 import { attachWebGLContextGuard, isSoftwareWebGL } from '../three/webglUtils.ts';
 import type { ClubProduct, SizeOption } from '../types.ts';
@@ -31,41 +37,111 @@ const _camPos = new THREE.Vector3();
 const _lookAtPos = new THREE.Vector3();
 const _pointerNdc = new THREE.Vector2();
 
+function createTailoredTorsoGeometry(): THREE.ExtrudeGeometry {
+  const s = new THREE.Shape();
+  // Bottom hem to contoured shoulder drape & collar scoop
+  s.moveTo(-0.215, -0.34);
+  s.lineTo(0.215, -0.34);
+  s.lineTo(0.23, -0.05);
+  s.quadraticCurveTo(0.245, 0.22, 0.255, 0.31);
+  s.lineTo(0.11, 0.36);
+  s.quadraticCurveTo(0, 0.30, -0.11, 0.36);
+  s.lineTo(-0.255, 0.31);
+  s.quadraticCurveTo(-0.245, 0.22, -0.23, -0.05);
+  s.closePath();
+
+  const geo = new THREE.ExtrudeGeometry(s, {
+    depth: 0.085,
+    bevelEnabled: true,
+    bevelSegments: 3,
+    steps: 1,
+    bevelSize: 0.022,
+    bevelThickness: 0.028,
+  });
+  geo.center();
+  return geo;
+}
+
+function createTailoredSleeveGeometry(): THREE.ExtrudeGeometry {
+  const s = new THREE.Shape();
+  s.moveTo(-0.068, 0.26);
+  s.lineTo(0.068, 0.26);
+  s.lineTo(0.054, -0.25);
+  s.lineTo(-0.054, -0.25);
+  s.closePath();
+
+  const geo = new THREE.ExtrudeGeometry(s, {
+    depth: 0.062,
+    bevelEnabled: true,
+    bevelSegments: 2,
+    steps: 1,
+    bevelSize: 0.016,
+    bevelThickness: 0.018,
+  });
+  geo.center();
+  return geo;
+}
+
 function buildGarmentRack(
   rackMat: THREE.Material,
+  darkSteelMat: THREE.Material,
   hangerMat: THREE.Material,
   garmentColors: number[],
-  camoTex: THREE.CanvasTexture | null
+  camoTex: THREE.CanvasTexture | null,
+  weaveTextures: { bumpMap: THREE.CanvasTexture; roughnessMap: THREE.CanvasTexture },
+  contactShadowMat: THREE.Material
 ): { group: THREE.Group; disposables: Array<{ dispose: () => void }> } {
   const group = new THREE.Group();
   const disposables: Array<{ dispose: () => void }> = [];
 
-  const railWidth = 3.1;
-  const railHeight = 1.72;
+  const railWidth = 3.15;
+  const railHeight = 1.76;
 
-  const plateGeo = new THREE.BoxGeometry(0.28, 0.04, 0.54);
-  const legGeo = new THREE.CylinderGeometry(0.026, 0.028, railHeight, 12);
-  const barGeo = new THREE.CylinderGeometry(0.022, 0.022, railWidth + 0.16, 12);
-  const capGeo = new THREE.CylinderGeometry(0.036, 0.036, 0.04, 12);
-  const lowerBarGeo = new THREE.BoxGeometry(railWidth, 0.03, 0.04);
-  disposables.push(plateGeo, legGeo, barGeo, capGeo, lowerBarGeo);
+  // Ground contact shadow plane under rack
+  const shadowPlaneGeo = new THREE.PlaneGeometry(3.8, 1.45);
+  disposables.push(shadowPlaneGeo);
+  const shadowDecal = new THREE.Mesh(shadowPlaneGeo, contactShadowMat);
+  shadowDecal.rotation.x = -Math.PI / 2;
+  shadowDecal.position.set(0, 0.004, 0);
+  group.add(shadowDecal);
+
+  // Multi-part machined steel base + leveling collars + crossbars + knurled end caps
+  const plateGeo = new THREE.BoxGeometry(0.32, 0.036, 0.58);
+  const collarGeo = new THREE.CylinderGeometry(0.044, 0.05, 0.07, 16);
+  const legGeo = new THREE.CylinderGeometry(0.024, 0.027, railHeight, 16);
+  const barGeo = new THREE.CylinderGeometry(0.022, 0.022, railWidth + 0.2, 16);
+  const capGeo = new THREE.CylinderGeometry(0.036, 0.036, 0.032, 16);
+  const lowerBarGeo = new THREE.BoxGeometry(railWidth, 0.028, 0.036);
+  const footGeo = new THREE.CylinderGeometry(0.02, 0.022, 0.016, 12);
+  disposables.push(plateGeo, collarGeo, legGeo, barGeo, capGeo, lowerBarGeo, footGeo);
 
   for (const side of [-1, 1]) {
     const x = side * (railWidth * 0.5);
-    const plate = new THREE.Mesh(plateGeo, rackMat);
-    plate.position.set(x, 0.02, 0);
+    const plate = new THREE.Mesh(plateGeo, darkSteelMat);
+    plate.position.set(x, 0.032, 0);
     plate.castShadow = true;
     plate.receiveShadow = true;
     group.add(plate);
 
+    for (const zFoot of [-0.23, 0.23]) {
+      const foot = new THREE.Mesh(footGeo, rackMat);
+      foot.position.set(x, 0.008, zFoot);
+      group.add(foot);
+    }
+
+    const collar = new THREE.Mesh(collarGeo, rackMat);
+    collar.position.set(x, 0.07, 0);
+    collar.castShadow = true;
+    group.add(collar);
+
     const upright = new THREE.Mesh(legGeo, rackMat);
-    upright.position.set(x, railHeight * 0.5, 0);
+    upright.position.set(x, railHeight * 0.5 + 0.02, 0);
     upright.castShadow = true;
     group.add(upright);
 
     const cap = new THREE.Mesh(capGeo, rackMat);
     cap.rotation.z = Math.PI / 2;
-    cap.position.set(x + side * 0.09, railHeight, 0);
+    cap.position.set(x + side * 0.11, railHeight, 0);
     group.add(cap);
   }
 
@@ -75,43 +151,75 @@ function buildGarmentRack(
   topRail.castShadow = true;
   group.add(topRail);
 
-  const bottomBrace = new THREE.Mesh(lowerBarGeo, rackMat);
-  bottomBrace.position.set(0, 0.14, 0);
+  const bottomBrace = new THREE.Mesh(lowerBarGeo, darkSteelMat);
+  bottomBrace.position.set(0, 0.16, 0);
   bottomBrace.castShadow = true;
   group.add(bottomBrace);
 
-  const hangerHookGeo = new THREE.TorusGeometry(0.03, 0.007, 8, 16, Math.PI * 1.4);
-  const hangerShoulderGeo = new THREE.CylinderGeometry(0.009, 0.009, 0.42, 8);
-  const torsoGeo = new THREE.BoxGeometry(0.46, 0.72, 0.12);
-  const sleeveGeo = new THREE.BoxGeometry(0.13, 0.58, 0.09);
-  const hoodGeo = new THREE.CylinderGeometry(0.11, 0.14, 0.18, 12);
-  const hemGeo = new THREE.BoxGeometry(0.47, 0.06, 0.125);
-  disposables.push(hangerHookGeo, hangerShoulderGeo, torsoGeo, sleeveGeo, hoodGeo, hemGeo);
+  const hangerHookGeo = new THREE.TorusGeometry(0.028, 0.006, 10, 18, Math.PI * 1.42);
+  const hangerCurve = new THREE.CatmullRomCurve3([
+    new THREE.Vector3(-0.22, -0.095, 0),
+    new THREE.Vector3(-0.11, -0.055, 0),
+    new THREE.Vector3(0, -0.042, 0),
+    new THREE.Vector3(0.11, -0.055, 0),
+    new THREE.Vector3(0.22, -0.095, 0),
+  ]);
+  const hangerShoulderGeo = new THREE.TubeGeometry(hangerCurve, 14, 0.009, 8, false);
+  const torsoGeo = createTailoredTorsoGeometry();
+  const sleeveGeo = createTailoredSleeveGeometry();
+  const hoodGeo = new THREE.CylinderGeometry(0.115, 0.145, 0.17, 16, 1, false);
+  const hemGeo = new THREE.BoxGeometry(0.45, 0.065, 0.135);
+  const cuffGeo = new THREE.CylinderGeometry(0.054, 0.052, 0.055, 12);
+  const placketGeo = new THREE.BoxGeometry(0.022, 0.64, 0.148);
+  disposables.push(
+    hangerHookGeo,
+    hangerShoulderGeo,
+    torsoGeo,
+    sleeveGeo,
+    hoodGeo,
+    hemGeo,
+    cuffGeo,
+    placketGeo
+  );
 
   const count = garmentColors.length;
   for (let i = 0; i < count; i++) {
     const x = -((count - 1) * 0.52) * 0.5 + i * 0.52;
     const itemGroup = new THREE.Group();
     itemGroup.position.set(x, railHeight, 0);
-    itemGroup.rotation.y = (i % 2 === 0 ? 1 : -1) * 0.06 + Math.PI * 0.5;
+    itemGroup.rotation.y = (i % 2 === 0 ? 1 : -1) * 0.065 + Math.PI * 0.5;
 
     const hook = new THREE.Mesh(hangerHookGeo, hangerMat);
-    hook.position.set(0, 0.015, 0);
+    hook.position.set(0, 0.012, 0);
     itemGroup.add(hook);
 
     const shoulder = new THREE.Mesh(hangerShoulderGeo, hangerMat);
-    shoulder.rotation.z = Math.PI / 2;
-    shoulder.position.set(0, -0.05, 0);
     itemGroup.add(shoulder);
 
     const isCamo = i === 1 && camoTex !== null;
-    const fabricMat = new THREE.MeshStandardMaterial({
+    const isLightFleece = garmentColors[i] > 0x909090;
+    const fabricMat = new THREE.MeshPhysicalMaterial({
       color: garmentColors[i],
       map: isCamo ? camoTex : null,
-      roughness: 0.86,
-      metalness: 0.04,
+      bumpMap: weaveTextures.bumpMap,
+      bumpScale: isCamo ? 0.012 : 0.016,
+      roughnessMap: weaveTextures.roughnessMap,
+      roughness: isLightFleece ? 0.84 : 0.88,
+      metalness: 0.02,
+      sheen: 0.72,
+      sheenRoughness: 0.68,
+      sheenColor: new THREE.Color(isLightFleece ? 0xffffff : 0x525660),
     });
-    disposables.push(fabricMat);
+    const ribMat = new THREE.MeshPhysicalMaterial({
+      color: garmentColors[i],
+      bumpMap: weaveTextures.bumpMap,
+      bumpScale: 0.022,
+      roughness: 0.92,
+      metalness: 0.02,
+      sheen: 0.55,
+      sheenRoughness: 0.75,
+    });
+    disposables.push(fabricMat, ribMat);
 
     const torso = new THREE.Mesh(torsoGeo, fabricMat);
     torso.position.set(0, -0.44, 0);
@@ -119,27 +227,42 @@ function buildGarmentRack(
     torso.receiveShadow = true;
     itemGroup.add(torso);
 
+    const placket = new THREE.Mesh(placketGeo, darkSteelMat);
+    placket.position.set(0, -0.44, 0.002);
+    itemGroup.add(placket);
+
     const leftSleeve = new THREE.Mesh(sleeveGeo, fabricMat);
     leftSleeve.position.set(-0.27, -0.37, 0);
-    leftSleeve.rotation.z = 0.09;
+    leftSleeve.rotation.z = 0.1;
     leftSleeve.castShadow = true;
     itemGroup.add(leftSleeve);
 
     const rightSleeve = new THREE.Mesh(sleeveGeo, fabricMat);
     rightSleeve.position.set(0.27, -0.37, 0);
-    rightSleeve.rotation.z = -0.09;
+    rightSleeve.rotation.z = -0.1;
     rightSleeve.castShadow = true;
     itemGroup.add(rightSleeve);
 
+    const leftCuff = new THREE.Mesh(cuffGeo, ribMat);
+    leftCuff.position.set(-0.296, -0.635, 0);
+    leftCuff.rotation.z = 0.1;
+    itemGroup.add(leftCuff);
+
+    const rightCuff = new THREE.Mesh(cuffGeo, ribMat);
+    rightCuff.position.set(0.296, -0.635, 0);
+    rightCuff.rotation.z = -0.1;
+    itemGroup.add(rightCuff);
+
     if (i % 2 === 0) {
       const hood = new THREE.Mesh(hoodGeo, fabricMat);
-      hood.position.set(0, -0.04, -0.03);
+      hood.position.set(0, -0.055, -0.032);
+      hood.rotation.x = 0.14;
       hood.castShadow = true;
       itemGroup.add(hood);
     }
 
-    const hem = new THREE.Mesh(hemGeo, fabricMat);
-    hem.position.set(0, -0.8, 0);
+    const hem = new THREE.Mesh(hemGeo, ribMat);
+    hem.position.set(0, -0.81, 0);
     itemGroup.add(hem);
 
     group.add(itemGroup);
@@ -308,6 +431,8 @@ export function Boutique3D({ onEnterStore }: Boutique3DProps) {
   const plinthMatRef = useRef<THREE.Material | null>(null);
   const steelMatRef = useRef<THREE.Material | null>(null);
   const chromeMatRef = useRef<THREE.Material | null>(null);
+  const contactShadowMatRef = useRef<THREE.Material | null>(null);
+  const warmWashEmissiveMatRef = useRef<THREE.Material | null>(null);
   const jumpToExploreRef = useRef<(() => void) | null>(null);
   const resetOrbitViewRef = useRef<(() => void) | null>(null);
   const productsMapRef = useRef<Map<string, ClubProduct>>(new Map());
@@ -430,7 +555,7 @@ export function Boutique3D({ onEnterStore }: Boutique3DProps) {
     renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2));
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.18;
+    renderer.toneMappingExposure = 1.14;
     renderer.shadowMap.enabled = !isSoftwareGl;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     renderer.domElement.style.width = '100%';
@@ -443,17 +568,19 @@ export function Boutique3D({ onEnterStore }: Boutique3DProps) {
 
     const scene = new THREE.Scene();
     scene.background = new THREE.Color(0x060609);
-    scene.fog = new THREE.FogExp2(0x060609, 0.032);
+    scene.fog = new THREE.FogExp2(0x060609, 0.025);
 
     const pmrem = new THREE.PMREMGenerator(renderer);
     const roomEnv = new RoomEnvironment();
     const envTarget = pmrem.fromScene(roomEnv, 0.04);
     scene.environment = envTarget.texture;
+    scene.environmentIntensity = 0.85;
     roomEnv.dispose();
     pmrem.dispose();
     disposables.push(envTarget);
 
-    const camera = new THREE.PerspectiveCamera(48, width / height, 0.1, 65);
+    const aspect = width / height;
+    const camera = new THREE.PerspectiveCamera(aspect < 0.85 ? 58 : 48, aspect, 0.1, 65);
 
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.enabled = false;
@@ -471,53 +598,89 @@ export function Boutique3D({ onEnterStore }: Boutique3DProps) {
     const facadeCamo = createBlackCamoTextures(renderer, 2.4, 1.3, 5511);
     const pillarCamo = createBlackCamoTextures(renderer, 1, 2, 3319);
     const floorTex = createBoutiqueFloorTextures(renderer, 5, 8);
-    disposables.push(wallCamo, facadeCamo, pillarCamo, floorTex);
+    const garmentWeave = createGarmentWeaveTextures(renderer, 6, 8);
+    const contactShadowTex = createContactShadowTexture();
+    disposables.push(
+      wallCamo,
+      facadeCamo,
+      pillarCamo,
+      floorTex,
+      garmentWeave,
+      contactShadowTex
+    );
 
     const camoWallMat = new THREE.MeshStandardMaterial({
       color: 0xffffff,
       map: wallCamo.map,
       roughnessMap: wallCamo.roughnessMap,
       bumpMap: wallCamo.bumpMap,
-      bumpScale: 0.03,
-      roughness: 0.85,
-      metalness: 0.08,
+      bumpScale: 0.032,
+      roughness: 0.88,
+      metalness: 0.06,
     });
     const facadeCamoMat = new THREE.MeshStandardMaterial({
       color: 0xffffff,
       map: facadeCamo.map,
       roughnessMap: facadeCamo.roughnessMap,
       bumpMap: facadeCamo.bumpMap,
-      bumpScale: 0.025,
-      roughness: 0.8,
-      metalness: 0.12,
+      bumpScale: 0.028,
+      roughness: 0.82,
+      metalness: 0.1,
     });
     const floorMat = new THREE.MeshStandardMaterial({
       color: 0xffffff,
       map: floorTex.map,
       roughnessMap: floorTex.roughnessMap,
       bumpMap: floorTex.bumpMap,
-      bumpScale: 0.015,
-      roughness: 0.34,
-      metalness: 0.2,
+      bumpScale: 0.018,
+      roughness: 0.4,
+      metalness: 0.16,
+      envMapIntensity: 0.9,
     });
     const steelMat = new THREE.MeshPhysicalMaterial({
-      color: 0x16171c,
-      metalness: 0.9,
-      roughness: 0.26,
-      clearcoat: 0.2,
+      color: 0x15161b,
+      metalness: 0.88,
+      roughness: 0.34,
+      clearcoat: 0.18,
+      clearcoatRoughness: 0.35,
+    });
+    const darkAnodizedMat = new THREE.MeshPhysicalMaterial({
+      color: 0x0c0d11,
+      metalness: 0.78,
+      roughness: 0.44,
     });
     const doorGlassMat = new THREE.MeshPhysicalMaterial({
-      color: 0x111216,
-      metalness: 0.3,
-      roughness: 0.12,
+      color: 0x161920,
+      metalness: isSoftwareGl ? 0.25 : 0.04,
+      roughness: 0.08,
+      transmission: isSoftwareGl ? 0 : 0.74,
+      ior: 1.52,
+      thickness: 0.08,
       transparent: true,
-      opacity: 0.62,
-      clearcoat: 0.9,
+      opacity: isSoftwareGl ? 0.46 : 1.0,
+      clearcoat: 0.95,
+      clearcoatRoughness: 0.06,
+      envMapIntensity: 1.35,
+      depthWrite: false,
+    });
+    const vitrineGlassMat = new THREE.MeshPhysicalMaterial({
+      color: 0xeaf0f8,
+      metalness: 0.02,
+      roughness: 0.06,
+      transmission: isSoftwareGl ? 0 : 0.88,
+      ior: 1.5,
+      thickness: 0.04,
+      transparent: true,
+      opacity: isSoftwareGl ? 0.28 : 1.0,
+      clearcoat: 1.0,
+      clearcoatRoughness: 0.04,
+      depthWrite: false,
     });
     const chromeMat = new THREE.MeshPhysicalMaterial({
       color: 0xdce0e8,
       metalness: 0.96,
       roughness: 0.14,
+      anisotropy: 0.75,
       clearcoat: 0.45,
       clearcoatRoughness: 0.12,
       envMapIntensity: 1.5,
@@ -526,24 +689,52 @@ export function Boutique3D({ onEnterStore }: Boutique3DProps) {
       color: 0xffffff,
       map: pillarCamo.map,
       roughnessMap: pillarCamo.roughnessMap,
-      roughness: 0.62,
-      metalness: 0.14,
+      bumpMap: pillarCamo.bumpMap,
+      bumpScale: 0.02,
+      roughness: 0.64,
+      metalness: 0.12,
     });
-    const stripEmissiveMat = new THREE.MeshBasicMaterial({ color: 0xf6f0e6 });
+    const stripEmissiveMat = new THREE.MeshStandardMaterial({
+      color: 0xf6efe4,
+      emissive: 0xf7ecd8,
+      emissiveIntensity: 1.45,
+      roughness: 0.25,
+    });
+    const galleryBarLightMat = new THREE.MeshStandardMaterial({
+      color: 0xfff4e4,
+      emissive: 0xffe8c7,
+      emissiveIntensity: 1.35,
+      roughness: 0.2,
+    });
+    const contactShadowMat = new THREE.MeshBasicMaterial({
+      map: contactShadowTex,
+      transparent: true,
+      opacity: 0.78,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1,
+    });
     disposables.push(
       camoWallMat,
       facadeCamoMat,
       floorMat,
       steelMat,
+      darkAnodizedMat,
       doorGlassMat,
+      vitrineGlassMat,
       chromeMat,
       plinthCamoMat,
-      stripEmissiveMat
+      stripEmissiveMat,
+      galleryBarLightMat,
+      contactShadowMat
     );
 
     plinthMatRef.current = plinthCamoMat;
     steelMatRef.current = steelMat;
     chromeMatRef.current = chromeMat;
+    contactShadowMatRef.current = contactShadowMat;
+    warmWashEmissiveMatRef.current = galleryBarLightMat;
 
     // Floor & Ceiling
     const floorGeo = new THREE.PlaneGeometry(14, 24);
@@ -555,7 +746,7 @@ export function Boutique3D({ onEnterStore }: Boutique3DProps) {
     disposables.push(floorGeo);
 
     const ceilingGeo = new THREE.PlaneGeometry(14, 24);
-    const ceiling = new THREE.Mesh(ceilingGeo, steelMat);
+    const ceiling = new THREE.Mesh(ceilingGeo, darkAnodizedMat);
     ceiling.rotation.x = Math.PI / 2;
     ceiling.position.set(0, 5.2, 2.5);
     scene.add(ceiling);
@@ -583,12 +774,38 @@ export function Boutique3D({ onEnterStore }: Boutique3DProps) {
     scene.add(rightWall);
     disposables.push(sideWallGeo);
 
-    // Entrance Partition Wall at z = 6.2
-    const portalSideGeo = new THREE.BoxGeometry(4.3, 5.2, 0.32);
-    const portalHeaderGeo = new THREE.BoxGeometry(3.4, 1.9, 0.32);
-    const doorFramePostGeo = new THREE.BoxGeometry(0.14, 3.35, 0.42);
-    const doorFrameLintelGeo = new THREE.BoxGeometry(3.62, 0.16, 0.44);
-    disposables.push(portalSideGeo, portalHeaderGeo, doorFramePostGeo, doorFrameLintelGeo);
+    // Shadow-Gap Architectural Baseboard Reveals & Side Wall Slat Baffle Bays
+    const backSkirtGeo = new THREE.BoxGeometry(12.2, 0.14, 0.08);
+    const sideSkirtGeo = new THREE.BoxGeometry(0.08, 0.14, 20.5);
+    const wallRibGeo = new THREE.BoxGeometry(0.07, 4.95, 0.09);
+    disposables.push(backSkirtGeo, sideSkirtGeo, wallRibGeo);
+
+    const backSkirt = new THREE.Mesh(backSkirtGeo, darkAnodizedMat);
+    backSkirt.position.set(0, 0.07, -7.46);
+    scene.add(backSkirt);
+
+    for (const sideX of [-5.96, 5.96]) {
+      const skirt = new THREE.Mesh(sideSkirtGeo, darkAnodizedMat);
+      skirt.position.set(sideX, 0.07, 2.6);
+      scene.add(skirt);
+    }
+
+    for (const zBay of [-6.3, -3.5, -2.9, 3.8, 4.4]) {
+      for (const sideX of [-5.95, 5.95]) {
+        const rib = new THREE.Mesh(wallRibGeo, darkAnodizedMat);
+        rib.position.set(sideX, 2.62, zBay);
+        rib.castShadow = true;
+        scene.add(rib);
+      }
+    }
+
+    // Entrance Partition Wall at z = 6.2 + Floor Sill Threshold
+    const portalSideGeo = new THREE.BoxGeometry(4.3, 5.2, 0.34);
+    const portalHeaderGeo = new THREE.BoxGeometry(3.4, 1.9, 0.34);
+    const doorFramePostGeo = new THREE.BoxGeometry(0.15, 3.38, 0.44);
+    const doorFrameLintelGeo = new THREE.BoxGeometry(3.64, 0.16, 0.46);
+    const sillPlateGeo = new THREE.BoxGeometry(3.52, 0.014, 0.48);
+    disposables.push(portalSideGeo, portalHeaderGeo, doorFramePostGeo, doorFrameLintelGeo, sillPlateGeo);
 
     const leftPortalWall = new THREE.Mesh(portalSideGeo, facadeCamoMat);
     leftPortalWall.position.set(-3.85, 2.6, 6.2);
@@ -610,130 +827,261 @@ export function Boutique3D({ onEnterStore }: Boutique3DProps) {
 
     for (const xOff of [-1.72, 1.72]) {
       const post = new THREE.Mesh(doorFramePostGeo, steelMat);
-      post.position.set(xOff, 1.67, 6.2);
+      post.position.set(xOff, 1.69, 6.2);
+      post.castShadow = true;
       scene.add(post);
     }
     const lintel = new THREE.Mesh(doorFrameLintelGeo, steelMat);
-    lintel.position.set(0, 3.32, 6.2);
+    lintel.position.set(0, 3.33, 6.2);
     scene.add(lintel);
 
-    // Animated Double Entrance Doors
-    const doorLeafGeo = new THREE.BoxGeometry(1.62, 3.24, 0.08);
-    const doorRailGeo = new THREE.BoxGeometry(1.64, 0.12, 0.11);
-    const doorHandleGeo = new THREE.CylinderGeometry(0.02, 0.02, 0.72, 12);
-    disposables.push(doorLeafGeo, doorRailGeo, doorHandleGeo);
+    const thresholdSill = new THREE.Mesh(sillPlateGeo, chromeMat);
+    thresholdSill.position.set(0, 0.007, 6.2);
+    thresholdSill.receiveShadow = true;
+    scene.add(thresholdSill);
 
-    const leftDoorPivot = new THREE.Group();
-    leftDoorPivot.position.set(-1.65, 0, 6.2);
-    const leftLeaf = new THREE.Mesh(doorLeafGeo, doorGlassMat);
-    leftLeaf.position.set(0.81, 1.62, 0);
-    leftDoorPivot.add(leftLeaf);
-    const leftTopRail = new THREE.Mesh(doorRailGeo, steelMat);
-    leftTopRail.position.set(0.81, 3.18, 0);
-    leftDoorPivot.add(leftTopRail);
-    const leftBotRail = new THREE.Mesh(doorRailGeo, steelMat);
-    leftBotRail.position.set(0.81, 0.06, 0);
-    leftDoorPivot.add(leftBotRail);
-    const leftHandle = new THREE.Mesh(doorHandleGeo, chromeMat);
-    leftHandle.position.set(1.48, 1.35, 0.07);
-    leftDoorPivot.add(leftHandle);
-    scene.add(leftDoorPivot);
+    // Animated Double Entrance Doors with Patch Fittings & Push/Pull Bars
+    const doorLeafGeo = new THREE.BoxGeometry(1.62, 3.24, 0.045);
+    const doorRailGeo = new THREE.BoxGeometry(1.64, 0.11, 0.085);
+    const patchShoeGeo = new THREE.BoxGeometry(0.18, 0.13, 0.095);
+    const doorHandleGeo = new THREE.CylinderGeometry(0.018, 0.018, 0.84, 16);
+    const handleStandoffGeo = new THREE.CylinderGeometry(0.012, 0.012, 0.08, 12);
+    disposables.push(doorLeafGeo, doorRailGeo, patchShoeGeo, doorHandleGeo, handleStandoffGeo);
 
-    const rightDoorPivot = new THREE.Group();
-    rightDoorPivot.position.set(1.65, 0, 6.2);
-    const rightLeaf = new THREE.Mesh(doorLeafGeo, doorGlassMat);
-    rightLeaf.position.set(-0.81, 1.62, 0);
-    rightDoorPivot.add(rightLeaf);
-    const rightTopRail = new THREE.Mesh(doorRailGeo, steelMat);
-    rightTopRail.position.set(-0.81, 3.18, 0);
-    rightDoorPivot.add(rightTopRail);
-    const rightBotRail = new THREE.Mesh(doorRailGeo, steelMat);
-    rightBotRail.position.set(-0.81, 0.06, 0);
-    rightDoorPivot.add(rightBotRail);
-    const rightHandle = new THREE.Mesh(doorHandleGeo, chromeMat);
-    rightHandle.position.set(-1.48, 1.35, 0.07);
-    rightDoorPivot.add(rightHandle);
-    scene.add(rightDoorPivot);
+    const buildDoorLeaf = (dir: 1 | -1) => {
+      const pivot = new THREE.Group();
+      pivot.position.set(dir < 0 ? -1.65 : 1.65, 0, 6.2);
+      const centerX = dir < 0 ? 0.81 : -0.81;
 
-    // Industrial Columns & Overhead Trusses
-    const columnGeo = new THREE.BoxGeometry(0.32, 5.2, 0.36);
-    const beamGeo = new THREE.BoxGeometry(12.2, 0.24, 0.28);
-    const railStripGeo = new THREE.BoxGeometry(9.6, 0.035, 0.045);
-    disposables.push(columnGeo, beamGeo, railStripGeo);
+      const leaf = new THREE.Mesh(doorLeafGeo, doorGlassMat);
+      leaf.position.set(centerX, 1.62, 0);
+      leaf.renderOrder = 2;
+      pivot.add(leaf);
+
+      const topRail = new THREE.Mesh(doorRailGeo, steelMat);
+      topRail.position.set(centerX, 3.19, 0);
+      pivot.add(topRail);
+
+      const botRail = new THREE.Mesh(doorRailGeo, steelMat);
+      botRail.position.set(centerX, 0.065, 0);
+      pivot.add(botRail);
+
+      for (const yPatch of [0.09, 3.16]) {
+        const patch = new THREE.Mesh(patchShoeGeo, chromeMat);
+        patch.position.set(dir < 0 ? 0.12 : -0.12, yPatch, 0);
+        pivot.add(patch);
+      }
+
+      const handleX = dir < 0 ? 1.48 : -1.48;
+      for (const zSide of [-0.055, 0.055]) {
+        const bar = new THREE.Mesh(doorHandleGeo, chromeMat);
+        bar.position.set(handleX, 1.32, zSide);
+        pivot.add(bar);
+      }
+      for (const yMount of [1.0, 1.64]) {
+        const standoff = new THREE.Mesh(handleStandoffGeo, chromeMat);
+        standoff.rotation.x = Math.PI / 2;
+        standoff.position.set(handleX, yMount, 0);
+        pivot.add(standoff);
+      }
+      scene.add(pivot);
+      return pivot;
+    };
+
+    const leftDoorPivot = buildDoorLeaf(-1);
+    const rightDoorPivot = buildDoorLeaf(1);
+
+    // Flanged Steel H-Columns, Coffered Overhead Trusses, Diffuser Channels & Track Spotlights
+    const colWebGeo = new THREE.BoxGeometry(0.14, 5.2, 0.28);
+    const colFlangeGeo = new THREE.BoxGeometry(0.32, 5.2, 0.06);
+    const colBaseGeo = new THREE.BoxGeometry(0.42, 0.06, 0.44);
+    const beamGeo = new THREE.BoxGeometry(12.2, 0.26, 0.3);
+    const diffuserHousingGeo = new THREE.BoxGeometry(9.66, 0.06, 0.12);
+    const railStripGeo = new THREE.BoxGeometry(9.5, 0.024, 0.065);
+    const trackBarGeo = new THREE.BoxGeometry(7.8, 0.035, 0.045);
+    const trackHeadGeo = new THREE.CylinderGeometry(0.052, 0.064, 0.16, 14);
+    const trackLensGeo = new THREE.CircleGeometry(0.046, 14);
+    disposables.push(
+      colWebGeo,
+      colFlangeGeo,
+      colBaseGeo,
+      beamGeo,
+      diffuserHousingGeo,
+      railStripGeo,
+      trackBarGeo,
+      trackHeadGeo,
+      trackLensGeo
+    );
 
     for (const zPos of [-5.2, -1.2, 2.8, 8.2]) {
       for (const xPos of [-5.84, 5.84]) {
-        const col = new THREE.Mesh(columnGeo, steelMat);
-        col.position.set(xPos, 2.6, zPos);
-        col.castShadow = true;
-        col.receiveShadow = true;
-        scene.add(col);
+        const colGroup = new THREE.Group();
+        colGroup.position.set(xPos, 0, zPos);
+
+        const basePl = new THREE.Mesh(colBaseGeo, darkAnodizedMat);
+        basePl.position.y = 0.03;
+        colGroup.add(basePl);
+
+        const web = new THREE.Mesh(colWebGeo, steelMat);
+        web.position.y = 2.6;
+        web.castShadow = true;
+        colGroup.add(web);
+
+        for (const zF of [-0.14, 0.14]) {
+          const flange = new THREE.Mesh(colFlangeGeo, steelMat);
+          flange.position.set(0, 2.6, zF);
+          flange.castShadow = true;
+          flange.receiveShadow = true;
+          colGroup.add(flange);
+        }
+        scene.add(colGroup);
       }
+
       const beam = new THREE.Mesh(beamGeo, steelMat);
       beam.position.set(0, 4.95, zPos);
+      beam.castShadow = true;
       scene.add(beam);
 
+      const housing = new THREE.Mesh(diffuserHousingGeo, darkAnodizedMat);
+      housing.position.set(0, 4.82, zPos);
+      scene.add(housing);
+
       const glowStrip = new THREE.Mesh(railStripGeo, stripEmissiveMat);
-      glowStrip.position.set(0, 4.81, zPos);
+      glowStrip.position.set(0, 4.795, zPos);
       scene.add(glowStrip);
     }
 
-    // Recessed Feature Panel Behind Main 3D Wall Logo
-    const backingPanelGeo = new THREE.BoxGeometry(6.8, 3.0, 0.14);
-    const backingPanel = new THREE.Mesh(backingPanelGeo, steelMat);
+    // Track spotlight rails & articulated cylindrical cans along showroom bays
+    for (const zTrack of [-3.4, -0.4, 2.6]) {
+      const trackBar = new THREE.Mesh(trackBarGeo, darkAnodizedMat);
+      trackBar.position.set(0, 4.88, zTrack);
+      scene.add(trackBar);
+
+      for (const xCan of [-2.4, 0, 2.4]) {
+        const canGroup = new THREE.Group();
+        canGroup.position.set(xCan, 4.78, zTrack);
+        canGroup.rotation.x = zTrack < 0 ? 0.35 : -0.35;
+        canGroup.rotation.z = xCan < 0 ? -0.18 : xCan > 0 ? 0.18 : 0;
+
+        const canBody = new THREE.Mesh(trackHeadGeo, darkAnodizedMat);
+        canGroup.add(canBody);
+
+        const lens = new THREE.Mesh(trackLensGeo, galleryBarLightMat);
+        lens.rotation.x = Math.PI / 2;
+        lens.position.y = -0.082;
+        canGroup.add(lens);
+        scene.add(canGroup);
+      }
+    }
+
+    // Recessed Feature Panel & Shadow-Halo Trim Behind Main 3D Wall Logo
+    const backingPanelGeo = new THREE.BoxGeometry(6.95, 3.1, 0.16);
+    const backingMatteGeo = new THREE.BoxGeometry(6.72, 2.86, 0.04);
+    const trimHGeo = new THREE.BoxGeometry(6.98, 0.028, 0.04);
+    const trimVGeo = new THREE.BoxGeometry(0.028, 3.12, 0.04);
+    disposables.push(backingPanelGeo, backingMatteGeo, trimHGeo, trimVGeo);
+
+    const backingPanel = new THREE.Mesh(backingPanelGeo, darkAnodizedMat);
     backingPanel.position.set(0, 2.95, -7.42);
     backingPanel.receiveShadow = true;
     scene.add(backingPanel);
-    disposables.push(backingPanelGeo);
 
-    const trimHGeo = new THREE.BoxGeometry(6.86, 0.03, 0.04);
-    const trimVGeo = new THREE.BoxGeometry(0.03, 3.04, 0.04);
-    disposables.push(trimHGeo, trimVGeo);
-    for (const yOff of [-1.5, 1.5]) {
+    const backingInner = new THREE.Mesh(backingMatteGeo, steelMat);
+    backingInner.position.set(0, 2.95, -7.33);
+    backingInner.receiveShadow = true;
+    scene.add(backingInner);
+
+    for (const yOff of [-1.54, 1.54]) {
       const t = new THREE.Mesh(trimHGeo, stripEmissiveMat);
-      t.position.set(0, 2.95 + yOff, -7.38);
+      t.position.set(0, 2.95 + yOff, -7.36);
       scene.add(t);
     }
-    for (const xOff of [-3.4, 3.4]) {
+    for (const xOff of [-3.48, 3.48]) {
       const t = new THREE.Mesh(trimVGeo, stripEmissiveMat);
-      t.position.set(xOff, 2.95, -7.38);
+      t.position.set(xOff, 2.95, -7.36);
       scene.add(t);
     }
 
-    // Centerpiece Display Plinth
+    // Centerpiece Display Plinth + Glass Vitrine Cube + Grounded Contact Shadow
     const plinthGroup = new THREE.Group();
     plinthGroup.position.set(0, 0, -2.6);
-    const basePlinthGeo = new THREE.BoxGeometry(2.8, 0.44, 1.25);
-    const topGlassGeo = new THREE.BoxGeometry(2.84, 0.05, 1.29);
-    const stackGeo1 = new THREE.BoxGeometry(0.56, 0.12, 0.62);
-    const stackGeo2 = new THREE.BoxGeometry(0.52, 0.1, 0.58);
-    const boxCaseGeo = new THREE.BoxGeometry(0.46, 0.18, 0.46);
-    disposables.push(basePlinthGeo, topGlassGeo, stackGeo1, stackGeo2, boxCaseGeo);
+    const plinthShadowGeo = new THREE.PlaneGeometry(3.45, 1.9);
+    const plinthStepGeo = new THREE.BoxGeometry(2.96, 0.055, 1.4);
+    const basePlinthGeo = new THREE.BoxGeometry(2.8, 0.4, 1.25);
+    const topGlassGeo = new THREE.BoxGeometry(2.86, 0.045, 1.31);
+    const stackGeo1 = new THREE.BoxGeometry(0.56, 0.115, 0.62);
+    const stackGeo2 = new THREE.BoxGeometry(0.52, 0.095, 0.58);
+    const boxCaseGeo = new THREE.BoxGeometry(0.42, 0.16, 0.42);
+    const vitrineCubeGeo = new THREE.BoxGeometry(0.54, 0.34, 0.54);
+    const vitrineEdgeGeo = new THREE.EdgesGeometry(vitrineCubeGeo);
+    disposables.push(
+      plinthShadowGeo,
+      plinthStepGeo,
+      basePlinthGeo,
+      topGlassGeo,
+      stackGeo1,
+      stackGeo2,
+      boxCaseGeo,
+      vitrineCubeGeo,
+      vitrineEdgeGeo
+    );
+
+    const plinthShadow = new THREE.Mesh(plinthShadowGeo, contactShadowMat);
+    plinthShadow.rotation.x = -Math.PI / 2;
+    plinthShadow.position.y = 0.004;
+    plinthGroup.add(plinthShadow);
+
+    const plinthStep = new THREE.Mesh(plinthStepGeo, darkAnodizedMat);
+    plinthStep.position.y = 0.028;
+    plinthStep.receiveShadow = true;
+    plinthGroup.add(plinthStep);
 
     const basePlinth = new THREE.Mesh(basePlinthGeo, plinthCamoMat);
-    basePlinth.position.y = 0.22;
+    basePlinth.position.y = 0.255;
     basePlinth.castShadow = true;
     basePlinth.receiveShadow = true;
     plinthGroup.add(basePlinth);
 
     const topCap = new THREE.Mesh(topGlassGeo, steelMat);
-    topCap.position.y = 0.465;
+    topCap.position.y = 0.478;
     topCap.receiveShadow = true;
     plinthGroup.add(topCap);
 
-    const foldedMat1 = new THREE.MeshStandardMaterial({ color: 0x161618, roughness: 0.88 });
-    const foldedMat2 = new THREE.MeshStandardMaterial({ color: 0x26272c, roughness: 0.84 });
-    const foldedMat3 = new THREE.MeshStandardMaterial({ color: 0xd6d4ce, roughness: 0.8 });
-    disposables.push(foldedMat1, foldedMat2, foldedMat3);
+    const foldedMat1 = new THREE.MeshPhysicalMaterial({
+      color: 0x161619,
+      bumpMap: garmentWeave.bumpMap,
+      bumpScale: 0.016,
+      roughness: 0.88,
+      sheen: 0.65,
+      sheenRoughness: 0.7,
+    });
+    const foldedMat2 = new THREE.MeshPhysicalMaterial({
+      color: 0x26282e,
+      bumpMap: garmentWeave.bumpMap,
+      bumpScale: 0.016,
+      roughness: 0.84,
+      sheen: 0.65,
+      sheenRoughness: 0.68,
+    });
+    const foldedMat3 = new THREE.MeshPhysicalMaterial({
+      color: 0xd6d4ce,
+      bumpMap: garmentWeave.bumpMap,
+      bumpScale: 0.016,
+      roughness: 0.8,
+      sheen: 0.72,
+      sheenRoughness: 0.65,
+    });
+    const vitrineFrameMat = new THREE.LineBasicMaterial({ color: 0x626876 });
+    disposables.push(foldedMat1, foldedMat2, foldedMat3, vitrineFrameMat);
 
-    for (const xOff of [-0.85, 0.85]) {
+    for (const xOff of [-0.88, 0.88]) {
       const s1 = new THREE.Mesh(stackGeo1, foldedMat1);
-      s1.position.set(xOff, 0.55, 0);
+      s1.position.set(xOff, 0.558, 0);
       s1.castShadow = true;
       plinthGroup.add(s1);
 
       const s2 = new THREE.Mesh(stackGeo2, xOff < 0 ? foldedMat2 : foldedMat3);
-      s2.position.set(xOff, 0.66, 0.01);
+      s2.position.set(xOff, 0.662, 0.01);
       s2.rotation.y = 0.08;
       s2.castShadow = true;
       plinthGroup.add(s2);
@@ -743,14 +1091,27 @@ export function Boutique3D({ onEnterStore }: Boutique3DProps) {
     centerDisplayBox.position.set(0, 0.58, 0);
     centerDisplayBox.castShadow = true;
     plinthGroup.add(centerDisplayBox);
+
+    const vitrineGlass = new THREE.Mesh(vitrineCubeGeo, vitrineGlassMat);
+    vitrineGlass.position.set(0, 0.67, 0);
+    vitrineGlass.renderOrder = 3;
+    plinthGroup.add(vitrineGlass);
+
+    const vitrineWire = new THREE.LineSegments(vitrineEdgeGeo, vitrineFrameMat);
+    vitrineWire.position.set(0, 0.67, 0);
+    plinthGroup.add(vitrineWire);
+
     scene.add(plinthGroup);
 
-    // Garment Racks
+    // Tailored Garment Racks
     const leftRack = buildGarmentRack(
       chromeMat,
+      darkAnodizedMat,
       chromeMat,
       [0x121215, 0x222328, 0x0b0b0d, 0x2d2e33, 0x18191c],
-      wallCamo.map
+      wallCamo.map,
+      garmentWeave,
+      contactShadowMat
     );
     leftRack.group.rotation.y = Math.PI / 2;
     leftRack.group.position.set(-4.35, 0, -0.8);
@@ -759,9 +1120,12 @@ export function Boutique3D({ onEnterStore }: Boutique3DProps) {
 
     const rightRack = buildGarmentRack(
       chromeMat,
+      darkAnodizedMat,
       chromeMat,
       [0x1c1c20, 0x2a2b30, 0xd8d5cd, 0x111114, 0x24252a],
-      wallCamo.map
+      wallCamo.map,
+      garmentWeave,
+      contactShadowMat
     );
     rightRack.group.rotation.y = -Math.PI / 2;
     rightRack.group.position.set(4.35, 0, -0.8);
@@ -773,8 +1137,8 @@ export function Boutique3D({ onEnterStore }: Boutique3DProps) {
     scene.add(stationsGroup);
     stationsGroupRef.current = stationsGroup;
 
-    // Lighting Rig
-    const hemiLight = new THREE.HemisphereLight(0xd4deff, 0x18181f, 0.5);
+    // Warm/Cool Architectural Lighting Rig + Overhead Softbox RectAreaLights (GPU only)
+    const hemiLight = new THREE.HemisphereLight(0xd2dcff, 0x1a1714, 0.52);
     scene.add(hemiLight);
 
     const entranceSpot = new THREE.SpotLight(0xfff1dc, 12, 18, Math.PI / 3.4, 0.55, 1.2);
@@ -789,6 +1153,7 @@ export function Boutique3D({ onEnterStore }: Boutique3DProps) {
     logoSpot.castShadow = !isSoftwareGl;
     logoSpot.shadow.mapSize.set(1024, 1024);
     logoSpot.shadow.bias = -0.0005;
+    logoSpot.shadow.normalBias = 0.02;
     scene.add(logoSpot);
     scene.add(logoSpot.target);
 
@@ -803,6 +1168,7 @@ export function Boutique3D({ onEnterStore }: Boutique3DProps) {
     keyDir.shadow.camera.top = 7;
     keyDir.shadow.camera.bottom = -7;
     keyDir.shadow.bias = -0.0005;
+    keyDir.shadow.normalBias = 0.02;
     scene.add(keyDir);
 
     const leftAccent = new THREE.PointLight(0xcdd9ff, 3, 14, 1.3);
@@ -812,6 +1178,21 @@ export function Boutique3D({ onEnterStore }: Boutique3DProps) {
     const rightAccent = new THREE.PointLight(0xffe6cc, 3, 14, 1.3);
     rightAccent.position.set(3.1, 3.6, 0.5);
     scene.add(rightAccent);
+
+    if (!isSoftwareGl) {
+      RectAreaLightUniformsLib.init();
+      const overheadSoftboxA = new THREE.RectAreaLight(0xfff4e6, 2.2, 7.2, 0.45);
+      overheadSoftboxA.position.set(0, 4.76, -1.2);
+      overheadSoftboxA.lookAt(0, 0, -1.2);
+      scene.add(overheadSoftboxA);
+
+      const overheadSoftboxB = new THREE.RectAreaLight(0xeef2ff, 1.8, 7.2, 0.45);
+      overheadSoftboxB.position.set(0, 4.76, 2.8);
+      overheadSoftboxB.lookAt(0, 0, 2.8);
+      scene.add(overheadSoftboxB);
+
+      disposables.push(overheadSoftboxA, overheadSoftboxB);
+    }
 
     // 3D Architectural CRESCENT Logos
     Promise.all([
@@ -943,7 +1324,9 @@ export function Boutique3D({ onEnterStore }: Boutique3DProps) {
       if (!container || disposed || !ctxGuard.isContextAlive()) return;
       const w = Math.max(320, container.clientWidth || window.innerWidth);
       const h = Math.max(320, container.clientHeight || window.innerHeight);
-      camera.aspect = w / h;
+      const nextAspect = w / h;
+      camera.fov = nextAspect < 0.85 ? 58 : 48;
+      camera.aspect = nextAspect;
       camera.updateProjectionMatrix();
       renderer.setSize(w, h);
     };
@@ -1118,6 +1501,8 @@ export function Boutique3D({ onEnterStore }: Boutique3DProps) {
       renderer.dispose();
       rendererRef.current = null;
       stationsGroupRef.current = null;
+      contactShadowMatRef.current = null;
+      warmWashEmissiveMatRef.current = null;
       if (container) container.innerHTML = '';
     };
   }, [logoUrl, openProductDetail]);
@@ -1129,7 +1514,19 @@ export function Boutique3D({ onEnterStore }: Boutique3DProps) {
     const plinthMat = plinthMatRef.current;
     const steelMat = steelMatRef.current;
     const chromeMat = chromeMatRef.current;
-    if (!stationsGroup || !renderer || !plinthMat || !steelMat || !chromeMat) return;
+    const contactShadowMat = contactShadowMatRef.current;
+    const warmWashMat = warmWashEmissiveMatRef.current;
+    if (
+      !stationsGroup ||
+      !renderer ||
+      !plinthMat ||
+      !steelMat ||
+      !chromeMat ||
+      !contactShadowMat ||
+      !warmWashMat
+    ) {
+      return;
+    }
 
     let cancelled = false;
 
@@ -1150,24 +1547,44 @@ export function Boutique3D({ onEnterStore }: Boutique3DProps) {
     const texLoader = new THREE.TextureLoader();
     texLoader.setCrossOrigin('anonymous');
 
-    // Shared geometries across all stations
-    const baseGeo = new THREE.BoxGeometry(1.06, 0.56, 0.72);
+    // Shared architectural station geometries
+    const shadowPadGeo = new THREE.PlaneGeometry(1.52, 1.15);
+    const stepGeo = new THREE.BoxGeometry(1.16, 0.05, 0.8);
+    const baseGeo = new THREE.BoxGeometry(1.06, 0.51, 0.72);
     const capGeo = new THREE.BoxGeometry(1.1, 0.04, 0.76);
-    const postGeo = new THREE.BoxGeometry(0.032, 1.34, 0.032);
-    const frameBackGeo = new THREE.BoxGeometry(0.98, 1.22, 0.045);
+    const postGeo = new THREE.CylinderGeometry(0.017, 0.019, 1.38, 12);
+    const finialGeo = new THREE.CylinderGeometry(0.024, 0.024, 0.03, 12);
+    const crossBarGeo = new THREE.BoxGeometry(0.92, 0.025, 0.025);
+    const frameBackGeo = new THREE.BoxGeometry(1.0, 1.24, 0.055);
+    const frameRimHGeo = new THREE.BoxGeometry(1.02, 0.035, 0.075);
+    const frameRimVGeo = new THREE.BoxGeometry(0.035, 1.24, 0.075);
+    const hoodArmGeo = new THREE.BoxGeometry(0.02, 0.02, 0.18);
+    const hoodLampGeo = new THREE.BoxGeometry(0.56, 0.032, 0.06);
+    const hoodDiffuserGeo = new THREE.BoxGeometry(0.52, 0.012, 0.035);
     const artPlaneGeo = new THREE.PlaneGeometry(0.9, 1.12);
     const plaqueGeo = new THREE.PlaneGeometry(0.92, 0.25);
-    const plaqueBackGeo = new THREE.BoxGeometry(0.96, 0.28, 0.025);
-    const hitGeo = new THREE.BoxGeometry(1.14, 2.02, 0.84);
+    const plaqueBackGeo = new THREE.BoxGeometry(0.96, 0.28, 0.028);
+    const plaqueStandGeo = new THREE.BoxGeometry(0.18, 0.11, 0.035);
+    const hitGeo = new THREE.BoxGeometry(1.16, 2.04, 0.86);
     const hitMat = new THREE.MeshBasicMaterial({ visible: false });
     localDisposables.push(
+      shadowPadGeo,
+      stepGeo,
       baseGeo,
       capGeo,
       postGeo,
+      finialGeo,
+      crossBarGeo,
       frameBackGeo,
+      frameRimHGeo,
+      frameRimVGeo,
+      hoodArmGeo,
+      hoodLampGeo,
+      hoodDiffuserGeo,
       artPlaneGeo,
       plaqueGeo,
       plaqueBackGeo,
+      plaqueStandGeo,
       hitGeo,
       hitMat
     );
@@ -1180,9 +1597,20 @@ export function Boutique3D({ onEnterStore }: Boutique3DProps) {
       station.position.set(pose.x, pose.y, pose.z);
       station.rotation.y = pose.rotY;
 
-      // 1. Plinth base + steel cap
+      // 0. Grounded Radial Contact Shadow
+      const shadowPad = new THREE.Mesh(shadowPadGeo, contactShadowMat);
+      shadowPad.rotation.x = -Math.PI / 2;
+      shadowPad.position.y = 0.004;
+      station.add(shadowPad);
+
+      // 1. Two-tier plinth base + brushed steel top collar
+      const stepMesh = new THREE.Mesh(stepGeo, steelMat);
+      stepMesh.position.y = 0.025;
+      stepMesh.receiveShadow = true;
+      station.add(stepMesh);
+
       const baseMesh = new THREE.Mesh(baseGeo, plinthMat);
-      baseMesh.position.y = 0.28;
+      baseMesh.position.y = 0.305;
       baseMesh.castShadow = true;
       baseMesh.receiveShadow = true;
       station.add(baseMesh);
@@ -1192,18 +1620,50 @@ export function Boutique3D({ onEnterStore }: Boutique3DProps) {
       capMesh.receiveShadow = true;
       station.add(capMesh);
 
-      // 2. Chrome vertical gallery struts + dark frame backboard
-      for (const xOff of [-0.46, 0.46]) {
+      // 2. Machined chrome stanchions, finials, rear brace & beveled shadowbox frame
+      for (const xOff of [-0.47, 0.47]) {
         const post = new THREE.Mesh(postGeo, chromeMat);
-        post.position.set(xOff, 1.27, -0.06);
+        post.position.set(xOff, 1.29, -0.065);
         post.castShadow = true;
         station.add(post);
+
+        const finial = new THREE.Mesh(finialGeo, chromeMat);
+        finial.position.set(xOff, 1.99, -0.065);
+        station.add(finial);
       }
 
+      const rearBrace = new THREE.Mesh(crossBarGeo, steelMat);
+      rearBrace.position.set(0, 1.88, -0.065);
+      station.add(rearBrace);
+
       const frameBack = new THREE.Mesh(frameBackGeo, steelMat);
-      frameBack.position.set(0, 1.3, -0.04);
+      frameBack.position.set(0, 1.3, -0.045);
       frameBack.castShadow = true;
       station.add(frameBack);
+
+      for (const yRim of [0.68, 1.92]) {
+        const rimH = new THREE.Mesh(frameRimHGeo, chromeMat);
+        rimH.position.set(0, yRim, -0.032);
+        station.add(rimH);
+      }
+      for (const xRim of [-0.49, 0.49]) {
+        const rimV = new THREE.Mesh(frameRimVGeo, chromeMat);
+        rimV.position.set(xRim, 1.3, -0.032);
+        station.add(rimV);
+      }
+
+      // Picture-light bar illuminating the artwork
+      for (const xArm of [-0.18, 0.18]) {
+        const arm = new THREE.Mesh(hoodArmGeo, chromeMat);
+        arm.position.set(xArm, 1.96, 0.04);
+        station.add(arm);
+      }
+      const hoodLamp = new THREE.Mesh(hoodLampGeo, steelMat);
+      hoodLamp.position.set(0, 1.96, 0.13);
+      station.add(hoodLamp);
+      const hoodDiffuser = new THREE.Mesh(hoodDiffuserGeo, warmWashMat);
+      hoodDiffuser.position.set(0, 1.942, 0.13);
+      station.add(hoodDiffuser);
 
       // 3. Artwork Plane with procedural fallback + async real TextureLoader
       const fallbackTex = createFallbackProductArtworkTexture(product, maxAnisotropy);
@@ -1212,8 +1672,8 @@ export function Boutique3D({ onEnterStore }: Boutique3DProps) {
       const artMat = new THREE.MeshStandardMaterial({
         color: 0xffffff,
         map: fallbackTex,
-        roughness: 0.42,
-        metalness: 0.06,
+        roughness: 0.36,
+        metalness: 0.05,
       });
       localDisposables.push(artMat);
 
@@ -1243,7 +1703,7 @@ export function Boutique3D({ onEnterStore }: Boutique3DProps) {
         );
       }
 
-      // 4. Angled Title + Price Nameplate Plaque
+      // 4. Angled Title + Price Nameplate Lectern Plaque
       const priceText = formatMoneyInRegion(
         getEffectivePrice(product),
         currency,
@@ -1253,18 +1713,22 @@ export function Boutique3D({ onEnterStore }: Boutique3DProps) {
       const plaqueMat = new THREE.MeshStandardMaterial({
         color: 0xffffff,
         map: plaqueTex,
-        roughness: 0.35,
-        metalness: 0.1,
+        roughness: 0.32,
+        metalness: 0.12,
       });
       localDisposables.push(plaqueTex, plaqueMat);
 
+      const plaqueStand = new THREE.Mesh(plaqueStandGeo, steelMat);
+      plaqueStand.position.set(0, 0.62, 0.22);
+      station.add(plaqueStand);
+
       const plaqueGroup = new THREE.Group();
-      plaqueGroup.position.set(0, 0.62, 0.25);
+      plaqueGroup.position.set(0, 0.65, 0.26);
       plaqueGroup.rotation.x = -0.45;
       const plaqueBack = new THREE.Mesh(plaqueBackGeo, chromeMat);
       plaqueGroup.add(plaqueBack);
       const plaqueFace = new THREE.Mesh(plaqueGeo, plaqueMat);
-      plaqueFace.position.z = 0.015;
+      plaqueFace.position.z = 0.016;
       plaqueGroup.add(plaqueFace);
       station.add(plaqueGroup);
 

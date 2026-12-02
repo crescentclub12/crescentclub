@@ -47,7 +47,7 @@ export function OwnerAppPage({ initialMode }: { initialMode?: 'login' | 'claim' 
     claimOwner,
     loginOwner,
     logoutOwner,
-    updateSettings,
+    updateOwnerSettings,
     verifyOrderPayment,
     resendCustomerReceipt,
     resendOwnerReceipt,
@@ -561,7 +561,7 @@ export function OwnerAppPage({ initialMode }: { initialMode?: 'login' | 'claim' 
 
   const handleSaveOwnerSettings = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
-    const res = await updateSettings({
+    const res = await updateOwnerSettings({
       storeOpen: draftStoreOpen,
       closedMessage: draftClosedMessage,
       ownerEmail: draftOwnerEmail.trim(),

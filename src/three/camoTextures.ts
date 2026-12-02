@@ -28,10 +28,10 @@ function drawHorizontalCamoBlob(
   width: number,
   height: number
 ) {
-  const points = 14;
+  const points = 16;
   const radii: number[] = [];
   for (let i = 0; i < points; i++) {
-    radii.push(0.58 + rand() * 0.74);
+    radii.push(0.56 + rand() * 0.76);
   }
 
   const drawAtOffset = (ox: number, oy: number) => {
@@ -66,10 +66,46 @@ function drawHorizontalCamoBlob(
   }
 }
 
+function applyTwillMicroWeave(
+  colorData: Uint8ClampedArray,
+  roughData: Uint8ClampedArray,
+  bumpData: Uint8ClampedArray,
+  size: number,
+  seed: number
+) {
+  const rand = seededRandom(seed ^ 0x9e3779b9);
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const idx = (y * size + x) * 4;
+      // 2x2 diagonal tactical ripstop/twill weave + subtle warp/weft grain
+      const twillPhase = ((x + y) & 3) < 2 ? 1 : -1;
+      const ripstopGrid = x % 16 === 0 || y % 16 === 0 ? 1 : 0;
+      const grain = (rand() - 0.5) * 8;
+
+      const colorDelta = Math.round(twillPhase * 2.5 + ripstopGrid * 3 + grain * 0.4);
+      colorData[idx] = Math.max(0, Math.min(255, colorData[idx] + colorDelta));
+      colorData[idx + 1] = Math.max(0, Math.min(255, colorData[idx + 1] + colorDelta));
+      colorData[idx + 2] = Math.max(0, Math.min(255, colorData[idx + 2] + colorDelta));
+
+      const roughDelta = Math.round(-twillPhase * 5 - ripstopGrid * 6 + grain * 0.6);
+      const rVal = Math.max(85, Math.min(242, roughData[idx] + roughDelta));
+      roughData[idx] = rVal;
+      roughData[idx + 1] = rVal;
+      roughData[idx + 2] = rVal;
+
+      const bumpDelta = Math.round(twillPhase * 12 + ripstopGrid * 16 + grain * 0.9);
+      const bVal = Math.max(30, Math.min(245, bumpData[idx] + bumpDelta));
+      bumpData[idx] = bVal;
+      bumpData[idx + 1] = bVal;
+      bumpData[idx + 2] = bVal;
+    }
+  }
+}
+
 /**
  * Generates seamless Black/Charcoal/Grey Camouflage PBR textures powered by the
  * provided seamless camo asset (/assets/aistudio/image_93806046.png), with an
- * instant matching horizontal-blob fallback until the local PNG finishes decoding.
+ * instant tactical-twill procedural fallback until the local PNG finishes decoding.
  */
 export function createBlackCamoTextures(
   renderer: THREE.WebGLRenderer,
@@ -96,18 +132,18 @@ export function createBlackCamoTextures(
   const bCtx = bumpCanvas.getContext('2d')!;
 
   // Immediate fallback matching the #080808 / #1f1f1f / #3e3e3e / #6b6b6b palette
-  cCtx.fillStyle = '#0a0a0a';
+  cCtx.fillStyle = '#0a0a0c';
   cCtx.fillRect(0, 0, size, size);
-  rCtx.fillStyle = '#d4d4d4';
+  rCtx.fillStyle = '#d8d8d8';
   rCtx.fillRect(0, 0, size, size);
-  bCtx.fillStyle = '#686868';
+  bCtx.fillStyle = '#6c6c6c';
   bCtx.fillRect(0, 0, size, size);
 
   const layers = [
-    { count: 28, color: '#222222', rough: '#b0b0b0', bump: '#8a8a8a', minR: 34, maxR: 78 },
-    { count: 24, color: '#424242', rough: '#8c8c8c', bump: '#a8a8a8', minR: 26, maxR: 62 },
-    { count: 18, color: '#6b6b6b', rough: '#6e6e6e', bump: '#c8c8c8', minR: 18, maxR: 46 },
-    { count: 22, color: '#080808', rough: '#e6e6e6', bump: '#525252', minR: 14, maxR: 38 },
+    { count: 30, color: '#1e1f23', rough: '#b4b4b4', bump: '#8c8c8c', minR: 34, maxR: 80 },
+    { count: 24, color: '#3b3c42', rough: '#929292', bump: '#acacac', minR: 26, maxR: 64 },
+    { count: 18, color: '#61636b', rough: '#747474', bump: '#cacaca', minR: 18, maxR: 46 },
+    { count: 22, color: '#070709', rough: '#e6e6e6', bump: '#525252', minR: 14, maxR: 38 },
   ];
 
   for (const layer of layers) {
@@ -118,7 +154,7 @@ export function createBlackCamoTextures(
       const cx = rand() * size;
       const cy = rand() * size;
       const rx = layer.minR + rand() * (layer.maxR - layer.minR);
-      const ry = rx * (0.28 + rand() * 0.25);
+      const ry = rx * (0.28 + rand() * 0.24);
       const rot = (rand() - 0.5) * 0.45;
       const blobSeed = Math.floor(rand() * 100000);
 
@@ -128,7 +164,16 @@ export function createBlackCamoTextures(
     }
   }
 
-  const maxAniso = Math.min(4, renderer.capabilities.getMaxAnisotropy());
+  // Enrich fallback with woven twill micro-relief
+  const fbColor = cCtx.getImageData(0, 0, size, size);
+  const fbRough = rCtx.getImageData(0, 0, size, size);
+  const fbBump = bCtx.getImageData(0, 0, size, size);
+  applyTwillMicroWeave(fbColor.data, fbRough.data, fbBump.data, size, seed);
+  cCtx.putImageData(fbColor, 0, 0);
+  rCtx.putImageData(fbRough, 0, 0);
+  bCtx.putImageData(fbBump, 0, 0);
+
+  const maxAniso = Math.min(8, renderer.capabilities.getMaxAnisotropy());
   const configureTex = (tex: THREE.CanvasTexture, isColor: boolean) => {
     tex.wrapS = THREE.RepeatWrapping;
     tex.wrapT = THREE.RepeatWrapping;
@@ -148,11 +193,9 @@ export function createBlackCamoTextures(
   camoImg.onload = () => {
     if (disposed) return;
 
-    // Draw the exact seamless camo image into colorCanvas
     cCtx.clearRect(0, 0, size, size);
     cCtx.drawImage(camoImg, 0, 0, size, size);
 
-    // Derive matching PBR roughness & bump maps directly from image luminance
     const srcData = cCtx.getImageData(0, 0, size, size);
     const roughData = rCtx.createImageData(size, size);
     const bumpData = bCtx.createImageData(size, size);
@@ -163,9 +206,7 @@ export function createBlackCamoTextures(
 
     for (let i = 0; i < sp.length; i += 4) {
       const lum = sp[i] * 0.299 + sp[i + 1] * 0.587 + sp[i + 2] * 0.114;
-      // Lighter grey patches slightly smoother, deep black pockets matte
-      const roughVal = Math.max(95, Math.min(235, Math.round(230 - lum * 0.72)));
-      // Lighter grey patches sit subtly proud in bump relief
+      const roughVal = Math.max(92, Math.min(238, Math.round(230 - lum * 0.72)));
       const bumpVal = Math.max(60, Math.min(220, Math.round(75 + lum * 0.85)));
 
       rp[i] = roughVal;
@@ -179,6 +220,10 @@ export function createBlackCamoTextures(
       bp[i + 3] = 255;
     }
 
+    // Add woven twill & ripstop relief on top of image luminance
+    applyTwillMicroWeave(sp, rp, bp, size, seed + 17);
+
+    cCtx.putImageData(srcData, 0, 0);
     rCtx.putImageData(roughData, 0, 0);
     bCtx.putImageData(bumpData, 0, 0);
 
@@ -201,12 +246,91 @@ export function createBlackCamoTextures(
   };
 }
 
+/**
+ * Generates heavy knit / brushed cotton jersey fabric micro-weave maps for solid garments.
+ */
+export function createGarmentWeaveTextures(
+  renderer: THREE.WebGLRenderer,
+  repeatX = 6,
+  repeatY = 8
+): { bumpMap: THREE.CanvasTexture; roughnessMap: THREE.CanvasTexture; dispose: () => void } {
+  const size = 256;
+  const rand = seededRandom(31415);
+
+  const roughCanvas = document.createElement('canvas');
+  roughCanvas.width = size;
+  roughCanvas.height = size;
+  const rCtx = roughCanvas.getContext('2d')!;
+
+  const bumpCanvas = document.createElement('canvas');
+  bumpCanvas.width = size;
+  bumpCanvas.height = size;
+  const bCtx = bumpCanvas.getContext('2d')!;
+
+  const rImg = rCtx.createImageData(size, size);
+  const bImg = bCtx.createImageData(size, size);
+  const rp = rImg.data;
+  const bp = bImg.data;
+
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const idx = (y * size + x) * 4;
+      const rib = Math.sin(x * 0.9 + Math.sin(y * 0.45) * 0.6) * 0.5 + 0.5;
+      const cross = Math.cos(y * 1.15) * 0.5 + 0.5;
+      const fuzz = (rand() - 0.5) * 14;
+
+      const roughVal = Math.max(155, Math.min(242, Math.round(205 - rib * 16 + fuzz * 0.5)));
+      const bumpVal = Math.max(70, Math.min(205, Math.round(115 + rib * 32 + cross * 18 + fuzz)));
+
+      rp[idx] = roughVal;
+      rp[idx + 1] = roughVal;
+      rp[idx + 2] = roughVal;
+      rp[idx + 3] = 255;
+
+      bp[idx] = bumpVal;
+      bp[idx + 1] = bumpVal;
+      bp[idx + 2] = bumpVal;
+      bp[idx + 3] = 255;
+    }
+  }
+
+  rCtx.putImageData(rImg, 0, 0);
+  bCtx.putImageData(bImg, 0, 0);
+
+  const maxAniso = Math.min(8, renderer.capabilities.getMaxAnisotropy());
+  const configure = (tex: THREE.CanvasTexture) => {
+    tex.wrapS = THREE.RepeatWrapping;
+    tex.wrapT = THREE.RepeatWrapping;
+    tex.repeat.set(repeatX, repeatY);
+    tex.anisotropy = maxAniso;
+    tex.colorSpace = THREE.NoColorSpace;
+    tex.needsUpdate = true;
+    return tex;
+  };
+
+  const roughnessMap = configure(new THREE.CanvasTexture(roughCanvas));
+  const bumpMap = configure(new THREE.CanvasTexture(bumpCanvas));
+
+  return {
+    roughnessMap,
+    bumpMap,
+    dispose: () => {
+      roughnessMap.dispose();
+      bumpMap.dispose();
+    },
+  };
+}
+
+/**
+ * Generates honed architectural dark basalt / mineral terrazzo slab textures with
+ * staggered expansion joints, subtle veining, and realistic matte-satin roughness modulation.
+ */
 export function createBoutiqueFloorTextures(
   renderer: THREE.WebGLRenderer,
   repeatX = 4,
   repeatY = 6
 ): CamoTextureSet {
-  const size = 512;
+  const size = 768;
   const rand = seededRandom(4242);
 
   const colorCanvas = document.createElement('canvas');
@@ -224,53 +348,111 @@ export function createBoutiqueFloorTextures(
   bumpCanvas.height = size;
   const bCtx = bumpCanvas.getContext('2d')!;
 
-  cCtx.fillStyle = '#0d0d10';
+  cCtx.fillStyle = '#0c0d11';
   cCtx.fillRect(0, 0, size, size);
-  rCtx.fillStyle = '#444444';
+  rCtx.fillStyle = '#4c4c4c';
   rCtx.fillRect(0, 0, size, size);
-  bCtx.fillStyle = '#808080';
+  bCtx.fillStyle = '#848484';
   bCtx.fillRect(0, 0, size, size);
 
-  for (let i = 0; i < 45; i++) {
-    const x = rand() * size;
-    const y = rand() * size;
-    const r = 30 + rand() * 90;
-    const grad = cCtx.createRadialGradient(x, y, 2, x, y, r);
-    const shade = rand() > 0.5 ? 'rgba(36, 36, 44, 0.25)' : 'rgba(4, 4, 5, 0.28)';
-    grad.addColorStop(0, shade);
-    grad.addColorStop(1, 'rgba(13, 13, 16, 0)');
-    cCtx.fillStyle = grad;
-    cCtx.fillRect(0, 0, size, size);
+  // Subtle per-slab tonal + polish variation (3x3 large format basalt tiles)
+  const tileN = 3;
+  const tileSize = size / tileN;
+  for (let ty = 0; ty < tileN; ty++) {
+    for (let tx = 0; tx < tileN; tx++) {
+      const toneShift = Math.round((rand() - 0.5) * 6);
+      const c = Math.max(8, 14 + toneShift);
+      cCtx.fillStyle = `rgb(${c}, ${c + 1}, ${c + 4})`;
+      cCtx.fillRect(tx * tileSize, ty * tileSize, tileSize, tileSize);
 
-    const rGrad = rCtx.createRadialGradient(x, y, 2, x, y, r);
-    const rShade = rand() > 0.5 ? 'rgba(92, 92, 92, 0.24)' : 'rgba(30, 30, 30, 0.24)';
-    rGrad.addColorStop(0, rShade);
-    rGrad.addColorStop(1, 'rgba(68, 68, 68, 0)');
-    rCtx.fillStyle = rGrad;
-    rCtx.fillRect(0, 0, size, size);
+      const polish = Math.round(62 + rand() * 34);
+      rCtx.fillStyle = `rgb(${polish}, ${polish}, ${polish})`;
+      rCtx.fillRect(tx * tileSize, ty * tileSize, tileSize, tileSize);
+    }
   }
 
-  cCtx.strokeStyle = 'rgba(0, 0, 0, 0.55)';
-  cCtx.lineWidth = 2;
-  bCtx.strokeStyle = '#383838';
-  bCtx.lineWidth = 2;
-  for (const pos of [0, size / 2]) {
+  // Organic mineral clouds & subtle basalt veining
+  for (let i = 0; i < 65; i++) {
+    const x = rand() * size;
+    const y = rand() * size;
+    const r = 36 + rand() * 110;
+    const shade = rand() > 0.45 ? 'rgba(34, 36, 44, 0.22)' : 'rgba(5, 5, 7, 0.26)';
+    for (const ox of [-size, 0, size]) {
+      for (const oy of [-size, 0, size]) {
+        const grad = cCtx.createRadialGradient(x + ox, y + oy, 2, x + ox, y + oy, r);
+        grad.addColorStop(0, shade);
+        grad.addColorStop(1, 'rgba(13, 13, 16, 0)');
+        cCtx.fillStyle = grad;
+        cCtx.fillRect(0, 0, size, size);
+
+        const rGrad = rCtx.createRadialGradient(x + ox, y + oy, 2, x + ox, y + oy, r);
+        const rShade = rand() > 0.5 ? 'rgba(110, 110, 110, 0.18)' : 'rgba(40, 40, 40, 0.18)';
+        rGrad.addColorStop(0, rShade);
+        rGrad.addColorStop(1, 'rgba(72, 72, 72, 0)');
+        rCtx.fillStyle = rGrad;
+        rCtx.fillRect(0, 0, size, size);
+      }
+    }
+  }
+
+  // Fine mineral quartz & graphite terrazzo aggregate flecks
+  for (let i = 0; i < 900; i++) {
+    const x = rand() * size;
+    const y = rand() * size;
+    const rad = 0.6 + rand() * 1.9;
+    const bright = rand();
+    cCtx.fillStyle =
+      bright > 0.88
+        ? 'rgba(130, 134, 146, 0.28)'
+        : bright > 0.45
+        ? 'rgba(38, 40, 48, 0.35)'
+        : 'rgba(4, 4, 6, 0.4)';
+    cCtx.beginPath();
+    cCtx.arc(x, y, rad, 0, Math.PI * 2);
+    cCtx.fill();
+
+    if (bright > 0.72) {
+      rCtx.fillStyle = 'rgba(38, 38, 38, 0.35)';
+      rCtx.beginPath();
+      rCtx.arc(x, y, rad, 0, Math.PI * 2);
+      rCtx.fill();
+    }
+  }
+
+  // Chamfered architectural slab expansion joints
+  cCtx.strokeStyle = 'rgba(0, 0, 0, 0.78)';
+  cCtx.lineWidth = 3;
+  rCtx.strokeStyle = '#c8c8c8';
+  rCtx.lineWidth = 4;
+  bCtx.strokeStyle = '#282828';
+  bCtx.lineWidth = 4;
+
+  for (let k = 0; k < tileN; k++) {
+    const pos = Math.round(k * tileSize);
+    for (const ctx of [cCtx, rCtx, bCtx]) {
+      ctx.beginPath();
+      ctx.moveTo(pos, 0);
+      ctx.lineTo(pos, size);
+      ctx.moveTo(0, pos);
+      ctx.lineTo(size, pos);
+      ctx.stroke();
+    }
+  }
+
+  // Subtle chamfer edge highlight next to joints
+  cCtx.strokeStyle = 'rgba(255, 255, 255, 0.04)';
+  cCtx.lineWidth = 1.5;
+  for (let k = 0; k < tileN; k++) {
+    const pos = Math.round(k * tileSize) + 2;
     cCtx.beginPath();
     cCtx.moveTo(pos, 0);
     cCtx.lineTo(pos, size);
     cCtx.moveTo(0, pos);
     cCtx.lineTo(size, pos);
     cCtx.stroke();
-
-    bCtx.beginPath();
-    bCtx.moveTo(pos, 0);
-    bCtx.lineTo(pos, size);
-    bCtx.moveTo(0, pos);
-    bCtx.lineTo(size, pos);
-    bCtx.stroke();
   }
 
-  const maxAniso = Math.min(4, renderer.capabilities.getMaxAnisotropy());
+  const maxAniso = Math.min(8, renderer.capabilities.getMaxAnisotropy());
   const configureTex = (tex: THREE.CanvasTexture, isColor: boolean) => {
     tex.wrapS = THREE.RepeatWrapping;
     tex.wrapT = THREE.RepeatWrapping;
@@ -295,4 +477,28 @@ export function createBoutiqueFloorTextures(
       bumpMap.dispose();
     },
   };
+}
+
+/**
+ * Generates a soft radial alpha contact-shadow texture so furniture, racks,
+ * plinths, and stations sit naturally grounded on the showroom floor.
+ */
+export function createContactShadowTexture(): THREE.CanvasTexture {
+  const size = 128;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+
+  const grad = ctx.createRadialGradient(size / 2, size / 2, size * 0.08, size / 2, size / 2, size * 0.5);
+  grad.addColorStop(0, 'rgba(0, 0, 0, 0.72)');
+  grad.addColorStop(0.5, 'rgba(0, 0, 0, 0.34)');
+  grad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, size, size);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  return tex;
 }

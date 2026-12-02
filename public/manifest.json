@@ -2,7 +2,7 @@
   "name": "CRESCENT CLUB®",
   "short_name": "CRESCENT",
   "description": "CRESCENT CLUB® — Tactical Luxury Apparel & Private Drop Command.",
-  "start_url": "/owner",
+  "start_url": "/",
   "scope": "/",
   "display": "standalone",
   "orientation": "portrait",

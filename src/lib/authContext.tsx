@@ -23,6 +23,7 @@ import {
   apiPlaceOrder,
   apiRegisterSubscriber,
   apiSaveIntegrationsConfig,
+  apiSaveOwnerSettings,
   apiSaveProducts,
   apiSaveSettings,
   apiUpdateOrderStatus,
@@ -78,6 +79,7 @@ import {
   renderCustomerReceiptEmailHtml,
   renderOwnerReceiptEmailHtml,
 } from './receiptBuilder.ts';
+import { useRouter } from './router.tsx';
 
 const CART_STORAGE_KEY = 'crescent_club_cart_v1';
 const LEGACY_STORAGE_KEY = 'crescent_club_state_v1';
@@ -273,6 +275,12 @@ interface ClubContextValue {
   unlockWithCode: (code: string) => Promise<{ ok: boolean; error?: string }>;
   lockVisitorAccess: () => void;
   updateSettings: (patch: Partial<StoreSettings>) => Promise<{ ok: boolean; error?: string }>;
+  updateOwnerSettings: (patch: {
+    storeOpen?: boolean;
+    closedMessage?: string;
+    ownerEmail?: string;
+    supportEmail?: string;
+  }) => Promise<{ ok: boolean; error?: string }>;
   updateIntegrations: (patch: Partial<IntegrationsConfig>) => Promise<{ ok: boolean; error?: string }>;
   createAccessPassword: (options?: {
     customCode?: string;
@@ -374,6 +382,15 @@ interface ClubContextValue {
 const ClubContext = createContext<ClubContextValue | null>(null);
 
 export function ClubProvider({ children }: { children: React.ReactNode }) {
+  const { path } = useRouter();
+  const routeStaffRole: 'owner' | 'admin' | null =
+    path === '/owner' || path === '/owner/login' || path === '/owner/setup'
+      ? 'owner'
+      : path === '/admin' || path === '/admin/login' || path === '/admin/setup'
+      ? 'admin'
+      : null;
+  const staffRoleParam: 'owner' | 'admin' | 'auto' = routeStaffRole ?? 'auto';
+
   const [state, setState] = useState<ClubState>(() => loadClubState());
   const [earlyAccessUnlocked, setEarlyAccessUnlocked] = useState<boolean>(false);
   const [earlyAccessLoading, setEarlyAccessLoading] = useState<boolean>(true);
@@ -475,12 +492,19 @@ export function ClubProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
+  const activeStaffAuthenticated =
+    routeStaffRole === 'owner'
+      ? ownerStatus.authenticated
+      : routeStaffRole === 'admin'
+      ? adminStatus.authenticated
+      : false;
+
   const refreshNotifications = useCallback(
     async (category?: NotificationCategory) => {
-      if (!adminStatus.authenticated && !ownerStatus.authenticated) return;
+      if (!activeStaffAuthenticated || !routeStaffRole) return;
       setNotificationsLoading(true);
       try {
-        const res = await fetchOwnerNotifications(category);
+        const res = await fetchOwnerNotifications(category, routeStaffRole);
         if (res.ok && Array.isArray(res.data.notifications)) {
           setNotifications(res.data.notifications);
           const count = Number(res.data.unreadCount) || 0;
@@ -491,12 +515,12 @@ export function ClubProvider({ children }: { children: React.ReactNode }) {
         setNotificationsLoading(false);
       }
     },
-    [adminStatus.authenticated, ownerStatus.authenticated, syncDeviceBadge]
+    [activeStaffAuthenticated, routeStaffRole, syncDeviceBadge]
   );
 
   const markNotificationRead = useCallback(
     async (id: string, read = true) => {
-      const res = await setNotificationRead(id, read);
+      const res = await setNotificationRead(id, read, staffRoleParam);
       if (res.ok && Array.isArray(res.data.notifications)) {
         setNotifications(res.data.notifications);
         const count = Number(res.data.unreadCount) || 0;
@@ -506,11 +530,11 @@ export function ClubProvider({ children }: { children: React.ReactNode }) {
         setNotifications((prev) => prev.map((n) => (n.id === id ? { ...n, read } : n)));
       }
     },
-    [syncDeviceBadge]
+    [staffRoleParam, syncDeviceBadge]
   );
 
   const markAllNotificationsRead = useCallback(async () => {
-    const res = await markAllOwnerNotificationsRead();
+    const res = await markAllOwnerNotificationsRead(staffRoleParam);
     if (res.ok && Array.isArray(res.data.notifications)) {
       setNotifications(res.data.notifications);
       setUnreadNotificationsCount(0);
@@ -520,11 +544,11 @@ export function ClubProvider({ children }: { children: React.ReactNode }) {
       setUnreadNotificationsCount(0);
       syncDeviceBadge(0);
     }
-  }, [syncDeviceBadge]);
+  }, [staffRoleParam, syncDeviceBadge]);
 
   const removeNotification = useCallback(
     async (id: string) => {
-      const res = await deleteOwnerNotification(id);
+      const res = await deleteOwnerNotification(id, staffRoleParam);
       if (res.ok && Array.isArray(res.data.notifications)) {
         setNotifications(res.data.notifications);
         const count = Number(res.data.unreadCount) || 0;
@@ -534,7 +558,7 @@ export function ClubProvider({ children }: { children: React.ReactNode }) {
         setNotifications((prev) => prev.filter((n) => n.id !== id));
       }
     },
-    [syncDeviceBadge]
+    [staffRoleParam, syncDeviceBadge]
   );
 
   useEffect(() => {
@@ -547,7 +571,7 @@ export function ClubProvider({ children }: { children: React.ReactNode }) {
 
   const refreshClubBackendState = useCallback(async () => {
     try {
-      const res = await fetchPublicClubState();
+      const res = await fetchPublicClubState(staffRoleParam);
       if (!res.ok || !res.data.ok) return;
       const fallback = createDefaultClubState();
       setState((prev) => {
@@ -591,13 +615,14 @@ export function ClubProvider({ children }: { children: React.ReactNode }) {
     } catch {
       // Retain existing state on transient network error
     }
-  }, []);
+  }, [staffRoleParam]);
 
   const refreshStaffBackendData = useCallback(async () => {
+    if (!activeStaffAuthenticated || !routeStaffRole) return;
     try {
       const [ordersRes, subsRes] = await Promise.allSettled([
-        apiFetchOrders(),
-        apiFetchSubscribers(),
+        apiFetchOrders(routeStaffRole),
+        apiFetchSubscribers(routeStaffRole),
       ]);
       setState((prev) => ({
         ...prev,
@@ -617,7 +642,7 @@ export function ClubProvider({ children }: { children: React.ReactNode }) {
     } catch {
       // ignore transient errors
     }
-  }, []);
+  }, [activeStaffAuthenticated, routeStaffRole]);
 
   const refreshAdminStatus = useCallback(async () => {
     const seq = ++adminSeqRef.current;
@@ -700,7 +725,7 @@ export function ClubProvider({ children }: { children: React.ReactNode }) {
   }, [refreshAdminStatus, refreshClubBackendState, refreshEarlyAccessStatus, refreshOwnerStatus]);
 
   useEffect(() => {
-    if (!adminStatus.authenticated && !ownerStatus.authenticated) {
+    if (!activeStaffAuthenticated || !routeStaffRole) {
       setNotifications([]);
       setUnreadNotificationsCount(0);
       syncDeviceBadge(0);
@@ -712,7 +737,7 @@ export function ClubProvider({ children }: { children: React.ReactNode }) {
     void refreshNotifications();
 
     const stream = subscribeOwnerEventStream({
-      roleToken: ownerStatus.authenticated ? 'owner' : 'admin',
+      roleToken: routeStaffRole,
       onStatusChange: () => {},
       onNotification: () => {
         void refreshNotifications();
@@ -744,11 +769,11 @@ export function ClubProvider({ children }: { children: React.ReactNode }) {
       document.removeEventListener('visibilitychange', handleFocus);
     };
   }, [
-    adminStatus.authenticated,
-    ownerStatus.authenticated,
+    activeStaffAuthenticated,
     refreshClubBackendState,
     refreshNotifications,
     refreshStaffBackendData,
+    routeStaffRole,
     syncDeviceBadge,
   ]);
 
@@ -1018,13 +1043,21 @@ export function ClubProvider({ children }: { children: React.ReactNode }) {
 
   const updateSettings = useCallback(
     async (patch: Partial<StoreSettings>): Promise<{ ok: boolean; error?: string }> => {
-      const storeOpenChanging =
-        typeof patch.storeOpen === 'boolean' &&
-        patch.storeOpen !== (state.settings.storeOpen !== false);
+      const {
+        storeOpen: _ignoreStoreOpen,
+        closedMessage: _ignoreClosedMessage,
+        ownerEmail: _ignoreOwnerEmail,
+        supportEmail: _ignoreSupportEmail,
+        ...adminPatch
+      } = patch;
 
       const nextSettings: StoreSettings = {
         ...state.settings,
-        ...patch,
+        ...adminPatch,
+        storeOpen: state.settings.storeOpen,
+        closedMessage: state.settings.closedMessage,
+        ownerEmail: state.settings.ownerEmail,
+        supportEmail: state.settings.supportEmail,
         shippingFee: 0,
         shippingRatesByCountry: {},
         freeShippingEnabled: true,
@@ -1036,23 +1069,63 @@ export function ClubProvider({ children }: { children: React.ReactNode }) {
         return { ok: false, error: res.data?.error || 'Could not save store settings to server.' };
       }
 
+      const fallback = createDefaultClubState();
       setState((prev) => ({
         ...prev,
-        settings: nextSettings,
+        settings: res.data?.settings
+          ? mergeStoreSettings(fallback.settings, res.data.settings)
+          : nextSettings,
+      }));
+
+      return { ok: true };
+    },
+    [state.settings]
+  );
+
+  const updateOwnerSettings = useCallback(
+    async (patch: {
+      storeOpen?: boolean;
+      closedMessage?: string;
+      ownerEmail?: string;
+      supportEmail?: string;
+    }): Promise<{ ok: boolean; error?: string }> => {
+      const storeOpenChanging =
+        typeof patch.storeOpen === 'boolean' &&
+        patch.storeOpen !== (state.settings.storeOpen !== false);
+
+      const res = await apiSaveOwnerSettings(patch);
+      if (!res.ok) {
+        return {
+          ok: false,
+          error: res.data?.error || 'Could not save Owner settings to server.',
+        };
+      }
+
+      const fallback = createDefaultClubState();
+      setState((prev) => ({
+        ...prev,
+        settings: res.data?.settings
+          ? mergeStoreSettings(fallback.settings, res.data.settings)
+          : {
+              ...prev.settings,
+              ...(typeof patch.storeOpen === 'boolean' ? { storeOpen: patch.storeOpen } : {}),
+              ...(typeof patch.closedMessage === 'string'
+                ? { closedMessage: patch.closedMessage }
+                : {}),
+              ...(typeof patch.ownerEmail === 'string' ? { ownerEmail: patch.ownerEmail } : {}),
+              ...(typeof patch.supportEmail === 'string'
+                ? { supportEmail: patch.supportEmail }
+                : {}),
+            },
       }));
 
       if (storeOpenChanging && typeof patch.storeOpen === 'boolean') {
-        const actor = adminStatus.authenticated
-          ? 'Admin Console'
-          : ownerStatus.authenticated
-          ? 'Owner App'
-          : 'Staff';
-        void emitStoreStatusEvent(patch.storeOpen, actor);
+        void emitStoreStatusEvent(patch.storeOpen, 'Owner App', 'owner');
       }
 
       return { ok: true };
     },
-    [adminStatus.authenticated, ownerStatus.authenticated, state.settings]
+    [state.settings.storeOpen]
   );
 
   const updateIntegrations = useCallback(
@@ -1192,11 +1265,14 @@ export function ClubProvider({ children }: { children: React.ReactNode }) {
       });
       await refreshClubBackendState();
       if (normalized.stock <= 3) {
-        void emitLowStockEvent({
-          productId: normalized.id,
-          title: normalized.title,
-          stock: normalized.stock,
-        });
+        void emitLowStockEvent(
+          {
+            productId: normalized.id,
+            title: normalized.title,
+            stock: normalized.stock,
+          },
+          'admin'
+        );
       }
       return { ok: true };
     },
@@ -1270,14 +1346,17 @@ export function ClubProvider({ children }: { children: React.ReactNode }) {
         state.settings.brandTagline
       );
       const text = (state.integrations.resendTemplate || '').replace(/\{\{\s*code\s*\}\}/gi, code);
-      const res = await sendResendEmail({
-        to: email,
-        from: state.integrations.resendFromEmail,
-        subject: state.integrations.resendSubject,
-        html,
-        text,
-        purpose: 'early_access',
-      });
+      const res = await sendResendEmail(
+        {
+          to: email,
+          from: state.integrations.resendFromEmail,
+          subject: state.integrations.resendSubject,
+          html,
+          text,
+          purpose: 'early_access',
+        },
+        staffRoleParam
+      );
 
       if (res.ok && res.data.sent) {
         return {
@@ -1297,6 +1376,7 @@ export function ClubProvider({ children }: { children: React.ReactNode }) {
     },
     [
       activePasscode,
+      staffRoleParam,
       state.integrations.resendFromEmail,
       state.integrations.resendSubject,
       state.integrations.resendTemplate,
@@ -1435,7 +1515,7 @@ export function ClubProvider({ children }: { children: React.ReactNode }) {
       status: EarlyAccessSubscriber['status']
     ): Promise<{ ok: boolean; error?: string }> => {
       const target = state.subscribers.find((s) => s.id === id);
-      const res = await apiUpdateSubscriberStatus(id, { status });
+      const res = await apiUpdateSubscriberStatus(id, { status }, staffRoleParam);
       if (!res.ok) {
         return { ok: false, error: res.data?.error || 'Could not update subscriber status.' };
       }
@@ -1444,19 +1524,22 @@ export function ClubProvider({ children }: { children: React.ReactNode }) {
         subscribers: prev.subscribers.map((s) => (s.id === id ? { ...s, status } : s)),
       }));
       if (target && status === 'approved' && target.status !== 'approved') {
-        void emitEarlyAccessApprovedEvent({
-          subscriberId: target.id,
-          contact: target.contact,
-        });
+        void emitEarlyAccessApprovedEvent(
+          {
+            subscriberId: target.id,
+            contact: target.contact,
+          },
+          staffRoleParam
+        );
       }
       return { ok: true };
     },
-    [state.subscribers]
+    [staffRoleParam, state.subscribers]
   );
 
   const deleteSubscriber = useCallback(
     async (id: string): Promise<{ ok: boolean; error?: string }> => {
-      const res = await apiDeleteSubscriber(id);
+      const res = await apiDeleteSubscriber(id, staffRoleParam);
       if (!res.ok) {
         return { ok: false, error: res.data?.error || 'Could not remove subscriber.' };
       }
@@ -1466,7 +1549,7 @@ export function ClubProvider({ children }: { children: React.ReactNode }) {
       }));
       return { ok: true };
     },
-    []
+    [staffRoleParam]
   );
 
   const sendCodeToSubscriber = useCallback(
@@ -1485,13 +1568,17 @@ export function ClubProvider({ children }: { children: React.ReactNode }) {
       const nextEmailStatus: EarlyAccessSubscriber['emailStatus'] = result.sent
         ? 'sent'
         : 'failed';
-      void apiUpdateSubscriberStatus(subscriberId, {
-        status: nextStatus,
-        codeSent: result.sent || sub.codeSent,
-        sentCode: result.sent ? result.code : sub.sentCode,
-        emailStatus: nextEmailStatus,
-        resendMessage: result.message,
-      });
+      void apiUpdateSubscriberStatus(
+        subscriberId,
+        {
+          status: nextStatus,
+          codeSent: result.sent || sub.codeSent,
+          sentCode: result.sent ? result.code : sub.sentCode,
+          emailStatus: nextEmailStatus,
+          resendMessage: result.message,
+        },
+        staffRoleParam
+      );
       setState((prev) => ({
         ...prev,
         subscribers: prev.subscribers.map((s) =>
@@ -1510,7 +1597,7 @@ export function ClubProvider({ children }: { children: React.ReactNode }) {
       }));
       return result;
     },
-    [dispatchResendForContact, state.subscribers]
+    [dispatchResendForContact, staffRoleParam, state.subscribers]
   );
 
   const sendCodeToAllEmailSubscribers = useCallback(
@@ -1742,16 +1829,19 @@ export function ClubProvider({ children }: { children: React.ReactNode }) {
           custErr = 'Customer email missing on order.';
         } else {
           const html = renderCustomerReceiptEmailHtml(order, state.settings);
-          const res = await sendResendEmail({
-            to: order.customerEmail,
-            from: state.integrations.resendFromEmail,
-            subject: `${state.settings.brandName || 'CRESCENT CLUB®'} — Order Receipt ${order.orderNumber}`,
-            html,
-            orderId: order.id,
-            orderNumber: order.orderNumber,
-            receiptTarget: 'customer',
-            purpose: 'order_receipt',
-          });
+          const res = await sendResendEmail(
+            {
+              to: order.customerEmail,
+              from: state.integrations.resendFromEmail,
+              subject: `${state.settings.brandName || 'CRESCENT CLUB®'} — Order Receipt ${order.orderNumber}`,
+              html,
+              orderId: order.id,
+              orderNumber: order.orderNumber,
+              receiptTarget: 'customer',
+              purpose: 'order_receipt',
+            },
+            staffRoleParam
+          );
           if (res.ok && res.data.sent) {
             custStatus = 'sent';
             custErr = undefined;
@@ -1770,16 +1860,19 @@ export function ClubProvider({ children }: { children: React.ReactNode }) {
           ownErr = 'Owner notification email not configured in Store Settings.';
         } else {
           const html = renderOwnerReceiptEmailHtml(order, state.settings);
-          const res = await sendResendEmail({
-            to: ownerEmail,
-            from: state.integrations.resendFromEmail,
-            subject: `[NEW ORDER] ${order.orderNumber} — ${order.customerName} (${order.country})`,
-            html,
-            orderId: order.id,
-            orderNumber: order.orderNumber,
-            receiptTarget: 'owner',
-            purpose: 'order_receipt',
-          });
+          const res = await sendResendEmail(
+            {
+              to: ownerEmail,
+              from: state.integrations.resendFromEmail,
+              subject: `[NEW ORDER] ${order.orderNumber} — ${order.customerName} (${order.country})`,
+              html,
+              orderId: order.id,
+              orderNumber: order.orderNumber,
+              receiptTarget: 'owner',
+              purpose: 'order_receipt',
+            },
+            staffRoleParam
+          );
           if (res.ok && res.data.sent) {
             ownStatus = 'sent';
             ownErr = undefined;
@@ -1808,7 +1901,7 @@ export function ClubProvider({ children }: { children: React.ReactNode }) {
 
       return { customerSent, ownerSent, custErr, ownErr };
     },
-    [state.integrations.resendFromEmail, state.settings]
+    [staffRoleParam, state.integrations.resendFromEmail, state.settings]
   );
 
   const verifyOrderPayment = useCallback(
@@ -1819,13 +1912,16 @@ export function ClubProvider({ children }: { children: React.ReactNode }) {
       const order = state.orders.find((o) => o.id === orderId);
       if (!order) return { verified: false, error: 'Order not found.' };
 
-      const verifyRes = await verifyNardoPayment({
-        orderNumber: order.orderNumber,
-        amount: order.total,
-        currency: order.currency,
-        transactionRef: opts?.transactionRef,
-        signature: opts?.signature,
-      });
+      const verifyRes = await verifyNardoPayment(
+        {
+          orderNumber: order.orderNumber,
+          amount: order.total,
+          currency: order.currency,
+          transactionRef: opts?.transactionRef,
+          signature: opts?.signature,
+        },
+        staffRoleParam
+      );
 
       if (!verifyRes.ok || !verifyRes.data.verified) {
         return {
@@ -1859,7 +1955,7 @@ export function ClubProvider({ children }: { children: React.ReactNode }) {
         ownerReceiptSent: mailRes.ownerSent,
       };
     },
-    [refreshClubBackendState, refreshStaffBackendData, sendOrderReceiptEmails, state.orders]
+    [refreshClubBackendState, refreshStaffBackendData, sendOrderReceiptEmails, staffRoleParam, state.orders]
   );
 
   const resendCustomerReceipt = useCallback(
@@ -1904,7 +2000,7 @@ export function ClubProvider({ children }: { children: React.ReactNode }) {
       status: ClubOrder['status'],
       reason?: string
     ): Promise<{ ok: boolean; error?: string }> => {
-      const res = await apiUpdateOrderStatus(orderId, status, reason);
+      const res = await apiUpdateOrderStatus(orderId, status, reason, staffRoleParam);
       if (!res.ok) {
         return { ok: false, error: res.data?.error || 'Could not update order status.' };
       }
@@ -1925,14 +2021,14 @@ export function ClubProvider({ children }: { children: React.ReactNode }) {
       ]);
       return { ok: true };
     },
-    [refreshClubBackendState, refreshNotifications, refreshStaffBackendData]
+    [refreshClubBackendState, refreshNotifications, refreshStaffBackendData, staffRoleParam]
   );
 
   const confirmOrder = useCallback(
     async (
       orderId: string
     ): Promise<{ ok: boolean; order?: ClubOrder | null; error?: string }> => {
-      const res = await apiConfirmOrder(orderId);
+      const res = await apiConfirmOrder(orderId, staffRoleParam);
       if (!res.ok) {
         return { ok: false, error: res.data?.error || 'Could not confirm order.' };
       }
@@ -1947,7 +2043,7 @@ export function ClubProvider({ children }: { children: React.ReactNode }) {
       await Promise.allSettled([refreshStaffBackendData(), refreshNotifications()]);
       return { ok: true, order: res.data?.order || null };
     },
-    [refreshNotifications, refreshStaffBackendData]
+    [refreshNotifications, refreshStaffBackendData, staffRoleParam]
   );
 
   const cancelOrder = useCallback(
@@ -1960,7 +2056,7 @@ export function ClubProvider({ children }: { children: React.ReactNode }) {
       inventoryRestoredNow?: boolean;
       error?: string;
     }> => {
-      const res = await apiCancelOrder(orderId, reason);
+      const res = await apiCancelOrder(orderId, reason, staffRoleParam);
       if (!res.ok) {
         return { ok: false, error: res.data?.error || 'Could not cancel order.' };
       }
@@ -1983,7 +2079,7 @@ export function ClubProvider({ children }: { children: React.ReactNode }) {
         inventoryRestoredNow: Boolean(res.data?.inventoryRestoredNow),
       };
     },
-    [refreshClubBackendState, refreshNotifications, refreshStaffBackendData]
+    [refreshClubBackendState, refreshNotifications, refreshStaffBackendData, staffRoleParam]
   );
 
   const resetDemoCatalog = useCallback(async (): Promise<{ ok: boolean; error?: string }> => {
@@ -2057,6 +2153,7 @@ export function ClubProvider({ children }: { children: React.ReactNode }) {
         unlockWithCode,
         lockVisitorAccess,
         updateSettings,
+        updateOwnerSettings,
         updateIntegrations,
         createAccessPassword,
         toggleAccessPassword,

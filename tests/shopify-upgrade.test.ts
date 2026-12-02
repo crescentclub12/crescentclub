@@ -515,11 +515,18 @@ test('Cloudflare D1 migration 0003 & Edge Worker: notifications, Web Push prunin
     'https://web.push.apple.com/device-active-1'
   );
 
-  // 3. Open storefront & create visible active product & hidden product (`active: false`)
+  // 3. Open storefront (Owner) & unlock Early Access gate (Admin), then create active & hidden products
+  const openOwnerStoreRes = await callEdge(env, '/api/club/owner/settings', {
+    method: 'PUT',
+    token: ownerToken,
+    body: { settings: { storeOpen: true } },
+  });
+  assert.equal(openOwnerStoreRes.status, 200);
+
   const openStoreRes = await callEdge(env, '/api/club/admin/settings', {
     method: 'PUT',
     token: adminToken,
-    body: { settings: { storeOpen: true, lockStorefront: false } },
+    body: { settings: { lockStorefront: false } },
   });
   assert.equal(openStoreRes.status, 200);
 
@@ -878,11 +885,18 @@ test('Express Dev Server: notifications per-role read state, Web Push CRUD, conf
   assert.equal(ownerPushList.status, 200);
   assert.equal((ownerPushList.data.subscriptions as unknown[]).length, 1);
 
-  // Open storefront & add active=false product and active=true product
+  // Open storefront (Owner) & unlock Early Access gate (Admin), then add active=false and active=true products
+  const openExpOwnerStore = await apiJson(srv.baseUrl, '/api/club/owner/settings', {
+    method: 'PUT',
+    token: ownerToken,
+    body: { settings: { storeOpen: true } },
+  });
+  assert.equal(openExpOwnerStore.status, 200);
+
   const openExpStore = await apiJson(srv.baseUrl, '/api/club/admin/settings', {
     method: 'PUT',
     token: adminToken,
-    body: { settings: { storeOpen: true, lockStorefront: false } },
+    body: { settings: { lockStorefront: false } },
   });
   assert.equal(openExpStore.status, 200);
 
