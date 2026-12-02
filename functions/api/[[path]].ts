@@ -525,8 +525,6 @@ async function ensureD1Tables(db: D1Database): Promise<void> {
   tablesInitialized = true;
 }
 
-}
-
 async function getD1Setting<T>(db: D1Database, key: string, fallback: T): Promise<T> {
   const row = await db
     .prepare('SELECT value_json FROM club_settings WHERE key = ?')
