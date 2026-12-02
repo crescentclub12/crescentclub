@@ -10,7 +10,7 @@
     "deploy:verify": "npm test && npm run lint && npm run build",
     "d1:migrate:local": "npx --yes wrangler d1 migrations apply crescentclub-db --local",
     "d1:migrate:remote": "npx --yes wrangler d1 migrations apply crescentclub-db --remote",
-    "deploy:pages": "npm run build && npx --yes wrangler pages deploy ./dist --project-name=crescent-club",
+    "deploy:pages": "npm run build && npx --yes wrangler pages deploy ./dist --project-name=crescentclub",
     "deploy:scheduler": "npx --yes wrangler deploy -c wrangler.scheduler.toml",
     "deploy:all": "npm run deploy:verify && npm run d1:migrate:remote && npm run deploy:pages && npm run deploy:scheduler",
     "preview": "vite preview",
