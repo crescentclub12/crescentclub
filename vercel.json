@@ -1,3 +1,4 @@
+
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "framework": "vite",
@@ -6,7 +7,7 @@
   "rewrites": [
     {
       "source": "/api/(.*)",
-      "destination": "https://crescent-club.pages.dev/api/$1"
+      "destination": "https://crescentclub-api.crescentclub.workers.dev/api/$1"
     },
     {
       "source": "/((?!api/|assets/|src/assets/|.*\\..*).*)",
