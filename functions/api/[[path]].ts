@@ -443,7 +443,7 @@ await db.exec(`CREATE TABLE IF NOT EXISTS products (
     updated_at TEXT,
     created_at TEXT NOT NULL
   );`);
-    CREATE TABLE IF NOT EXISTS access_passwords (
+  await db.exec(`CREATE TABLE IF NOT EXISTS access_passwords (
       id TEXT PRIMARY KEY,
       code TEXT NOT NULL UNIQUE,
       label TEXT NOT NULL,
