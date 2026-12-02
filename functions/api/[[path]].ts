@@ -266,7 +266,7 @@ async function extractAuth(
   return null;
 }
 
-let activeAllowedOrigins = new Set<string>();
+const allowedOriginsByRequest = new WeakMap<Request, Set<string>>();
 
 function parseAllowedOrigins(env: Env): Set<string> {
   const allowed = new Set<string>();
@@ -286,13 +286,16 @@ function parseAllowedOrigins(env: Env): Set<string> {
 function buildSameOriginCorsHeaders(request: Request): Record<string, string> {
   const origin = request.headers.get('Origin');
   const url = new URL(request.url);
-  if (origin && (origin === url.origin || activeAllowedOrigins.has(origin))) {
+  const allowedOrigins = allowedOriginsByRequest.get(request);
+
+  if (origin && (origin === url.origin || allowedOrigins?.has(origin))) {
     return {
       'Access-Control-Allow-Origin': origin,
       'Access-Control-Allow-Credentials': 'true',
       Vary: 'Origin',
     };
   }
+
   return { Vary: 'Origin' };
 }
 
@@ -897,7 +900,7 @@ export async function onRequest(context: {
   params: { path?: string[] };
 }): Promise<Response> {
   const { request, env } = context;
-  activeAllowedOrigins = parseAllowedOrigins(env);
+  allowedOriginsByRequest.set(request, parseAllowedOrigins(env));
   const url = new URL(request.url);
   const path = url.pathname.replace(/\/$/, '') || '/';
   const method = request.method.toUpperCase();
