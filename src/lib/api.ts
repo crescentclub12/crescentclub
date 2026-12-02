@@ -1,0 +1,1062 @@
+import { recordApiFailure } from './telemetry.ts';
+import type {
+  ClubOrder,
+  ClubProduct,
+  EarlyAccessDeliverySchedule,
+  EarlyAccessPassword,
+  EarlyAccessSubscriber,
+  IntegrationsConfig,
+  OwnerNotification,
+  OwnerNotificationType,
+  SchedulerStateResponse,
+  StoreSettings,
+  TestOrderRecord,
+} from '../types.ts';
+
+let memoryAdminToken: string | null = null;
+let memoryOwnerToken: string | null = null;
+let memoryEarlyAccessToken: string | null = null;
+
+export function setAdminToken(token: string | null) {
+  memoryAdminToken = token;
+}
+
+export function getAdminToken(): string | null {
+  return memoryAdminToken;
+}
+
+export function setOwnerToken(token: string | null) {
+  memoryOwnerToken = token;
+}
+
+export function getOwnerToken(): string | null {
+  return memoryOwnerToken;
+}
+
+export function setEarlyAccessToken(token: string | null) {
+  memoryEarlyAccessToken = token;
+}
+
+export function getEarlyAccessToken(): string | null {
+  return memoryEarlyAccessToken;
+}
+
+const API_BASE = (import.meta.env.VITE_API_URL || '').replace(/\/$/, '');
+
+async function apiFetch<T>(
+  url: string,
+  options: RequestInit = {},
+  roleToken: 'admin' | 'owner' | 'early_access' | 'auto' = 'auto'
+): Promise<{ ok: boolean; status: number; data: T }> {
+  const fullUrl = url.startsWith('/') && API_BASE ? `${API_BASE}${url}` : url;
+  const headers: Record<string, string> = {
+    'X-Requested-With': 'crescent-client',
+    ...(options.headers as Record<string, string> | undefined),
+  };
+
+  if (options.body && !headers['Content-Type']) {
+    headers['Content-Type'] = 'application/json';
+  }
+
+  const chosenToken =
+    roleToken === 'owner'
+      ? memoryOwnerToken
+      : roleToken === 'admin'
+      ? memoryAdminToken
+      : roleToken === 'early_access'
+      ? memoryEarlyAccessToken || memoryAdminToken || memoryOwnerToken
+      : memoryAdminToken || memoryOwnerToken;
+
+  if (chosenToken && !headers['Authorization']) {
+    headers['Authorization'] = `Bearer ${chosenToken}`;
+  }
+
+  try {
+    const res = await fetch(fullUrl, {
+      ...options,
+      headers,
+      credentials: 'include',
+    });
+
+    let data: T;
+    const contentType = res.headers.get('content-type') || '';
+    if (contentType.includes('application/json')) {
+      data = (await res.json().catch(() => ({}))) as T;
+    } else {
+      const text = await res.text().catch(() => '');
+      if (!res.ok) {
+        let errorMsg = `Server returned HTTP ${res.status}`;
+        if (res.status === 404) {
+          errorMsg = 'API route not found (HTTP 404). Cloudflare Pages Functions edge routing may need deployment.';
+        } else if (res.status === 502 || res.status === 503 || res.status === 504) {
+          errorMsg = `Server unreachable (HTTP ${res.status}).`;
+        } else if (text && text.length < 200) {
+          errorMsg = text;
+        }
+        data = { error: errorMsg } as unknown as T;
+      } else {
+        data = ({} as unknown) as T;
+      }
+    }
+
+    if (!res.ok && res.status >= 400) {
+      const errMsg = (data as { error?: string })?.error || `HTTP ${res.status}`;
+      recordApiFailure({ url: fullUrl, status: res.status, message: errMsg });
+    }
+    return { ok: res.ok, status: res.status, data };
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'Network error';
+    recordApiFailure({ url: fullUrl, status: 0, message });
+    return {
+      ok: false,
+      status: 0,
+      data: { error: message } as unknown as T,
+    };
+  }
+}
+
+export interface AdminStatusResponse {
+  hasPassword: boolean;
+  hasEmail: boolean;
+  adminEmailHint: string;
+  usingEnvPassword: boolean;
+  authenticated: boolean;
+  authenticatedEmail: string;
+}
+
+export interface OwnerStatusResponse {
+  hasCredentials: boolean;
+  usingEnvPassword: boolean;
+  authenticated: boolean;
+  authenticatedEmail: string;
+}
+
+export interface AdminIntegrationsStatusResponse {
+  hasResendKey: boolean;
+  resendMasked: string;
+  resendFromEnv?: boolean;
+  hasNardoKey: boolean;
+  nardoMasked: string;
+  nardoFromEnv?: boolean;
+  hasNardoCheckoutUrlEnv?: boolean;
+  nardoCheckoutUrlEnv?: string;
+  hasD1?: boolean;
+  hasR2?: boolean;
+  hasSessionSecret?: boolean;
+  hasAdminPassword?: boolean;
+  hasOwnerPassword?: boolean;
+  hasCronSecret?: boolean;
+  smsProviderConfigured?: boolean;
+  error?: string;
+}
+
+export interface ResendSendResponse {
+  sent: boolean;
+  id?: string;
+  reason?: string;
+  error?: string;
+}
+
+export interface NardoCheckoutResponse {
+  configured: boolean;
+  mode?: 'api_payment_link' | 'direct_url';
+  linkId?: string;
+  linkCode?: string;
+  redirectUrl: string;
+  error?: string;
+}
+
+export interface NardoVerifyResponse {
+  verified: boolean;
+  method?: string;
+  reference?: string;
+  verifiedAt?: string;
+  error?: string;
+}
+
+export async function fetchAdminStatus() {
+  return apiFetch<AdminStatusResponse>('/api/club/admin/status', {}, 'admin');
+}
+
+export async function claimAdminCredentials(
+  email: string,
+  password: string,
+  confirmPassword: string
+) {
+  const res = await apiFetch<{ ok?: boolean; token?: string; email?: string; error?: string }>(
+    '/api/club/admin/claim',
+    {
+      method: 'POST',
+      body: JSON.stringify({ email, password, confirmPassword }),
+    },
+    'admin'
+  );
+  if (res.ok && res.data.token) {
+    setAdminToken(res.data.token);
+  }
+  return res;
+}
+
+export async function loginAdmin(email: string, password: string) {
+  const res = await apiFetch<{
+    ok?: boolean;
+    token?: string;
+    email?: string;
+    error?: string;
+    needsClaim?: boolean;
+  }>(
+    '/api/club/admin/login',
+    {
+      method: 'POST',
+      body: JSON.stringify({ email, password }),
+    },
+    'admin'
+  );
+  if (res.ok && res.data.token) {
+    setAdminToken(res.data.token);
+  }
+  return res;
+}
+
+export async function logoutAdmin() {
+  const res = await apiFetch<{ ok?: boolean }>('/api/club/admin/logout', { method: 'POST' }, 'admin');
+  setAdminToken(null);
+  return res;
+}
+
+export async function updateAdminCredentials(
+  email: string,
+  newPassword: string,
+  confirmPassword: string
+) {
+  return apiFetch<{ ok?: boolean; email?: string; error?: string }>(
+    '/api/club/admin/password',
+    {
+      method: 'PUT',
+      body: JSON.stringify({ email, newPassword, confirmPassword }),
+    },
+    'admin'
+  );
+}
+
+export async function fetchOwnerStatus() {
+  return apiFetch<OwnerStatusResponse>('/api/club/owner/status', {}, 'owner');
+}
+
+export async function claimOwnerCredentials(
+  email: string,
+  password: string,
+  confirmPassword: string
+) {
+  const res = await apiFetch<{ ok?: boolean; token?: string; email?: string; error?: string }>(
+    '/api/club/owner/claim',
+    {
+      method: 'POST',
+      body: JSON.stringify({ email, password, confirmPassword }),
+    },
+    'owner'
+  );
+  if (res.ok && res.data.token) {
+    setOwnerToken(res.data.token);
+  }
+  return res;
+}
+
+export async function loginOwner(email: string, password: string) {
+  const res = await apiFetch<{
+    ok?: boolean;
+    token?: string;
+    email?: string;
+    error?: string;
+    needsClaim?: boolean;
+  }>(
+    '/api/club/owner/login',
+    {
+      method: 'POST',
+      body: JSON.stringify({ email, password }),
+    },
+    'owner'
+  );
+  if (res.ok && res.data.token) {
+    setOwnerToken(res.data.token);
+  }
+  return res;
+}
+
+export async function logoutOwner() {
+  const res = await apiFetch<{ ok?: boolean }>('/api/club/owner/logout', { method: 'POST' }, 'owner');
+  setOwnerToken(null);
+  return res;
+}
+
+export interface EarlyAccessStatusResponse {
+  unlocked: boolean;
+  role?: string;
+}
+
+export async function fetchEarlyAccessStatus() {
+  return apiFetch<EarlyAccessStatusResponse>(
+    '/api/club/early-access/status',
+    {},
+    'early_access'
+  );
+}
+
+export async function verifyEarlyAccessCode(code: string) {
+  const res = await apiFetch<{ ok?: boolean; token?: string; code?: string; error?: string }>(
+    '/api/club/early-access/verify',
+    {
+      method: 'POST',
+      body: JSON.stringify({ code }),
+    },
+    'early_access'
+  );
+  if (res.ok && res.data.token) {
+    setEarlyAccessToken(res.data.token);
+  }
+  return res;
+}
+
+export async function lockEarlyAccessSession() {
+  const res = await apiFetch<{ ok?: boolean }>(
+    '/api/club/early-access/lock',
+    { method: 'POST' },
+    'early_access'
+  );
+  setEarlyAccessToken(null);
+  return res;
+}
+
+export async function syncAccessPasswordsToServer(
+  passcodes: Array<{
+    id: string;
+    code: string;
+    label: string;
+    active: boolean;
+    expiresAt?: string;
+    createdAt: string;
+    usageCount: number;
+  }>
+) {
+  return apiFetch<{ ok?: boolean; count?: number; error?: string }>(
+    '/api/club/admin/access-passwords',
+    {
+      method: 'PUT',
+      body: JSON.stringify({ passcodes }),
+    },
+    'auto'
+  );
+}
+
+export async function fetchAdminIntegrations() {
+  return apiFetch<AdminIntegrationsStatusResponse>('/api/club/admin/integrations');
+}
+
+export async function saveAdminIntegrations(payload: {
+  resendApiKey?: string;
+  nardoMerchantKey?: string;
+  clearResendKey?: boolean;
+  clearNardoKey?: boolean;
+  integrations?: IntegrationsConfig;
+}) {
+  return apiFetch<AdminIntegrationsStatusResponse & { ok?: boolean }>(
+    '/api/club/admin/integrations',
+    {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    },
+    'auto'
+  );
+}
+
+export function uploadAdminImage(
+  dataUrl: string,
+  prefix = 'club',
+  onProgress?: (percent: number) => void
+): Promise<{ ok: boolean; status: number; data: { url?: string; error?: string; provider?: string } }> {
+  const url = '/api/club/admin/upload';
+  const fullUrl = API_BASE ? `${API_BASE}${url}` : url;
+  const chosenToken = memoryAdminToken || memoryOwnerToken;
+
+  if (typeof XMLHttpRequest === 'undefined') {
+    return apiFetch<{ url?: string; error?: string; provider?: string }>(
+      url,
+      {
+        method: 'POST',
+        body: JSON.stringify({ dataUrl, prefix }),
+      },
+      'auto'
+    );
+  }
+
+  return new Promise((resolve) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', fullUrl, true);
+    xhr.withCredentials = true;
+    xhr.setRequestHeader('Content-Type', 'application/json');
+    xhr.setRequestHeader('X-Requested-With', 'crescent-client');
+    if (chosenToken) {
+      xhr.setRequestHeader('Authorization', `Bearer ${chosenToken}`);
+    }
+
+    onProgress?.(5);
+
+    xhr.upload.onprogress = (event) => {
+      if (event.lengthComputable && event.total > 0) {
+        const pct = Math.min(95, Math.max(10, Math.round((event.loaded / event.total) * 95)));
+        onProgress?.(pct);
+      }
+    };
+
+    xhr.onload = () => {
+      onProgress?.(100);
+      let parsed: { url?: string; error?: string; provider?: string } = {};
+      try {
+        parsed = xhr.responseText ? (JSON.parse(xhr.responseText) as typeof parsed) : {};
+      } catch {
+        parsed = { error: `Unexpected upload response (HTTP ${xhr.status})` };
+      }
+      const ok = xhr.status >= 200 && xhr.status < 300;
+      if (!ok) {
+        recordApiFailure({
+          url: fullUrl,
+          status: xhr.status,
+          message: parsed.error || `HTTP ${xhr.status}`,
+        });
+      }
+      resolve({ ok, status: xhr.status, data: parsed });
+    };
+
+    xhr.onerror = () => {
+      const message = 'Network error during image upload.';
+      recordApiFailure({ url: fullUrl, status: 0, message });
+      resolve({ ok: false, status: 0, data: { error: message } });
+    };
+
+    xhr.send(JSON.stringify({ dataUrl, prefix }));
+  });
+}
+
+export async function sendResendEmail(payload: {
+  to: string;
+  from: string;
+  subject: string;
+  html: string;
+  text?: string;
+  isTest?: boolean;
+}) {
+  return apiFetch<ResendSendResponse>('/api/club/resend/send', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function buildNardoCheckout(payload: {
+  checkoutUrl: string;
+  orderNumber: string;
+  amount: number;
+  currency: string;
+  customerName: string;
+  customerEmail: string;
+  phone: string;
+  country: string;
+  city: string;
+  itemsSummary?: string;
+}) {
+  return apiFetch<NardoCheckoutResponse>('/api/club/nardo/checkout', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function verifyNardoPayment(payload: {
+  orderNumber: string;
+  amount?: number;
+  currency?: string;
+  transactionRef?: string;
+  signature?: string;
+}) {
+  return apiFetch<NardoVerifyResponse>('/api/club/nardo/verify', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export interface ScheduleMutationResponse extends SchedulerStateResponse {
+  ok?: boolean;
+  schedule?: EarlyAccessDeliverySchedule;
+  error?: string;
+}
+
+export interface UpsertSchedulePayload {
+  launchName: string;
+  passcode: string;
+  scheduledDate: string;
+  scheduledTime: string;
+  timezone: string;
+  enabled: boolean;
+  targetMode: 'all_approved' | 'selected';
+  recipients: Array<{ subscriberId: string; email: string }>;
+  emailSubject: string;
+  emailMessage: string;
+  fromEmail: string;
+  brandName: string;
+  brandTagline: string;
+  sendImmediately?: boolean;
+  resetDeliveryResults?: boolean;
+}
+
+export async function fetchAdminSchedules() {
+  return apiFetch<SchedulerStateResponse & { error?: string }>(
+    '/api/club/admin/schedules',
+    {},
+    'admin'
+  );
+}
+
+export async function updateSchedulerGlobalEnabled(globalEnabled: boolean) {
+  return apiFetch<ScheduleMutationResponse>(
+    '/api/club/admin/schedules/settings',
+    {
+      method: 'PUT',
+      body: JSON.stringify({ globalEnabled }),
+    },
+    'admin'
+  );
+}
+
+export async function createAdminSchedule(payload: UpsertSchedulePayload) {
+  return apiFetch<ScheduleMutationResponse>(
+    '/api/club/admin/schedules',
+    {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    },
+    'admin'
+  );
+}
+
+export async function updateAdminSchedule(
+  id: string,
+  payload: Partial<UpsertSchedulePayload>
+) {
+  return apiFetch<ScheduleMutationResponse>(
+    `/api/club/admin/schedules/${encodeURIComponent(id)}`,
+    {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    },
+    'admin'
+  );
+}
+
+export async function cancelAdminSchedule(id: string) {
+  return apiFetch<ScheduleMutationResponse>(
+    `/api/club/admin/schedules/${encodeURIComponent(id)}/cancel`,
+    { method: 'POST' },
+    'admin'
+  );
+}
+
+export async function sendAdminScheduleNow(id: string) {
+  return apiFetch<ScheduleMutationResponse>(
+    `/api/club/admin/schedules/${encodeURIComponent(id)}/send-now`,
+    { method: 'POST' },
+    'admin'
+  );
+}
+
+export async function retryAdminScheduleFailed(id: string) {
+  return apiFetch<ScheduleMutationResponse>(
+    `/api/club/admin/schedules/${encodeURIComponent(id)}/retry-failed`,
+    { method: 'POST' },
+    'admin'
+  );
+}
+
+export async function resendAdminScheduleSelected(id: string, subscriberIds: string[]) {
+  return apiFetch<ScheduleMutationResponse>(
+    `/api/club/admin/schedules/${encodeURIComponent(id)}/resend`,
+    {
+      method: 'POST',
+      body: JSON.stringify({ subscriberIds }),
+    },
+    'admin'
+  );
+}
+
+export async function deleteAdminSchedule(id: string) {
+  return apiFetch<ScheduleMutationResponse>(
+    `/api/club/admin/schedules/${encodeURIComponent(id)}`,
+    { method: 'DELETE' },
+    'admin'
+  );
+}
+
+export async function triggerAdminSchedulerTick() {
+  return apiFetch<ScheduleMutationResponse & { processedCount?: number }>(
+    '/api/club/scheduler/tick',
+    { method: 'POST' },
+    'admin'
+  );
+}
+
+// =========================================================================
+// REAL-TIME NOTIFICATIONS, EVENTS & TEST ORDERS API
+// =========================================================================
+
+export interface NotificationsListResponse {
+  notifications: OwnerNotification[];
+  unreadCount: number;
+  connectedClients?: number;
+  error?: string;
+}
+
+export async function fetchOwnerNotifications() {
+  return apiFetch<NotificationsListResponse>('/api/club/notifications');
+}
+
+export async function setNotificationRead(id: string, read = true) {
+  return apiFetch<NotificationsListResponse & { ok?: boolean }>(
+    `/api/club/notifications/${encodeURIComponent(id)}/read`,
+    {
+      method: 'POST',
+      body: JSON.stringify({ read }),
+    }
+  );
+}
+
+export async function markAllOwnerNotificationsRead() {
+  return apiFetch<NotificationsListResponse & { ok?: boolean }>(
+    '/api/club/notifications/read-all',
+    { method: 'POST' }
+  );
+}
+
+export async function clearAllTestNotifications() {
+  return apiFetch<NotificationsListResponse & { ok?: boolean }>(
+    '/api/club/notifications/clear-tests',
+    { method: 'DELETE' }
+  );
+}
+
+export async function emitRealOrderEvent(payload: {
+  orderId: string;
+  orderNumber: string;
+  customerName: string;
+  total: number;
+  currency: string;
+  country: string;
+  paymentMethod: 'nardo_pay' | 'whatsapp';
+}) {
+  return apiFetch<{ ok?: boolean; emitted?: boolean }>('/api/club/events/order', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function emitEarlyAccessSignupEvent(payload: {
+  subscriberId: string;
+  contact: string;
+  type: 'email' | 'phone';
+  countryName?: string;
+}) {
+  return apiFetch<{ ok?: boolean }>('/api/club/events/early-access', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function emitEarlyAccessApprovedEvent(payload: {
+  subscriberId: string;
+  contact: string;
+}) {
+  return apiFetch<{ ok?: boolean }>('/api/club/events/early-access-approved', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function emitStoreStatusEvent(storeOpen: boolean, actor: string) {
+  return apiFetch<{ ok?: boolean }>('/api/club/events/store-status', {
+    method: 'POST',
+    body: JSON.stringify({ storeOpen, actor }),
+  });
+}
+
+export async function emitLowStockEvent(payload: {
+  productId: string;
+  title: string;
+  stock: number;
+}) {
+  return apiFetch<{ ok?: boolean }>('/api/club/events/low-stock', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function emitAdminTestNotification(payload: {
+  type: OwnerNotificationType;
+  title: string;
+  description: string;
+  orderId?: string;
+  orderNumber?: string;
+  customerLabel?: string;
+  testOrderSnapshot?: ClubOrder;
+}) {
+  return apiFetch<{ ok?: boolean; notification?: OwnerNotification; error?: string }>(
+    '/api/club/admin/test/emit',
+    {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    },
+    'admin'
+  );
+}
+
+export async function fetchTestOrders() {
+  return apiFetch<{ testOrders: TestOrderRecord[]; error?: string }>(
+    '/api/club/admin/test-orders'
+  );
+}
+
+export async function createTestOrder(payload: {
+  customerName: string;
+  customerEmail: string;
+  phone: string;
+  country: string;
+  countryCode: string;
+  dialCode: string;
+  city: string;
+  stateRegion: string;
+  postalCode: string;
+  address: string;
+  items: ClubOrder['items'];
+  subtotal: number;
+  shippingFee: number;
+  currency: string;
+  paymentMethod: 'nardo_pay' | 'whatsapp';
+}) {
+  return apiFetch<{
+    ok?: boolean;
+    testOrder?: TestOrderRecord;
+    testOrders?: TestOrderRecord[];
+    error?: string;
+  }>(
+    '/api/club/admin/test-orders',
+    {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    },
+    'admin'
+  );
+}
+
+export async function updateTestOrder(id: string, patch: Partial<TestOrderRecord>) {
+  return apiFetch<{
+    ok?: boolean;
+    testOrder?: TestOrderRecord;
+    testOrders?: TestOrderRecord[];
+    error?: string;
+  }>(
+    `/api/club/admin/test-orders/${encodeURIComponent(id)}`,
+    {
+      method: 'PATCH',
+      body: JSON.stringify(patch),
+    },
+    'admin'
+  );
+}
+
+export async function deleteTestOrder(id: string) {
+  return apiFetch<{ ok?: boolean; testOrders?: TestOrderRecord[]; error?: string }>(
+    `/api/club/admin/test-orders/${encodeURIComponent(id)}`,
+    { method: 'DELETE' },
+    'admin'
+  );
+}
+
+export async function fetchClubHealth() {
+  return apiFetch<{
+    ok: boolean;
+    serverTime: string;
+    resendConfigured: boolean;
+    nardoConfigured: boolean;
+    sseClients: number;
+  }>('/api/club/health');
+}
+
+export function subscribeOwnerEventStream(callbacks: {
+  roleToken?: 'admin' | 'owner' | 'auto';
+  onStatusChange: (status: 'connecting' | 'connected' | 'reconnecting' | 'disconnected') => void;
+  onNotification: (notification: OwnerNotification) => void;
+  onSync?: () => void;
+}) {
+  let closed = false;
+  let retryDelay = 1500;
+  let controller: AbortController | null = null;
+  let retryTimer: number | null = null;
+
+  const connect = async () => {
+    if (closed) return;
+    callbacks.onStatusChange('connecting');
+    controller = new AbortController();
+
+    const chosenToken =
+      callbacks.roleToken === 'owner'
+        ? memoryOwnerToken
+        : callbacks.roleToken === 'admin'
+        ? memoryAdminToken
+        : memoryOwnerToken || memoryAdminToken;
+
+    const headers: Record<string, string> = {
+      Accept: 'text/event-stream',
+    };
+    if (chosenToken) {
+      headers['Authorization'] = `Bearer ${chosenToken}`;
+    }
+
+    try {
+      const response = await fetch('/api/club/events/stream', {
+        headers,
+        credentials: 'include',
+        signal: controller.signal,
+      });
+
+      if (!response.ok || !response.body) {
+        throw new Error(`Stream status ${response.status}`);
+      }
+
+      callbacks.onStatusChange('connected');
+      retryDelay = 1500;
+
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = '';
+
+      while (!closed) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const blocks = buffer.split('\n\n');
+        buffer = blocks.pop() || '';
+
+        for (const block of blocks) {
+          const lines = block.split('\n');
+          let eventName = 'message';
+          const dataLines: string[] = [];
+          for (const line of lines) {
+            if (line.startsWith('event:')) {
+              eventName = line.slice(6).trim();
+            } else if (line.startsWith('data:')) {
+              dataLines.push(line.slice(5).trim());
+            }
+          }
+          if (dataLines.length === 0) continue;
+          const rawJson = dataLines.join('\n');
+          if (eventName === 'notification:new') {
+            try {
+              const notif = JSON.parse(rawJson) as OwnerNotification;
+              callbacks.onNotification(notif);
+            } catch {
+              // ignore malformed payload
+            }
+          } else if (eventName === 'notification:sync' || eventName === 'connected') {
+            callbacks.onSync?.();
+          }
+        }
+      }
+
+      if (!closed) {
+        callbacks.onStatusChange('reconnecting');
+        retryTimer = window.setTimeout(connect, retryDelay);
+        retryDelay = Math.min(12_000, retryDelay * 1.5);
+      }
+    } catch {
+      if (closed) {
+        callbacks.onStatusChange('disconnected');
+        return;
+      }
+      callbacks.onStatusChange('reconnecting');
+      retryTimer = window.setTimeout(connect, retryDelay);
+      retryDelay = Math.min(12_000, retryDelay * 1.5);
+    }
+  };
+
+  void connect();
+
+  return {
+    reconnectNow: () => {
+      if (retryTimer) window.clearTimeout(retryTimer);
+      controller?.abort();
+      if (!closed) void connect();
+    },
+    close: () => {
+      closed = true;
+      if (retryTimer) window.clearTimeout(retryTimer);
+      controller?.abort();
+      callbacks.onStatusChange('disconnected');
+    },
+  };
+}
+
+// =========================================================================
+// CLOUDFLARE D1 CENTRAL DATABASE INTEGRATION CLIENT
+// =========================================================================
+
+export interface PublicClubStateResponse {
+  ok: boolean;
+  source?: 'cloudflare_d1' | 'edge_stateless' | 'server_json' | 'server_json_empty';
+  hasD1?: boolean;
+  initialized?: boolean;
+  locked?: boolean;
+  storeOpen?: boolean;
+  productsRedacted?: boolean;
+  settings?: StoreSettings | null;
+  integrations?: IntegrationsConfig | null;
+  products?: ClubProduct[];
+  accessPasswords?: EarlyAccessPassword[];
+  error?: string;
+}
+
+export async function fetchPublicClubState(): Promise<{
+  ok: boolean;
+  data: PublicClubStateResponse;
+}> {
+  return apiFetch<PublicClubStateResponse>('/api/club/state', { method: 'GET' }, 'auto');
+}
+
+export async function syncClubStateToBackend(state: {
+  settings?: StoreSettings;
+  integrations?: IntegrationsConfig;
+  products?: ClubProduct[];
+  accessPasswords?: EarlyAccessPassword[];
+  subscribers?: EarlyAccessSubscriber[];
+  orders?: ClubOrder[];
+}): Promise<{ ok: boolean; data: { ok: boolean; message?: string; syncedProductsCount?: number; error?: string } }> {
+  return apiFetch('/api/club/admin/sync-state', {
+    method: 'POST',
+    body: JSON.stringify(state),
+  }, 'auto');
+}
+
+export async function apiSaveSettings(settings: StoreSettings): Promise<{
+  ok: boolean;
+  data: { ok?: boolean; settings?: StoreSettings; error?: string };
+}> {
+  return apiFetch('/api/club/admin/settings', {
+    method: 'PUT',
+    body: JSON.stringify({ settings }),
+  }, 'auto');
+}
+
+export async function apiSaveIntegrationsConfig(integrations: IntegrationsConfig): Promise<{
+  ok: boolean;
+  data: { ok?: boolean; error?: string };
+}> {
+  return apiFetch('/api/club/admin/integrations', {
+    method: 'PUT',
+    body: JSON.stringify({ integrations }),
+  }, 'auto');
+}
+
+export async function apiSaveProducts(products: ClubProduct[]): Promise<{
+  ok: boolean;
+  data: { ok: boolean; savedCount?: number; error?: string };
+}> {
+  return apiFetch('/api/club/admin/products', {
+    method: 'PUT',
+    body: JSON.stringify({ products }),
+  }, 'auto');
+}
+
+export async function apiUpsertSingleProduct(product: ClubProduct): Promise<{
+  ok: boolean;
+  data: { ok: boolean; savedCount?: number; error?: string };
+}> {
+  return apiFetch('/api/club/admin/products', {
+    method: 'POST',
+    body: JSON.stringify({ product }),
+  }, 'auto');
+}
+
+export async function apiDeleteProduct(id: string): Promise<{
+  ok: boolean;
+  status: number;
+  data: { ok: boolean; deletedId?: string; error?: string };
+}> {
+  return apiFetch(`/api/club/admin/products/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+  }, 'auto');
+}
+
+export async function apiPlaceOrder(order: ClubOrder): Promise<{
+  ok: boolean;
+  status: number;
+  data: { ok: boolean; id?: string; orderNumber?: string; order?: ClubOrder | null; error?: string };
+}> {
+  return apiFetch('/api/club/orders', {
+    method: 'POST',
+    body: JSON.stringify(order),
+  }, 'auto');
+}
+
+export async function apiFetchOrders(): Promise<{
+  ok: boolean;
+  data: { orders?: ClubOrder[]; error?: string };
+}> {
+  return apiFetch('/api/club/admin/orders', { method: 'GET' }, 'auto');
+}
+
+export async function apiUpdateOrderStatus(
+  id: string,
+  status: ClubOrder['status']
+): Promise<{
+  ok: boolean;
+  data: { ok?: boolean; order?: ClubOrder | null; error?: string };
+}> {
+  return apiFetch(`/api/club/admin/orders/${encodeURIComponent(id)}`, {
+    method: 'PATCH',
+    body: JSON.stringify({ status }),
+  }, 'auto');
+}
+
+export async function apiRegisterSubscriber(subscriber: {
+  id?: string;
+  contact: string;
+  type?: 'email' | 'phone';
+  countryCode?: string;
+  countryName?: string;
+  dialCode?: string;
+}): Promise<{ ok: boolean; data: { ok: boolean; error?: string } }> {
+  return apiFetch('/api/club/early-access/register', {
+    method: 'POST',
+    body: JSON.stringify(subscriber),
+  }, 'auto');
+}
+
+export async function apiFetchSubscribers(): Promise<{
+  ok: boolean;
+  data: { subscribers?: EarlyAccessSubscriber[]; error?: string };
+}> {
+  return apiFetch('/api/club/admin/subscribers', { method: 'GET' }, 'auto');
+}
+
+export async function apiUpdateSubscriberStatus(
+  id: string,
+  patch: Partial<Pick<EarlyAccessSubscriber, 'status' | 'codeSent' | 'sentCode' | 'emailStatus' | 'resendMessage'>>
+): Promise<{ ok: boolean; data: { ok?: boolean; id?: string; error?: string } }> {
+  return apiFetch(`/api/club/admin/subscribers/${encodeURIComponent(id)}`, {
+    method: 'PATCH',
+    body: JSON.stringify(patch),
+  }, 'auto');
+}
+
+export async function apiDeleteSubscriber(id: string): Promise<{
+  ok: boolean;
+  data: { ok?: boolean; deletedId?: string; error?: string };
+}> {
+  return apiFetch(`/api/club/admin/subscribers/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+  }, 'auto');
+}

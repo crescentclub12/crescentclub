@@ -1,0 +1,18 @@
+{
+  "name": "CRESCENT CLUB®",
+  "short_name": "CRESCENT",
+  "description": "CRESCENT CLUB® — NOT MADE TO BLEND. Limited luxury dark-mode streetwear drops.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#000000",
+  "theme_color": "#000000",
+  "orientation": "portrait-primary",
+  "icons": [
+    {
+      "src": "/assets/aistudio/WhatsApp_Image_2026-08-31_at_21.12.51-removebg-preview_03f64547.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}

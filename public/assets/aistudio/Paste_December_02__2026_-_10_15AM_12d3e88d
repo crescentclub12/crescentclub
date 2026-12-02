@@ -1,0 +1,865 @@
+# CRESCENT CLUB® — COMPLETE PROJECT AUDIT, BUG FIX & PRODUCTION-READINESS MASTER PROMPT
+
+You are working on my existing **CRESCENT CLUB® streetwear e-commerce website**.
+
+Your job is to inspect the entire existing project, identify all current problems, fix them properly, and make the website reliable and production-ready.
+
+**IMPORTANT: Do not create a new website from scratch. Do not replace the design with a generic template. Work on my existing project, preserve its identity, and repair the existing architecture.**
+
+I am not an experienced developer. I need you to handle the technical implementation, not just explain what I should do.
+
+---
+
+# 1. PROJECT IDENTITY AND DESIGN
+
+Brand: CRESCENT CLUB®
+
+Website: My existing CRESCENT CLUB® online streetwear store.
+
+Visual identity:
+- Minimalist black-and-white brand identity.
+- Premium underground streetwear aesthetic.
+- Camouflage textures and patterns.
+- Clean typography.
+- Strong product photography.
+- Professional, modern fashion-store experience.
+- Smooth transitions and subtle animations.
+- Responsive desktop and mobile layouts.
+
+The camouflage background is part of the website's visual identity.
+
+## Product presentation — IMPORTANT
+
+There is a current design problem: products look like posters or advertisements placed inside boxes/cards.
+
+I DO NOT WANT THIS.
+
+I want the products displayed like a premium fashion brand:
+- Show the actual product image.
+- Show the product name.
+- Show the price.
+- Do not place products inside visible rectangular poster-style cards.
+- Remove unnecessary borders, backgrounds, shadows, and decorative containers around product images.
+- Do not make the products look like old-fashioned e-commerce product tiles.
+- Let the product images sit naturally against the website's camouflage background.
+- Keep spacing clean and consistent.
+- Product images must remain properly cropped and proportioned.
+- Clicking a product should open its product details page or modal.
+- Do not display product details at the bottom of the homepage.
+- Keep the product name and price readable without making the layout look crowded.
+
+The product presentation must feel like a high-end streetwear editorial, not a collection of advertisements.
+
+---
+
+# 2. 3D BOUTIQUE INTRODUCTION
+
+I want to keep the 3D boutique experience, but it must only serve as an introduction on the homepage.
+
+The 3D boutique should:
+- Use CRESCENT CLUB® branding and logos.
+- Have camouflage walls and brand-inspired architectural details.
+- Look realistic, premium, and immersive.
+- Have clean lighting and smooth camera movement.
+- Work on mobile and desktop.
+- Avoid excessive effects that make the website slow.
+
+The 3D boutique is an introduction, not the main shopping interface.
+
+Create a clear transition from the 3D boutique introduction to the main launch/store page.
+
+Visitors must be able to enter the store without getting stuck in the 3D introduction.
+
+---
+
+# 3. EXISTING TECHNICAL ARCHITECTURE
+
+The project currently uses or is configured to use:
+
+- Frontend: Existing Google AI Studio-generated application.
+- Hosting/deployment: Cloudflare.
+- Backend: Cloudflare Pages Functions.
+- API handler: `functions/api/[[path]].ts`.
+- Database: Cloudflare D1.
+- Image storage: Cloudflare R2.
+- Email provider: Resend.
+- Payment provider: NardoPay.
+- Repository: Existing GitHub repository.
+- Deployment: Existing Cloudflare project.
+
+Do not assume that the backend runs inside Google AI Studio. Inspect the repository and confirm where the frontend, API, database connections, and deployment configuration actually run.
+
+Preserve the existing architecture unless a specific technical issue requires a change.
+
+---
+
+# 4. CLOUDFlARE DEPLOYMENT PROBLEMS
+
+We have encountered several deployment problems.
+
+## A. Invalid database UUID
+
+We previously received:
+
+`Error 8000022: Invalid database UUID (crescent-club-db-id). Check your database UUID and try again.`
+
+The actual existing D1 database UUID was found in `wrangler.toml`:
+
+`ccb2a3ea-aff3-4ba1-ae1d-8c573b9...`
+
+Inspect the actual repository configuration and use the complete real UUID already configured there.
+
+Requirements:
+- Remove any remaining placeholder UUID values.
+- Do not invent a new database UUID.
+- Do not create a duplicate database unnecessarily.
+- Confirm the D1 database name and ID match the actual Cloudflare database.
+- Confirm the binding name is `DB`.
+- Confirm the configuration is consistent across deployment files.
+
+## B. Cloudflare Pages and Workers deployment confusion
+
+We encountered failed Workers Builds and deployment configuration issues.
+
+Inspect:
+- `wrangler.toml` or `wrangler.jsonc`.
+- Cloudflare Pages configuration.
+- GitHub build configuration.
+- Build commands.
+- Build output directory.
+- Functions directory.
+- Framework settings.
+- Environment bindings.
+
+Determine whether this repository is intended to deploy as Cloudflare Pages or a Cloudflare Worker.
+
+Do not mix incompatible Pages and Workers deployment configurations.
+
+Use one correct deployment method consistently.
+
+If the project is Cloudflare Pages:
+- Ensure the Pages Functions directory is recognized.
+- Ensure the correct frontend build output directory is configured.
+- Ensure the correct build command is used.
+- Ensure the API functions are deployed with the Pages project.
+
+Do not change a working deployment method without explaining why.
+
+## C. Build verification
+
+Before declaring deployment ready:
+- Run the available build command.
+- Run TypeScript checks if configured.
+- Fix errors caused by the changes.
+- Check imports and file paths.
+- Check environment configuration.
+- Check API routes.
+- Check for missing files.
+- Check that the frontend can communicate with the backend.
+
+Never claim a deployment succeeded if you have not actually deployed it.
+
+---
+
+# 5. CLOUDFLARE D1 DATABASE
+
+The database must reliably store:
+
+- Products.
+- Product inventory.
+- Store settings.
+- Orders.
+- Payment statuses.
+- Subscribers.
+- Early-access passwords.
+- Delivery schedules.
+- Test orders.
+
+Requirements:
+
+1. Inspect the existing database schema.
+2. Check every query against the real schema.
+3. Do not silently ignore database errors.
+4. Do not use a global initialization flag that can cause other Cloudflare isolates to skip database initialization.
+5. Use safe `CREATE TABLE IF NOT EXISTS` initialization where appropriate.
+6. Add proper migrations for existing databases when columns need to be added or changed.
+7. Do not assume that creating an existing table automatically updates its columns.
+8. Return useful error messages when the database is unavailable.
+9. Never pretend an order or product was saved if the database operation failed.
+
+The backend must use the existing D1 binding:
+
+`DB`
+
+---
+
+# 6. CLOUDFLARE R2 IMAGE STORAGE
+
+The existing image storage configuration should use:
+
+- Bucket name: `crescent-club-images`
+- R2 binding name: `IMAGES_BUCKET`
+
+The backend image upload endpoint must remain compatible with:
+
+`/api/club/admin/upload`
+
+Public image URLs must use the existing API pattern:
+
+`/api/uploads/FILENAME`
+
+Requirements:
+- Admin and owner authentication must be required for uploads.
+- Validate image file types.
+- Apply reasonable file-size limits.
+- Generate safe unique filenames.
+- Do not expose private storage credentials.
+- Ensure uploaded images can be retrieved publicly through the intended API.
+- Ensure product images remain available after refresh and deployment.
+- Ensure the frontend stores the correct permanent image URL, not a temporary local preview URL.
+
+Do not change the R2 binding name unless every affected file is updated consistently.
+
+---
+
+# 7. ADMIN AND OWNER DASHBOARD
+
+I need reliable private access to manage the website.
+
+The admin dashboard must allow me to:
+- Add products.
+- Edit products.
+- Delete products.
+- Upload product images.
+- Change product prices.
+- Update product descriptions.
+- Manage product sizes.
+- Manage product stock.
+- View orders.
+- Update order statuses.
+- Review payment statuses.
+- Manage early access.
+- Manage access passwords.
+- Manage delivery schedules.
+- Check integrations.
+- Manage store settings.
+- Lock or unlock the website.
+
+The owner account must have the appropriate owner permissions.
+
+Security requirements:
+- Never allow anyone to become admin or owner simply because an environment password is missing.
+- Require configured admin and owner passwords.
+- Require a stable `SESSION_SECRET` of at least 32 characters.
+- Do not generate a different random session secret every time a Cloudflare isolate starts.
+- Verify session tokens securely.
+- Use secure cookies.
+- Protect sensitive routes.
+- Prevent unauthorized product modifications.
+- Prevent unauthorized order modifications.
+- Protect the admin image-upload route.
+- Protect email-sending routes.
+- Do not expose secrets to frontend JavaScript.
+
+Use the existing admin and owner login interface where possible.
+
+Do not break my existing access or dashboard layout.
+
+---
+
+# 8. PRODUCT MANAGEMENT AND STOCK
+
+Products must be saved in D1 and remain available after:
+- Refreshing the website.
+- Logging out.
+- Logging back in.
+- Deploying a new version.
+- Opening the website from another device.
+
+Product fields should support:
+- Product ID.
+- Product name.
+- Price.
+- Description.
+- Main image.
+- Image gallery.
+- Available sizes.
+- Stock quantity.
+- Product status.
+- Creation date.
+- Update date.
+
+Requirements:
+- Validate product information on the server.
+- Parse gallery and sizes data safely.
+- Use the first gallery image as a fallback when the main image is missing.
+- Avoid duplicate product creation.
+- Ensure deleting or editing a product updates the storefront.
+- Ensure product changes are not only stored in browser local storage.
+
+---
+
+# 9. STORE LOCK AND EARLY ACCESS
+
+This is one of our most important existing problems.
+
+The admin dashboard has an early-access lock setting.
+
+**The current problem: when I activate the early-access lock and save it from the admin dashboard, the public website sometimes remains accessible.**
+
+Fix this completely.
+
+Expected behavior:
+
+When the owner activates early access:
+- The public store must immediately become locked.
+- Visitors must not be able to bypass the lock by refreshing.
+- Visitors must not be able to bypass the lock by opening a direct product URL.
+- Visitors must not be able to access protected API data.
+- The lock must remain active across devices and browsers.
+- The lock must remain active after a new deployment.
+- The setting must be stored in D1.
+- The frontend must retrieve the real backend state.
+
+When the owner disables early access:
+- The public store must become accessible again.
+- Normal shopping must work.
+- Admin and owner access must remain available.
+
+Do not rely only on frontend hiding or local storage.
+
+The backend must enforce the access rules.
+
+## Early-access password system
+
+Keep the existing **Request Early Access Password** feature.
+
+Visitors should be able to:
+1. Submit their email address.
+2. Request early access.
+3. Receive the password through the configured email system when the owner enables distribution.
+4. Enter the password.
+5. Access the store if the password is valid.
+
+Requirements:
+- Store subscriber information securely.
+- Validate email addresses.
+- Prevent duplicate registrations.
+- Protect password verification.
+- Do not expose passwords in public API responses.
+- Do not allow expired or revoked codes.
+- Provide clear success and error messages.
+
+Keep the Request Early Access Password flow.
+
+Do not bring back the separate Stay Updated subscription section that I previously wanted removed.
+
+The early-access request flow is the one I want to keep.
+
+---
+
+# 10. LAUNCH COUNTDOWN
+
+The website has a planned launch date:
+
+**May 12, 2027.**
+
+Keep the countdown connected to the correct launch date.
+
+Requirements:
+- Use the correct timezone handling.
+- Display days, hours, minutes, and seconds.
+- Update automatically.
+- Work on desktop and mobile.
+- Do not reset the countdown after refreshing.
+- Make sure the countdown is consistent for all visitors.
+
+The launch date must be editable through the appropriate admin setting if that functionality already exists.
+
+---
+
+# 11. ORDERS AND PAYMENT SECURITY
+
+The order system must be reliable.
+
+The current backend must not trust the frontend to tell it:
+- The final order total.
+- Whether payment is completed.
+- Whether payment has been verified.
+- Whether an order should be marked as paid.
+
+The backend must calculate prices using the actual product records stored in D1.
+
+Requirements:
+- Validate product IDs.
+- Validate quantities.
+- Check that products exist.
+- Calculate the subtotal on the server.
+- Reject invalid or unavailable products.
+- Use zero additional shipping charges because delivery cost is intended to be included in product prices.
+- Do not trust a client-supplied payment status.
+- Save new orders as pending payment verification.
+- Do not reduce inventory merely because an order was submitted.
+- Reduce stock only after successful payment verification.
+- Prevent duplicate inventory reduction.
+- Prevent duplicate payment processing.
+- Save payment references and verification timestamps.
+- Preserve order history.
+
+If a database operation fails, return an error instead of pretending the order was created.
+
+---
+
+# 12. NARDOPAY PAYMENT INTEGRATION
+
+The current payment provider is NardoPay.
+
+We previously moved away from PayTabs because of compatibility and fee concerns.
+
+Keep the existing NardoPay integration and inspect the actual API implementation before changing it.
+
+Expected checkout flow:
+
+1. Customer selects a product.
+2. Customer selects size and quantity.
+3. Customer enters delivery information.
+4. Backend validates the order.
+5. Backend calculates the amount.
+6. Backend creates a pending order.
+7. Backend requests a NardoPay checkout session.
+8. Customer is redirected to the payment page.
+9. Payment result is verified securely.
+10. Order status is updated only after genuine verification.
+11. Stock is updated only once.
+12. Customer receives the appropriate confirmation.
+
+Requirements:
+- Keep NardoPay API keys server-side.
+- Never expose payment secrets to the browser.
+- Validate payment amounts.
+- Use HTTPS checkout URLs.
+- Verify payment using the actual provider-supported verification method.
+- Do not accept a frontend success message as proof of payment.
+- Save provider transaction references.
+- Handle cancelled payments.
+- Handle failed payments.
+- Handle pending payments.
+- Handle repeated callbacks safely.
+
+## Important distinction
+
+An admin manually approving an order is not the same as NardoPay automatically confirming payment.
+
+If the existing `/api/club/nardo/verify` route is a manual staff approval route, label it clearly as manual approval.
+
+Do not describe manual approval as automatic provider verification.
+
+If NardoPay supports signed webhooks or server-to-server verification, implement the official method using its real documentation and actual supported request format.
+
+Do not invent NardoPay endpoints, signatures, or response fields.
+
+If the provider documentation or credentials are unavailable, explain exactly what is missing rather than pretending automatic verification works.
+
+---
+
+# 13. SHIPPING AND CUSTOMER FEES
+
+My intention is to offer free shipping to customers.
+
+Delivery cost should already be included in the product price.
+
+The checkout should therefore show:
+- Product subtotal.
+- Shipping: FREE.
+- Final total.
+
+We previously encountered a problem where NardoPay displayed additional fees on its payment page.
+
+Investigate whether those fees are:
+- NardoPay processing fees.
+- Merchant-side fees.
+- Customer-paid transaction fees.
+- Currency conversion fees.
+- Another provider charge.
+
+Do not invent a way to bypass legitimate payment-provider charges.
+
+If NardoPay offers a supported merchant-paid fee configuration, explain and implement it where possible.
+
+The customer should not see an unexpected shipping charge added by our own website.
+
+Never show a misleading total before payment.
+
+---
+
+# 14. RESEND EMAIL SYSTEM
+
+The project uses Resend for emails.
+
+Expected uses:
+- Early-access password delivery.
+- Order confirmation.
+- Payment confirmation.
+- Relevant administrative notifications.
+
+Requirements:
+- Keep the API key on the backend.
+- Use the configured sender email.
+- Validate recipients.
+- Handle provider errors.
+- Do not expose email API keys.
+- Require admin/owner authentication for administrative email-sending routes.
+- Do not leave an unrestricted public email-sending endpoint.
+- Make sure the frontend sends authenticated requests where required.
+
+The backend should support:
+- `RESEND_API_KEY`
+- `RESEND_FROM_EMAIL`
+
+Do not claim an email was delivered if Resend returned an error.
+
+---
+
+# 15. DELIVERY SCHEDULES AND AUTOMATIC EMAILS
+
+The existing project has delivery schedule endpoints.
+
+Inspect them and preserve their functionality.
+
+However, understand this important technical limitation:
+
+Cloudflare Pages Functions do not automatically run scheduled jobs just because a schedule is stored in D1.
+
+If I want early-access emails to be sent automatically at a specific date and time, implement a suitable scheduled Cloudflare Worker with a Cron Trigger, or another real scheduler.
+
+Do not pretend that saving a delivery schedule automatically sends emails.
+
+The scheduler must:
+- Read pending scheduled jobs.
+- Check the scheduled time.
+- Send the appropriate email.
+- Mark successful jobs as sent.
+- Record failures.
+- Avoid duplicate email delivery.
+- Handle retries safely.
+
+If this requires a separate Worker, explain the additional Cloudflare setup.
+
+---
+
+# 16. ADMIN INTEGRATIONS STATUS
+
+The admin integrations page must accurately report whether services are configured.
+
+It should check the existence of:
+- D1 database binding.
+- R2 bucket binding.
+- Resend API key.
+- NardoPay API key.
+- NardoPay checkout URL configuration.
+- Required session and authentication configuration.
+
+Preserve frontend compatibility for fields such as:
+- `hasResendKey`
+- `resendConfigured`
+- `hasD1`
+- `hasR2`
+- `hasNardoKey`
+- `nardoConfigured`
+- `hasNardoCheckoutUrlEnv`
+
+Never return secret values.
+
+Only return safe configuration statuses.
+
+---
+
+# 17. API ROUTES — PRESERVE COMPATIBILITY
+
+Inspect the existing frontend API calls and preserve the existing route paths unless there is a good technical reason to change them.
+
+Important existing routes include:
+
+- `/api/club/state`
+- `/api/club/admin/sync-state`
+- `/api/club/admin/products`
+- `/api/club/admin/upload`
+- `/api/uploads/:filename`
+- `/api/club/orders`
+- `/api/club/admin/orders`
+- `/api/club/admin/status`
+- `/api/club/admin/claim`
+- `/api/club/admin/login`
+- `/api/club/admin/logout`
+- `/api/club/owner/status`
+- `/api/club/owner/claim`
+- `/api/club/owner/login`
+- `/api/club/owner/logout`
+- `/api/club/early-access/status`
+- `/api/club/early-access/verify`
+- `/api/club/early-access/lock`
+- `/api/club/early-access/passwords`
+- `/api/club/schedule`
+- `/api/club/test-orders`
+- `/api/club/admin/integrations`
+- `/api/club/resend/send`
+- `/api/club/nardo/checkout`
+- `/api/club/nardo/verify`
+- `/api/club/health`
+
+Do not remove functionality simply because a route is inconvenient.
+
+If a route is obsolete, check the frontend before removing it.
+
+Make sure the frontend and backend use matching request and response formats.
+
+---
+
+# 18. API SECURITY AND REQUEST VALIDATION
+
+The backend must:
+- Validate request bodies.
+- Validate IDs and quantities.
+- Reject malformed JSON.
+- Handle missing environment variables.
+- Handle missing database bindings.
+- Handle missing R2 bindings.
+- Use appropriate HTTP status codes.
+- Prevent unauthorized administrative actions.
+- Protect against unsafe cross-origin requests.
+- Avoid exposing stack traces and secrets.
+- Avoid leaking customer information.
+- Avoid public access to private administrative endpoints.
+
+Preserve the existing mutation-header protection:
+
+`X-Requested-With: crescent-client`
+
+Make sure the frontend API helper sends this header on POST, PUT, PATCH, and DELETE requests when required.
+
+Ensure authenticated cookie-based requests work correctly.
+
+Handle malformed cookie encoding without crashing the entire request.
+
+---
+
+# 19. FRONTEND AND BACKEND CONSISTENCY
+
+A major goal is to eliminate situations where the frontend shows one thing while the backend stores something different.
+
+Inspect all frontend API functions and compare them with the backend.
+
+Check:
+- Product creation.
+- Product editing.
+- Product deletion.
+- Image uploads.
+- Store lock settings.
+- Early-access settings.
+- Login and logout.
+- Order creation.
+- Payment checkout.
+- Order status changes.
+- Email requests.
+- Integration status.
+
+Fix mismatched field names and request formats.
+
+Do not create fake frontend success states.
+
+If the backend fails, the frontend must display a useful error.
+
+After successful operations, refresh the relevant backend data.
+
+Do not rely on browser local storage as the main source of truth for products, orders, or store access settings.
+
+---
+
+# 20. RESPONSIVE DESIGN AND PERFORMANCE
+
+The entire website must work on:
+- Desktop.
+- Laptop.
+- Tablet.
+- Mobile.
+
+Requirements:
+- Responsive navigation.
+- Proper image sizing.
+- No horizontal overflow.
+- No broken product layouts.
+- No overlapping buttons.
+- Smooth transitions.
+- Reasonable loading times.
+- Optimized images.
+- No unnecessary heavy 3D effects on mobile.
+- Clear loading and error states.
+
+Keep the premium CRESCENT CLUB® visual identity.
+
+Do not redesign unrelated sections unnecessarily.
+
+---
+
+# 21. REQUIRED TESTING
+
+After implementing the fixes, test the following.
+
+## Deployment
+- Project builds successfully.
+- Correct deployment target is used.
+- Cloudflare configuration is consistent.
+- D1 UUID is valid.
+- Functions are deployed.
+
+## Database
+- Health endpoint works.
+- Database tables exist.
+- Products can be saved.
+- Products remain after refresh.
+- Orders can be saved.
+- Database failures are reported correctly.
+
+## Admin
+- Admin login works.
+- Owner login works.
+- Invalid passwords are rejected.
+- Missing passwords do not allow public account claiming.
+- Unauthorized users cannot modify products.
+- Image uploads require authentication.
+
+## Store lock
+- Activating the lock actually locks the public store.
+- Refreshing does not bypass it.
+- Direct product URLs respect it.
+- Disabling the lock restores access.
+
+## Products
+- Product images display correctly.
+- Product names display correctly.
+- Product prices display correctly.
+- Products are not inside poster-style cards.
+- Editing works.
+- Deleting works.
+- Inventory is correct.
+
+## Orders and payments
+- Invalid products are rejected.
+- Invalid quantities are rejected.
+- Backend calculates the order total.
+- New orders remain pending until verified.
+- Stock is not reduced before payment verification.
+- Verified orders update inventory only once.
+- Payment failures do not mark orders as paid.
+- Duplicate callbacks do not duplicate stock changes.
+
+## Emails
+- Resend configuration is detected.
+- Unauthorized users cannot send administrative emails.
+- Email failures are reported.
+- Scheduled email delivery is not falsely presented as automatic without a scheduler.
+
+## Mobile
+- Navigation works.
+- Products display properly.
+- Checkout works.
+- The 3D introduction does not block access to the store.
+
+---
+
+# 22. HOW YOU MUST WORK
+
+Follow this process.
+
+**STEP 1 — INSPECT**
+
+Read the existing repository and understand the complete project before editing.
+
+Identify:
+- Frontend entry points.
+- API handler.
+- Database schema.
+- Cloudflare configuration.
+- Environment variable names.
+- Existing product and order types.
+- Existing authentication implementation.
+- Existing payment implementation.
+- Existing early-access implementation.
+
+**STEP 2 — REPORT THE PROBLEMS**
+
+Give me a concise list of the actual problems you found.
+
+Separate:
+- Confirmed bugs.
+- Security problems.
+- Configuration problems.
+- Missing functionality.
+- Features that already work.
+
+Do not invent problems.
+
+**STEP 3 — IMPLEMENT**
+
+Fix the problems directly in the existing project.
+
+Do not only give me instructions.
+
+Do not leave placeholder code.
+
+Do not invent API credentials.
+
+Do not invent payment-provider documentation.
+
+Do not remove existing working functionality.
+
+**STEP 4 — VERIFY**
+
+Run available checks and tests.
+
+Check the frontend and backend together.
+
+Fix errors introduced by your changes.
+
+**STEP 5 — REPORT**
+
+At the end, tell me:
+
+1. Which files were changed.
+2. What problems were fixed.
+3. What features were preserved.
+4. What tests passed.
+5. What tests failed.
+6. What Cloudflare configuration I still need to complete manually.
+7. Whether the project is actually ready to deploy.
+
+If you cannot access or modify a particular file, tell me exactly which file and what information you need.
+
+---
+
+# 23. FINAL PRIORITIES
+
+Work in this order:
+
+1. Fix deployment and Cloudflare configuration.
+2. Fix D1 database connectivity and schema compatibility.
+3. Fix authentication and security.
+4. Fix the early-access lock so it actually works.
+5. Fix product persistence and image uploads.
+6. Fix order creation and stock handling.
+7. Fix NardoPay payment verification.
+8. Fix Resend email security and delivery.
+9. Fix the admin dashboard and integrations.
+10. Fix the storefront product presentation.
+11. Keep the 3D boutique as a homepage introduction.
+12. Test the complete website.
+
+**FINAL INSTRUCTION:**
+
+I want a working CRESCENT CLUB® store, not just a visually attractive demo.
+
+The backend, database, authentication, products, orders, payments, early-access system, and admin dashboard must work together.
+
+Preserve the existing black-and-white CRESCENT CLUB® identity, camouflage background, product photography, and 3D boutique introduction.
+
+Make changes carefully, avoid unnecessary redesigns, and never claim something works unless you have verified it.

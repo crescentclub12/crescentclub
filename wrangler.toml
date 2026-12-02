@@ -1,0 +1,17 @@
+name = "crescent-club"
+pages_build_output_dir = "./dist"
+compatibility_date = "2024-01-01"
+compatibility_flags = ["nodejs_compat"]
+
+# Cloudflare D1 Database Binding
+[[d1_databases]]
+binding = "DB"
+database_name = "crescentclub-db"
+database_id = "ccb2a3ea-aff3-4ba1-ae1d-8c573b9c9644"
+migrations_dir = "d1/migrations"
+
+# Cloudflare R2 Storage Bucket Binding for Product Images
+[[r2_buckets]]
+binding = "IMAGES_BUCKET"
+bucket_name = "crescent-club-images"
+

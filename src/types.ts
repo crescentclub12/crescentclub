@@ -1,0 +1,264 @@
+import type {
+  DiscountShowcaseConfig,
+  FooterFeatureConfig,
+} from './config/storefrontConfig.ts';
+
+export type SizeOption = 'S' | 'M' | 'L' | 'XL' | 'XXL';
+
+export interface ClubProduct {
+  id: string;
+  title: string;
+  category: string;
+  description: string;
+  imageUrl: string;
+  backImageUrl?: string;
+  gallery: string[];
+  price: number;
+  onSale: boolean;
+  oldPrice: number;
+  salePrice: number;
+  sizes: SizeOption[];
+  stock: number; // 0 = Sold out
+  featured: boolean;
+  createdAt: string;
+}
+
+export interface EarlyAccessPassword {
+  id: string;
+  code: string;
+  label: string;
+  active: boolean;
+  expiresAt?: string;
+  createdAt: string;
+  usageCount: number;
+}
+
+export interface StoreSettings {
+  brandName: string;
+  brandLogoUrl: string;
+  brandTagline: string;
+  announcementText: string;
+  announcementEnabled?: boolean;
+  announcementSpeedSeconds?: number;
+  discountShowcase?: DiscountShowcaseConfig;
+  footerConfig?: FooterFeatureConfig;
+  storeOpen: boolean;
+  closedMessage: string;
+  ownerEmail: string;
+  supportEmail: string;
+  currency: string;
+  shippingFee: number;
+  shippingRatesByCountry?: Record<string, number>;
+  freeShippingEnabled: boolean;
+  freeShippingThreshold: number;
+  lockStorefront: boolean;
+  earlyAccessCode: string; // legacy synced active primary passcode
+  showEarlyAccessForm: boolean;
+  showBoutiqueIntro: boolean;
+  show3DHomeLogo: boolean;
+  animate3DHomeLogo: boolean;
+  homeLogoRotationSpeed: 'slow' | 'normal' | 'editorial';
+  showCamoBackground: boolean;
+  camoIntensity: number; // 0.3 to 1.0
+  showCountdown: boolean;
+  countdownTargetIso: string;
+  countdownTimezone: string;
+}
+
+export interface IntegrationsConfig {
+  whatsappNumber: string;
+  nardoPayUrl: string;
+  resendFromEmail: string;
+  resendSubject: string;
+  resendTemplate: string;
+}
+
+export interface EarlyAccessSubscriber {
+  id: string;
+  contact: string; // email or E.164 phone
+  type: 'email' | 'phone';
+  countryCode?: string;
+  countryName?: string;
+  dialCode?: string;
+  status: 'pending' | 'approved' | 'rejected';
+  createdAt: string;
+  codeSent: boolean;
+  sentCode?: string;
+  lastSentAt?: string;
+  emailStatus?: 'not_sent' | 'sent' | 'failed';
+  resendMessage?: string;
+}
+
+export interface ClubOrderItem {
+  productId: string;
+  title: string;
+  imageUrl: string;
+  size: SizeOption;
+  quantity: number;
+  unitPrice: number;
+}
+
+export interface ClubOrder {
+  id: string;
+  orderNumber: string;
+  customerName: string;
+  customerEmail: string;
+  phone: string;
+  country: string;
+  countryCode: string;
+  dialCode: string;
+  city: string;
+  stateRegion: string;
+  postalCode: string;
+  address: string;
+  items: ClubOrderItem[];
+  subtotal: number;
+  shippingFee: number;
+  discountAmount: number;
+  total: number;
+  currency: string;
+  paymentMethod: 'nardo_pay' | 'whatsapp';
+  paymentStatus: 'pending_verification' | 'verified_paid' | 'whatsapp_order' | 'failed';
+  paymentVerifiedAt?: string;
+  paymentReference?: string;
+  customerReceiptStatus: 'not_sent' | 'sent' | 'failed';
+  customerReceiptError?: string;
+  ownerReceiptStatus: 'not_sent' | 'sent' | 'failed';
+  ownerReceiptError?: string;
+  status: 'pending' | 'paid' | 'confirmed' | 'shipped' | 'delivered';
+  createdAt: string;
+}
+
+export interface CartItem {
+  productId: string;
+  size: SizeOption;
+  quantity: number;
+}
+
+export type DeliveryScheduleStatus =
+  | 'scheduled'
+  | 'sending'
+  | 'completed'
+  | 'partially_failed'
+  | 'cancelled';
+
+export interface ScheduledRecipientResult {
+  subscriberId: string;
+  email: string;
+  status: 'pending' | 'sent' | 'failed';
+  sentAt?: string;
+  messageId?: string;
+  error?: string;
+}
+
+export interface EarlyAccessDeliverySchedule {
+  id: string;
+  launchName: string;
+  passcode: string;
+  scheduledDate: string; // YYYY-MM-DD
+  scheduledTime: string; // HH:mm
+  timezone: string;
+  scheduledAtIso: string; // UTC ISO timestamp
+  enabled: boolean;
+  targetMode: 'all_approved' | 'selected';
+  selectedSubscriberIds: string[];
+  emailSubject: string;
+  emailMessage: string;
+  fromEmail: string;
+  brandName: string;
+  brandTagline: string;
+  status: DeliveryScheduleStatus;
+  selectedCount: number;
+  sentCount: number;
+  failedCount: number;
+  recipients: ScheduledRecipientResult[];
+  createdAt: string;
+  updatedAt: string;
+  lastRunAt?: string;
+  lastError?: string;
+}
+
+export interface SchedulerStateResponse {
+  globalEnabled: boolean;
+  resendConfigured: boolean;
+  workerIntervalSeconds: number;
+  schedules: EarlyAccessDeliverySchedule[];
+}
+
+export type OwnerNotificationType =
+  | 'order_new'
+  | 'payment_verified'
+  | 'payment_failed'
+  | 'early_access_request'
+  | 'early_access_approved'
+  | 'schedule_completed'
+  | 'email_failed'
+  | 'low_stock'
+  | 'store_status'
+  | 'system_error';
+
+export type OwnerSectionTarget =
+  | 'overview'
+  | 'notifications'
+  | 'orders'
+  | 'early_access'
+  | 'settings';
+
+export interface OwnerNotification {
+  id: string;
+  type: OwnerNotificationType;
+  title: string;
+  description: string;
+  createdAt: string;
+  read: boolean;
+  isTest: boolean;
+  orderId?: string;
+  orderNumber?: string;
+  customerLabel?: string;
+  targetSection: OwnerSectionTarget;
+  testOrderSnapshot?: ClubOrder;
+}
+
+export interface OwnerNotificationPreferences {
+  newOrderSoundEnabled: boolean;
+  otherSoundsEnabled: boolean;
+  volume: number; // 0 to 1
+  browserNotificationsEnabled: boolean;
+  alerts: {
+    newOrder: boolean;
+    payment: boolean;
+    earlyAccess: boolean;
+    lowStock: boolean;
+    emailFailure: boolean;
+  };
+}
+
+export interface TestOrderRecord extends ClubOrder {
+  isTest: true;
+}
+
+export type SystemTestOutcome = 'PASS' | 'FAIL' | 'NEEDS_CONFIGURATION' | 'NOT_TESTED';
+
+export interface SystemTestItemResult {
+  id: string;
+  module: 'early_access' | 'orders_payments' | 'email' | 'website' | 'owner_app';
+  name: string;
+  status: SystemTestOutcome;
+  details: string;
+  fixSectionLabel?: string;
+  fixTab?: 'settings' | 'early_access' | 'products' | 'orders' | 'integrations' | 'health';
+  fixRoute?: string;
+  lastRunAt?: string;
+}
+
+export interface ClubState {
+  settings: StoreSettings;
+  integrations: IntegrationsConfig;
+  accessPasswords: EarlyAccessPassword[];
+  products: ClubProduct[];
+  subscribers: EarlyAccessSubscriber[];
+  orders: ClubOrder[];
+  cart: CartItem[];
+}
+
+

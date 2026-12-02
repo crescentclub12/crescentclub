@@ -1,0 +1,1849 @@
+import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import type {
+  CartItem,
+  ClubOrder,
+  ClubProduct,
+  ClubState,
+  EarlyAccessDeliverySchedule,
+  EarlyAccessPassword,
+  EarlyAccessSubscriber,
+  IntegrationsConfig,
+  SizeOption,
+  StoreSettings,
+} from '../types.ts';
+import {
+  apiDeleteProduct,
+  apiDeleteSubscriber,
+  apiFetchOrders,
+  apiFetchSubscribers,
+  apiPlaceOrder,
+  apiRegisterSubscriber,
+  apiSaveIntegrationsConfig,
+  apiSaveProducts,
+  apiSaveSettings,
+  apiUpdateOrderStatus,
+  apiUpdateSubscriberStatus,
+  apiUpsertSingleProduct,
+  claimAdminCredentials as apiClaimAdminCredentials,
+  claimOwnerCredentials as apiClaimOwnerCredentials,
+  emitEarlyAccessApprovedEvent,
+  emitEarlyAccessSignupEvent,
+  emitLowStockEvent,
+  emitRealOrderEvent,
+  emitStoreStatusEvent,
+  fetchAdminStatus,
+  fetchEarlyAccessStatus,
+  fetchOwnerStatus,
+  fetchPublicClubState,
+  lockEarlyAccessSession,
+  loginAdmin as apiLoginAdmin,
+  loginOwner as apiLoginOwner,
+  logoutAdmin as apiLogoutAdmin,
+  logoutOwner as apiLogoutOwner,
+  sendResendEmail,
+  setAdminToken,
+  setEarlyAccessToken,
+  setOwnerToken,
+  syncAccessPasswordsToServer,
+  syncClubStateToBackend,
+  verifyEarlyAccessCode,
+  verifyNardoPayment,
+  type AdminStatusResponse,
+  type OwnerStatusResponse,
+} from './api.ts';
+import {
+  STOREFRONT_CONFIG,
+  type FooterRegionOption,
+} from '../config/storefrontConfig.ts';
+import {
+  INITIAL_PRODUCTS,
+  createDefaultClubState,
+  generateSecurePasscode,
+  getEffectivePrice,
+  getEffectiveProductWithShowcase,
+  normalizeProductCategory,
+  renderResendTemplateHtml,
+} from './clubData.ts';
+import { getCountryByCode, validateInternationalPhone } from './countries.ts';
+import {
+  renderCustomerReceiptEmailHtml,
+  renderOwnerReceiptEmailHtml,
+} from './receiptBuilder.ts';
+
+const CART_STORAGE_KEY = 'crescent_club_cart_v1';
+const LEGACY_STORAGE_KEY = 'crescent_club_state_v1';
+const UNLOCK_SESSION_KEY = 'crescent_club_unlocked_v1';
+const TEST_MODE_SESSION_KEY = 'crescent_club_test_mode_v1';
+const CUSTOMER_ORDERS_KEY = 'crescent_customer_order_ids_v1';
+const REGION_STORAGE_KEY = 'crescent_club_region_v1';
+
+function migrateOrders(rawOrders: unknown): ClubOrder[] {
+  if (!Array.isArray(rawOrders)) return [];
+  return rawOrders.map((o: Partial<ClubOrder>) => ({
+    id: o.id || `ord-${Date.now()}`,
+    orderNumber: o.orderNumber || 'CC-000000',
+    customerName: o.customerName || '',
+    customerEmail: o.customerEmail || '',
+    phone: o.phone || '',
+    country: o.country || 'Morocco',
+    countryCode: o.countryCode || 'MA',
+    dialCode: o.dialCode || '+212',
+    city: o.city || '',
+    stateRegion: o.stateRegion || '',
+    postalCode: o.postalCode || '',
+    address: o.address || '',
+    items: Array.isArray(o.items) ? o.items : [],
+    subtotal: Number(o.subtotal) || 0,
+    shippingFee: Number(o.shippingFee) || 0,
+    discountAmount: Number(o.discountAmount) || 0,
+    total: Number(o.total) || 0,
+    currency: o.currency || 'MAD',
+    paymentMethod: o.paymentMethod === 'nardo_pay' ? 'nardo_pay' : 'whatsapp',
+    paymentStatus:
+      (o.paymentStatus as string) === 'cod_unpaid'
+        ? 'whatsapp_order'
+        : o.paymentStatus ||
+          (o.status === 'paid'
+            ? 'verified_paid'
+            : o.paymentMethod === 'whatsapp'
+            ? 'whatsapp_order'
+            : 'pending_verification'),
+    paymentVerifiedAt: o.paymentVerifiedAt,
+    paymentReference: o.paymentReference,
+    customerReceiptStatus: o.customerReceiptStatus || 'not_sent',
+    customerReceiptError: o.customerReceiptError,
+    ownerReceiptStatus: o.ownerReceiptStatus || 'not_sent',
+    ownerReceiptError: o.ownerReceiptError,
+    status: o.status || 'pending',
+    createdAt: o.createdAt || new Date().toISOString(),
+  }));
+}
+
+function migrateSubscribers(rawSubs: unknown): EarlyAccessSubscriber[] {
+  if (!Array.isArray(rawSubs)) return [];
+  return rawSubs.map((s: Partial<EarlyAccessSubscriber>) => ({
+    id: s.id || `sub-${Date.now()}`,
+    contact: s.contact || '',
+    type: s.type === 'phone' ? 'phone' : 'email',
+    countryCode: s.countryCode,
+    countryName: s.countryName,
+    dialCode: s.dialCode,
+    status: s.status || 'pending',
+    createdAt: s.createdAt || new Date().toISOString(),
+    codeSent: Boolean(s.codeSent),
+    sentCode: s.sentCode,
+    lastSentAt: s.lastSentAt,
+    emailStatus: s.emailStatus || (s.codeSent ? 'sent' : 'not_sent'),
+    resendMessage: s.resendMessage,
+  }));
+}
+
+function mergeStoreSettings(
+  fallback: StoreSettings,
+  incoming?: Partial<StoreSettings> | null
+): StoreSettings {
+  const raw = incoming || {};
+  return {
+    ...fallback,
+    ...raw,
+    announcementText: raw.announcementText ?? fallback.announcementText,
+    announcementEnabled:
+      raw.announcementEnabled ?? STOREFRONT_CONFIG.announcementMarquee.enabled,
+    announcementSpeedSeconds:
+      raw.announcementSpeedSeconds ?? STOREFRONT_CONFIG.announcementMarquee.speedSeconds,
+    discountShowcase: raw.discountShowcase
+      ? {
+          ...STOREFRONT_CONFIG.discountShowcase,
+          ...raw.discountShowcase,
+          items: Array.isArray(raw.discountShowcase.items)
+            ? raw.discountShowcase.items
+            : structuredClone(STOREFRONT_CONFIG.discountShowcase.items),
+        }
+      : structuredClone(STOREFRONT_CONFIG.discountShowcase),
+    footerConfig: raw.footerConfig
+      ? {
+          ...STOREFRONT_CONFIG.footer,
+          ...raw.footerConfig,
+          regions: Array.isArray(raw.footerConfig.regions)
+            ? raw.footerConfig.regions
+            : structuredClone(STOREFRONT_CONFIG.footer.regions),
+          paymentMethods: (() => {
+            const saved = Array.isArray(raw.footerConfig?.paymentMethods)
+              ? raw.footerConfig.paymentMethods
+              : [];
+            const savedNardo = saved.find((m) => m.id === 'nardopay');
+            const savedWa = saved.find((m) => (m.id as string) === 'whatsapp');
+            return [
+              {
+                id: 'nardopay' as const,
+                label: 'NardoPay',
+                enabled: savedNardo ? Boolean(savedNardo.enabled) : true,
+              },
+              {
+                id: 'whatsapp' as const,
+                label: 'Order via WhatsApp',
+                enabled: savedWa ? Boolean(savedWa.enabled) : true,
+              },
+            ];
+          })(),
+        }
+      : structuredClone(STOREFRONT_CONFIG.footer),
+    // Worldwide Free Shipping enforced uniformly
+    shippingFee: 0,
+    shippingRatesByCountry: {},
+    freeShippingEnabled: true,
+    freeShippingThreshold: 0,
+  };
+}
+
+function loadClubState(): ClubState {
+  const fallback = createDefaultClubState();
+  let cart: CartItem[] = [];
+  try {
+    window.localStorage.removeItem(LEGACY_STORAGE_KEY);
+    const rawCart = window.localStorage.getItem(CART_STORAGE_KEY);
+    if (rawCart) {
+      const parsedCart = JSON.parse(rawCart);
+      if (Array.isArray(parsedCart)) {
+        cart = parsedCart.filter(
+          (item): item is CartItem =>
+            Boolean(item && typeof item.productId === 'string' && typeof item.size === 'string')
+        );
+      }
+    }
+  } catch {
+    // ignore storage read issues
+  }
+
+  return {
+    ...fallback,
+    products: [],
+    cart,
+  };
+}
+
+interface ClubContextValue {
+  state: ClubState;
+  adminStatus: AdminStatusResponse & { loading: boolean };
+  ownerStatus: OwnerStatusResponse & { loading: boolean };
+  earlyAccessUnlocked: boolean;
+  earlyAccessLoading: boolean;
+  authInitialized: boolean;
+  canAccessStore: boolean;
+  cartCount: number;
+  activePasscode: string;
+  testMode: boolean;
+  setTestMode: (enabled: boolean) => void;
+  selectedRegionCode: string;
+  setSelectedRegionCode: (code: string) => void;
+  activeFooterRegion: FooterRegionOption;
+  customerOrderIds: string[];
+  refreshAdminStatus: () => Promise<void>;
+  refreshOwnerStatus: () => Promise<void>;
+  refreshEarlyAccessStatus: () => Promise<void>;
+  claimAdmin: (
+    email: string,
+    password: string,
+    confirmPassword: string
+  ) => Promise<{ ok: boolean; error?: string }>;
+  loginAdmin: (email: string, password: string) => Promise<{ ok: boolean; error?: string }>;
+  logoutAdmin: () => Promise<void>;
+  claimOwner: (
+    email: string,
+    password: string,
+    confirmPassword: string
+  ) => Promise<{ ok: boolean; error?: string }>;
+  loginOwner: (email: string, password: string) => Promise<{ ok: boolean; error?: string }>;
+  logoutOwner: () => Promise<void>;
+  unlockWithCode: (code: string) => Promise<{ ok: boolean; error?: string }>;
+  lockVisitorAccess: () => void;
+  updateSettings: (patch: Partial<StoreSettings>) => Promise<{ ok: boolean; error?: string }>;
+  updateIntegrations: (patch: Partial<IntegrationsConfig>) => Promise<{ ok: boolean; error?: string }>;
+  createAccessPassword: (options?: {
+    customCode?: string;
+    label?: string;
+    expiresAt?: string;
+  }) => Promise<{ ok: boolean; password?: EarlyAccessPassword; error?: string }>;
+  toggleAccessPassword: (id: string) => Promise<{ ok: boolean; error?: string }>;
+  regenerateAccessPassword: (id: string) => Promise<EarlyAccessPassword | null>;
+  updateAccessPassword: (id: string, patch: Partial<EarlyAccessPassword>) => Promise<{ ok: boolean; error?: string }>;
+  deleteAccessPassword: (id: string) => Promise<{ ok: boolean; error?: string }>;
+  upsertProduct: (product: ClubProduct) => Promise<{ ok: boolean; error?: string }>;
+  deleteProduct: (id: string) => Promise<{ ok: boolean; error?: string }>;
+  addToCart: (productId: string, size: SizeOption, quantity?: number) => void;
+  updateCartQty: (productId: string, size: SizeOption, quantity: number) => void;
+  removeFromCart: (productId: string, size: SizeOption) => void;
+  clearCart: () => void;
+  registerSubscriber: (payload: {
+    mode: 'email' | 'phone';
+    email?: string;
+    countryCode?: string;
+    nationalPhone?: string;
+  }) => Promise<{
+    ok: boolean;
+    error?: string;
+    subscriber?: EarlyAccessSubscriber;
+    emailSent?: boolean;
+    emailNote?: string;
+  }>;
+  setSubscriberStatus: (
+    id: string,
+    status: EarlyAccessSubscriber['status']
+  ) => Promise<{ ok: boolean; error?: string }>;
+  deleteSubscriber: (id: string) => Promise<{ ok: boolean; error?: string }>;
+  sendCodeToSubscriber: (
+    subscriberId: string,
+    overrideCode?: string
+  ) => Promise<{ sent: boolean; message: string }>;
+  sendCodeToAllEmailSubscribers: (overrideCode?: string) => Promise<{
+    total: number;
+    sentCount: number;
+    lastNote: string;
+  }>;
+  syncScheduleResults: (schedules: EarlyAccessDeliverySchedule[]) => void;
+  placeOrder: (payload: {
+    customerName: string;
+    customerEmail: string;
+    phone: string;
+    country: string;
+    countryCode: string;
+    dialCode: string;
+    city: string;
+    stateRegion: string;
+    postalCode: string;
+    address: string;
+    items: Array<{ product: ClubProduct; size: SizeOption; quantity: number }>;
+    paymentMethod: 'nardo_pay' | 'whatsapp';
+    clearCartAfter?: boolean;
+  }) => Promise<ClubOrder>;
+  verifyOrderPayment: (
+    orderId: string,
+    opts?: { transactionRef?: string; signature?: string }
+  ) => Promise<{
+    verified: boolean;
+    error?: string;
+    customerReceiptSent?: boolean;
+    ownerReceiptSent?: boolean;
+  }>;
+  resendCustomerReceipt: (orderId: string) => Promise<{ sent: boolean; message: string }>;
+  resendOwnerReceipt: (orderId: string) => Promise<{ sent: boolean; message: string }>;
+  updateOrderStatus: (
+    orderId: string,
+    status: ClubOrder['status']
+  ) => Promise<{ ok: boolean; error?: string }>;
+  resetDemoCatalog: () => Promise<{ ok: boolean; error?: string }>;
+  syncAllToD1: () => Promise<{ ok: boolean; message?: string }>;
+}
+
+const ClubContext = createContext<ClubContextValue | null>(null);
+
+export function ClubProvider({ children }: { children: React.ReactNode }) {
+  const [state, setState] = useState<ClubState>(() => loadClubState());
+  const [earlyAccessUnlocked, setEarlyAccessUnlocked] = useState<boolean>(false);
+  const [earlyAccessLoading, setEarlyAccessLoading] = useState<boolean>(true);
+  const [testMode, setTestModeState] = useState<boolean>(() => {
+    try {
+      return window.sessionStorage.getItem(TEST_MODE_SESSION_KEY) === '1';
+    } catch {
+      return false;
+    }
+  });
+  const [customerOrderIds, setCustomerOrderIds] = useState<string[]>(() => {
+    try {
+      const raw = window.localStorage.getItem(CUSTOMER_ORDERS_KEY);
+      const parsed = raw ? (JSON.parse(raw) as unknown) : [];
+      return Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === 'string') : [];
+    } catch {
+      return [];
+    }
+  });
+  const lastOrderGuardRef = React.useRef<{ sig: string; at: number; order: ClubOrder } | null>(null);
+  const adminSeqRef = React.useRef(0);
+  const ownerSeqRef = React.useRef(0);
+  const earlyAccessSeqRef = React.useRef(0);
+  const adminAuthLockRef = React.useRef(false);
+  const ownerAuthLockRef = React.useRef(false);
+  const earlyAccessLockRef = React.useRef(false);
+
+  const [selectedRegionCode, setSelectedRegionCodeState] = useState<string>(() => {
+    try {
+      return (
+        window.localStorage.getItem(REGION_STORAGE_KEY) ||
+        STOREFRONT_CONFIG.footer.defaultRegionCode
+      );
+    } catch {
+      return STOREFRONT_CONFIG.footer.defaultRegionCode;
+    }
+  });
+
+  const setSelectedRegionCode = useCallback((code: string) => {
+    setSelectedRegionCodeState(code);
+    try {
+      window.localStorage.setItem(REGION_STORAGE_KEY, code);
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  const setTestMode = useCallback((enabled: boolean) => {
+    setTestModeState(enabled);
+    try {
+      if (enabled) {
+        window.sessionStorage.setItem(TEST_MODE_SESSION_KEY, '1');
+      } else {
+        window.sessionStorage.removeItem(TEST_MODE_SESSION_KEY);
+      }
+    } catch {
+      // ignore
+    }
+  }, []);
+  const [adminStatus, setAdminStatus] = useState<AdminStatusResponse & { loading: boolean }>({
+    hasPassword: false,
+    hasEmail: false,
+    adminEmailHint: '',
+    usingEnvPassword: false,
+    authenticated: false,
+    authenticatedEmail: '',
+    loading: true,
+  });
+  const [ownerStatus, setOwnerStatus] = useState<OwnerStatusResponse & { loading: boolean }>({
+    hasCredentials: false,
+    usingEnvPassword: false,
+    authenticated: false,
+    authenticatedEmail: '',
+    loading: true,
+  });
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(CART_STORAGE_KEY, JSON.stringify(state.cart));
+    } catch {
+      // ignore quota errors
+    }
+  }, [state.cart]);
+
+  const refreshClubBackendState = useCallback(async () => {
+    try {
+      const res = await fetchPublicClubState();
+      if (!res.ok || !res.data.ok) return;
+      const fallback = createDefaultClubState();
+      setState((prev) => {
+        const nextSettings = res.data.settings
+          ? mergeStoreSettings(fallback.settings, res.data.settings)
+          : prev.settings;
+        const nextIntegrations = res.data.integrations
+          ? { ...fallback.integrations, ...res.data.integrations }
+          : prev.integrations;
+
+        let nextProducts = prev.products;
+        if (!res.data.productsRedacted) {
+          if (res.data.initialized) {
+            nextProducts = (res.data.products || []).map((p) => ({
+              ...p,
+              category: normalizeProductCategory(p.category, p.title),
+            }));
+          } else if (Array.isArray(res.data.products) && res.data.products.length > 0) {
+            nextProducts = res.data.products.map((p) => ({
+              ...p,
+              category: normalizeProductCategory(p.category, p.title),
+            }));
+          } else {
+            nextProducts = INITIAL_PRODUCTS;
+          }
+        }
+
+        const nextPasswords =
+          Array.isArray(res.data.accessPasswords) && res.data.accessPasswords.length > 0
+            ? res.data.accessPasswords
+            : prev.accessPasswords;
+
+        return {
+          ...prev,
+          settings: nextSettings,
+          integrations: nextIntegrations,
+          products: nextProducts,
+          accessPasswords: nextPasswords,
+        };
+      });
+    } catch {
+      // Retain existing state on transient network error
+    }
+  }, []);
+
+  const refreshStaffBackendData = useCallback(async () => {
+    try {
+      const [ordersRes, subsRes] = await Promise.allSettled([
+        apiFetchOrders(),
+        apiFetchSubscribers(),
+      ]);
+      setState((prev) => ({
+        ...prev,
+        orders:
+          ordersRes.status === 'fulfilled' &&
+          ordersRes.value.ok &&
+          Array.isArray(ordersRes.value.data.orders)
+            ? migrateOrders(ordersRes.value.data.orders)
+            : prev.orders,
+        subscribers:
+          subsRes.status === 'fulfilled' &&
+          subsRes.value.ok &&
+          Array.isArray(subsRes.value.data.subscribers)
+            ? migrateSubscribers(subsRes.value.data.subscribers)
+            : prev.subscribers,
+      }));
+    } catch {
+      // ignore transient errors
+    }
+  }, []);
+
+  const refreshAdminStatus = useCallback(async () => {
+    const seq = ++adminSeqRef.current;
+    const res = await fetchAdminStatus();
+    if (seq !== adminSeqRef.current) return;
+    if (res.ok) {
+      setAdminStatus({ ...res.data, loading: false });
+      if (!res.data.authenticated) {
+        setAdminToken(null);
+      }
+    } else {
+      setAdminStatus((prev) => ({ ...prev, loading: false }));
+    }
+  }, []);
+
+  const refreshOwnerStatus = useCallback(async () => {
+    const seq = ++ownerSeqRef.current;
+    const res = await fetchOwnerStatus();
+    if (seq !== ownerSeqRef.current) return;
+    if (res.ok) {
+      setOwnerStatus({ ...res.data, loading: false });
+      if (!res.data.authenticated) {
+        setOwnerToken(null);
+      }
+    } else {
+      setOwnerStatus((prev) => ({ ...prev, loading: false }));
+    }
+  }, []);
+
+  const refreshEarlyAccessStatus = useCallback(async () => {
+    const seq = ++earlyAccessSeqRef.current;
+    const res = await fetchEarlyAccessStatus();
+    if (seq !== earlyAccessSeqRef.current) return;
+    if (res.ok) {
+      const unlocked = Boolean(res.data.unlocked);
+      setEarlyAccessUnlocked(unlocked);
+      try {
+        if (unlocked) {
+          window.sessionStorage.setItem(UNLOCK_SESSION_KEY, '1');
+        } else {
+          window.sessionStorage.removeItem(UNLOCK_SESSION_KEY);
+          setEarlyAccessToken(null);
+        }
+      } catch {
+        // ignore
+      }
+    } else {
+      try {
+        setEarlyAccessUnlocked(window.sessionStorage.getItem(UNLOCK_SESSION_KEY) === '1');
+      } catch {
+        setEarlyAccessUnlocked(false);
+      }
+    }
+    setEarlyAccessLoading(false);
+  }, []);
+
+  const syncAllToD1 = useCallback(async () => {
+    try {
+      const res = await syncClubStateToBackend(state);
+      if (res.ok && res.data.ok) {
+        await refreshClubBackendState();
+        return { ok: true, message: res.data.message || 'Synchronized state to Cloudflare D1.' };
+      }
+      return { ok: false, message: res.data?.error || 'Failed to sync to Cloudflare D1.' };
+    } catch (err) {
+      return {
+        ok: false,
+        message: err instanceof Error ? err.message : 'Network error connecting to D1.',
+      };
+    }
+  }, [refreshClubBackendState, state]);
+
+  useEffect(() => {
+    void Promise.allSettled([
+      refreshEarlyAccessStatus(),
+      refreshAdminStatus(),
+      refreshOwnerStatus(),
+      refreshClubBackendState(),
+    ]);
+  }, [refreshAdminStatus, refreshClubBackendState, refreshEarlyAccessStatus, refreshOwnerStatus]);
+
+  useEffect(() => {
+    if (adminStatus.authenticated || ownerStatus.authenticated) {
+      void refreshClubBackendState();
+      void refreshStaffBackendData();
+    }
+  }, [
+    adminStatus.authenticated,
+    ownerStatus.authenticated,
+    refreshClubBackendState,
+    refreshStaffBackendData,
+  ]);
+
+  const claimAdmin = useCallback(
+    async (email: string, password: string, confirmPassword: string) => {
+      if (adminAuthLockRef.current) {
+        return { ok: false, error: 'Authentication already in progress.' };
+      }
+      adminAuthLockRef.current = true;
+      try {
+        const res = await apiClaimAdminCredentials(email, password, confirmPassword);
+        if (!res.ok) {
+          const isConflict =
+            res.status === 409 ||
+            res.data?.error?.toLowerCase().includes('already') ||
+            res.data?.error?.toLowerCase().includes('managed');
+          if (isConflict && password) {
+            const loginRes = await apiLoginAdmin(email, password);
+            if (loginRes.ok) {
+              adminSeqRef.current += 1;
+              const resolvedEmail = loginRes.data.email || email.trim().toLowerCase();
+              setAdminStatus((prev) => ({
+                ...prev,
+                hasPassword: true,
+                hasEmail: true,
+                adminEmailHint: resolvedEmail,
+                authenticated: true,
+                authenticatedEmail: resolvedEmail,
+                loading: false,
+              }));
+              void refreshClubBackendState();
+              void refreshStaffBackendData();
+              return { ok: true };
+            }
+          }
+          return {
+            ok: false,
+            error: res.data.error || 'Could not configure Admin account.',
+          };
+        }
+        adminSeqRef.current += 1;
+        const resolvedEmail = res.data.email || email.trim().toLowerCase();
+        setAdminStatus((prev) => ({
+          ...prev,
+          hasPassword: true,
+          hasEmail: true,
+          adminEmailHint: resolvedEmail,
+          authenticated: true,
+          authenticatedEmail: resolvedEmail,
+          loading: false,
+        }));
+        void refreshClubBackendState();
+        void refreshStaffBackendData();
+        return { ok: true };
+      } finally {
+        adminAuthLockRef.current = false;
+      }
+    },
+    [refreshClubBackendState, refreshStaffBackendData]
+  );
+
+  const loginAdmin = useCallback(
+    async (email: string, password: string) => {
+      if (adminAuthLockRef.current) {
+        return { ok: false, error: 'Sign in already in progress.' };
+      }
+      adminAuthLockRef.current = true;
+      try {
+        const res = await apiLoginAdmin(email, password);
+        if (!res.ok) {
+          return { ok: false, error: res.data.error || 'Authentication failed.' };
+        }
+        adminSeqRef.current += 1;
+        const resolvedEmail = res.data.email || email.trim().toLowerCase();
+        setAdminStatus((prev) => ({
+          ...prev,
+          hasPassword: true,
+          hasEmail: true,
+          adminEmailHint: resolvedEmail,
+          authenticated: true,
+          authenticatedEmail: resolvedEmail,
+          loading: false,
+        }));
+        void refreshClubBackendState();
+        void refreshStaffBackendData();
+        return { ok: true };
+      } finally {
+        adminAuthLockRef.current = false;
+      }
+    },
+    [refreshClubBackendState, refreshStaffBackendData]
+  );
+
+  const logoutAdmin = useCallback(async () => {
+    adminSeqRef.current += 1;
+    setAdminToken(null);
+    setAdminStatus((prev) => ({
+      ...prev,
+      authenticated: false,
+      authenticatedEmail: '',
+      loading: false,
+    }));
+    await apiLogoutAdmin();
+    await refreshAdminStatus();
+    await refreshClubBackendState();
+  }, [refreshAdminStatus, refreshClubBackendState]);
+
+  const claimOwner = useCallback(
+    async (email: string, password: string, confirmPassword: string) => {
+      if (ownerAuthLockRef.current) {
+        return { ok: false, error: 'Authentication already in progress.' };
+      }
+      ownerAuthLockRef.current = true;
+      try {
+        const res = await apiClaimOwnerCredentials(email, password, confirmPassword);
+        if (!res.ok) {
+          const isConflict =
+            res.status === 409 ||
+            res.data?.error?.toLowerCase().includes('already') ||
+            res.data?.error?.toLowerCase().includes('managed');
+          if (isConflict && password) {
+            const loginRes = await apiLoginOwner(email, password);
+            if (loginRes.ok) {
+              ownerSeqRef.current += 1;
+              const resolvedEmail = loginRes.data.email || email.trim().toLowerCase();
+              setOwnerStatus((prev) => ({
+                ...prev,
+                hasCredentials: true,
+                authenticated: true,
+                authenticatedEmail: resolvedEmail,
+                loading: false,
+              }));
+              return { ok: true };
+            }
+          }
+          return {
+            ok: false,
+            error: res.data.error || 'Could not configure Owner account.',
+          };
+        }
+        ownerSeqRef.current += 1;
+        const resolvedEmail = res.data.email || email.trim().toLowerCase();
+        setOwnerStatus((prev) => ({
+          ...prev,
+          hasCredentials: true,
+          authenticated: true,
+          authenticatedEmail: resolvedEmail,
+          loading: false,
+        }));
+        return { ok: true };
+      } finally {
+        ownerAuthLockRef.current = false;
+      }
+    },
+    []
+  );
+
+  const loginOwner = useCallback(
+    async (email: string, password: string) => {
+      if (ownerAuthLockRef.current) {
+        return { ok: false, error: 'Sign in already in progress.' };
+      }
+      ownerAuthLockRef.current = true;
+      try {
+        const res = await apiLoginOwner(email, password);
+        if (!res.ok) {
+          return { ok: false, error: res.data.error || 'Authentication failed.' };
+        }
+        ownerSeqRef.current += 1;
+        const resolvedEmail = res.data.email || email.trim().toLowerCase();
+        setOwnerStatus((prev) => ({
+          ...prev,
+          hasCredentials: true,
+          authenticated: true,
+          authenticatedEmail: resolvedEmail,
+          loading: false,
+        }));
+        return { ok: true };
+      } finally {
+        ownerAuthLockRef.current = false;
+      }
+    },
+    []
+  );
+
+  const logoutOwner = useCallback(async () => {
+    ownerSeqRef.current += 1;
+    setOwnerToken(null);
+    setOwnerStatus((prev) => ({
+      ...prev,
+      authenticated: false,
+      authenticatedEmail: '',
+      loading: false,
+    }));
+    await apiLogoutOwner();
+    await refreshOwnerStatus();
+  }, [refreshOwnerStatus]);
+
+  const activePasscode =
+    state.accessPasswords.find(
+      (p) => p.active && (!p.expiresAt || Date.parse(p.expiresAt) > Date.now())
+    )?.code ||
+    state.settings.earlyAccessCode ||
+    '';
+
+  const unlockWithCode = useCallback(
+    async (code: string): Promise<{ ok: boolean; error?: string }> => {
+      const cleaned = code.trim();
+      if (!cleaned) {
+        return { ok: false, error: 'Enter your Early Access password.' };
+      }
+      if (earlyAccessLockRef.current) {
+        return { ok: false, error: 'Verification already in progress.' };
+      }
+      earlyAccessLockRef.current = true;
+      try {
+        const res = await verifyEarlyAccessCode(cleaned);
+        if (!res.ok || !res.data?.ok) {
+          return {
+            ok: false,
+            error:
+              res.data?.error ||
+              (res.status === 0
+                ? 'Could not reach server to verify password. Please try again.'
+                : 'Invalid Early Access password.'),
+          };
+        }
+
+        earlyAccessSeqRef.current += 1;
+        const confirmedCode = (res.data.code || cleaned).toUpperCase();
+        setState((prev) => ({
+          ...prev,
+          accessPasswords: prev.accessPasswords.map((p) =>
+            p.code.trim().toUpperCase() === confirmedCode
+              ? { ...p, usageCount: p.usageCount + 1 }
+              : p
+          ),
+        }));
+        setEarlyAccessUnlocked(true);
+        setEarlyAccessLoading(false);
+        try {
+          window.sessionStorage.setItem(UNLOCK_SESSION_KEY, '1');
+        } catch {
+          // ignore
+        }
+        await refreshClubBackendState();
+        return { ok: true };
+      } finally {
+        earlyAccessLockRef.current = false;
+      }
+    },
+    [refreshClubBackendState]
+  );
+
+  const lockVisitorAccess = useCallback(() => {
+    earlyAccessSeqRef.current += 1;
+    setEarlyAccessUnlocked(false);
+    setEarlyAccessToken(null);
+    try {
+      window.sessionStorage.removeItem(UNLOCK_SESSION_KEY);
+    } catch {
+      // ignore
+    }
+    void lockEarlyAccessSession();
+    void refreshClubBackendState();
+  }, [refreshClubBackendState]);
+
+  const updateSettings = useCallback(
+    async (patch: Partial<StoreSettings>): Promise<{ ok: boolean; error?: string }> => {
+      const storeOpenChanging =
+        typeof patch.storeOpen === 'boolean' &&
+        patch.storeOpen !== (state.settings.storeOpen !== false);
+
+      const nextSettings: StoreSettings = {
+        ...state.settings,
+        ...patch,
+        shippingFee: 0,
+        shippingRatesByCountry: {},
+        freeShippingEnabled: true,
+        freeShippingThreshold: 0,
+      };
+
+      const res = await apiSaveSettings(nextSettings);
+      if (!res.ok) {
+        return { ok: false, error: res.data?.error || 'Could not save store settings to server.' };
+      }
+
+      setState((prev) => ({
+        ...prev,
+        settings: nextSettings,
+      }));
+
+      if (storeOpenChanging && typeof patch.storeOpen === 'boolean') {
+        const actor = adminStatus.authenticated
+          ? 'Admin Console'
+          : ownerStatus.authenticated
+          ? 'Owner App'
+          : 'Staff';
+        void emitStoreStatusEvent(patch.storeOpen, actor);
+      }
+
+      return { ok: true };
+    },
+    [adminStatus.authenticated, ownerStatus.authenticated, state.settings]
+  );
+
+  const updateIntegrations = useCallback(
+    async (patch: Partial<IntegrationsConfig>): Promise<{ ok: boolean; error?: string }> => {
+      const nextIntegrations: IntegrationsConfig = {
+        ...state.integrations,
+        ...patch,
+      };
+      const res = await apiSaveIntegrationsConfig(nextIntegrations);
+      if (!res.ok) {
+        return { ok: false, error: res.data?.error || 'Could not save integrations to server.' };
+      }
+      setState((prev) => ({
+        ...prev,
+        integrations: nextIntegrations,
+      }));
+      return { ok: true };
+    },
+    [state.integrations]
+  );
+
+  const createAccessPassword = useCallback(
+    async (options?: { customCode?: string; label?: string; expiresAt?: string }) => {
+      const code = (options?.customCode?.trim() || generateSecurePasscode()).toUpperCase();
+      if (code.length < 4) {
+        return { ok: false, error: 'Passcode must be at least 4 characters.' };
+      }
+      if (state.accessPasswords.some((p) => p.code.toUpperCase() === code)) {
+        return { ok: false, error: 'That passcode already exists.' };
+      }
+      const record: EarlyAccessPassword = {
+        id: `pw-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        code,
+        label: options?.label?.trim() || 'Private Drop Pass',
+        active: true,
+        expiresAt: options?.expiresAt || undefined,
+        createdAt: new Date().toISOString(),
+        usageCount: 0,
+      };
+      const next = [record, ...state.accessPasswords];
+      const res = await syncAccessPasswordsToServer(next);
+      if (!res.ok) {
+        return { ok: false, error: res.data?.error || 'Could not save passcode to server.' };
+      }
+      setState((prev) => ({
+        ...prev,
+        accessPasswords: next,
+        settings: { ...prev.settings, earlyAccessCode: record.code },
+      }));
+      return { ok: true, password: record };
+    },
+    [state.accessPasswords]
+  );
+
+  const toggleAccessPassword = useCallback(
+    async (id: string): Promise<{ ok: boolean; error?: string }> => {
+      const next = state.accessPasswords.map((p) =>
+        p.id === id ? { ...p, active: !p.active } : p
+      );
+      const res = await syncAccessPasswordsToServer(next);
+      if (!res.ok) {
+        return { ok: false, error: res.data?.error || 'Could not update passcode.' };
+      }
+      setState((prev) => ({ ...prev, accessPasswords: next }));
+      return { ok: true };
+    },
+    [state.accessPasswords]
+  );
+
+  const regenerateAccessPassword = useCallback(
+    async (id: string): Promise<EarlyAccessPassword | null> => {
+      const freshCode = generateSecurePasscode();
+      let updated: EarlyAccessPassword | null = null;
+      const next = state.accessPasswords.map((p) => {
+        if (p.id !== id) return p;
+        updated = { ...p, code: freshCode, active: true };
+        return updated;
+      });
+      const res = await syncAccessPasswordsToServer(next);
+      if (!res.ok) {
+        return null;
+      }
+      setState((prev) => ({
+        ...prev,
+        accessPasswords: next,
+        settings: { ...prev.settings, earlyAccessCode: freshCode },
+      }));
+      return updated;
+    },
+    [state.accessPasswords]
+  );
+
+  const updateAccessPassword = useCallback(
+    async (id: string, patch: Partial<EarlyAccessPassword>): Promise<{ ok: boolean; error?: string }> => {
+      const next = state.accessPasswords.map((p) =>
+        p.id === id ? { ...p, ...patch } : p
+      );
+      const res = await syncAccessPasswordsToServer(next);
+      if (!res.ok) {
+        return { ok: false, error: res.data?.error || 'Could not update passcode.' };
+      }
+      setState((prev) => ({ ...prev, accessPasswords: next }));
+      return { ok: true };
+    },
+    [state.accessPasswords]
+  );
+
+  const deleteAccessPassword = useCallback(
+    async (id: string): Promise<{ ok: boolean; error?: string }> => {
+      const next = state.accessPasswords.filter((p) => p.id !== id);
+      const res = await syncAccessPasswordsToServer(next);
+      if (!res.ok) {
+        return { ok: false, error: res.data?.error || 'Could not delete passcode.' };
+      }
+      setState((prev) => ({ ...prev, accessPasswords: next }));
+      return { ok: true };
+    },
+    [state.accessPasswords]
+  );
+
+  const upsertProduct = useCallback(
+    async (product: ClubProduct): Promise<{ ok: boolean; error?: string }> => {
+      const res = await apiUpsertSingleProduct(product);
+      if (!res.ok) {
+        return { ok: false, error: res.data?.error || 'Could not save product to database.' };
+      }
+      setState((prev) => {
+        const exists = prev.products.some((p) => p.id === product.id);
+        const nextProducts = exists
+          ? prev.products.map((p) => (p.id === product.id ? product : p))
+          : [product, ...prev.products];
+        return { ...prev, products: nextProducts };
+      });
+      await refreshClubBackendState();
+      if (product.stock <= 3) {
+        void emitLowStockEvent({
+          productId: product.id,
+          title: product.title,
+          stock: product.stock,
+        });
+      }
+      return { ok: true };
+    },
+    [refreshClubBackendState]
+  );
+
+  const deleteProduct = useCallback(
+    async (id: string): Promise<{ ok: boolean; error?: string }> => {
+      const res = await apiDeleteProduct(id);
+      if (!res.ok && res.status !== 404) {
+        return {
+          ok: false,
+          error: res.data?.error || 'Failed to delete product from database.',
+        };
+      }
+      setState((prev) => ({
+        ...prev,
+        products: prev.products.filter((p) => p.id !== id),
+        cart: prev.cart.filter((item) => item.productId !== id),
+      }));
+      await refreshClubBackendState();
+      return { ok: true };
+    },
+    [refreshClubBackendState]
+  );
+
+  const addToCart = useCallback((productId: string, size: SizeOption, quantity = 1) => {
+    setState((prev) => {
+      const existing = prev.cart.find((c) => c.productId === productId && c.size === size);
+      const nextCart: CartItem[] = existing
+        ? prev.cart.map((c) =>
+            c.productId === productId && c.size === size
+              ? { ...c, quantity: c.quantity + quantity }
+              : c
+          )
+        : [...prev.cart, { productId, size, quantity }];
+      return { ...prev, cart: nextCart };
+    });
+  }, []);
+
+  const updateCartQty = useCallback((productId: string, size: SizeOption, quantity: number) => {
+    setState((prev) => ({
+      ...prev,
+      cart:
+        quantity <= 0
+          ? prev.cart.filter((c) => !(c.productId === productId && c.size === size))
+          : prev.cart.map((c) =>
+              c.productId === productId && c.size === size ? { ...c, quantity } : c
+            ),
+    }));
+  }, []);
+
+  const removeFromCart = useCallback((productId: string, size: SizeOption) => {
+    setState((prev) => ({
+      ...prev,
+      cart: prev.cart.filter((c) => !(c.productId === productId && c.size === size)),
+    }));
+  }, []);
+
+  const clearCart = useCallback(() => {
+    setState((prev) => ({ ...prev, cart: [] }));
+  }, []);
+
+  const dispatchResendForContact = useCallback(
+    async (email: string, codeOverride?: string) => {
+      const code = codeOverride || activePasscode;
+      const html = renderResendTemplateHtml(
+        state.integrations.resendTemplate,
+        code,
+        state.settings.brandName,
+        state.settings.brandTagline
+      );
+      const text = (state.integrations.resendTemplate || '').replace(/\{\{\s*code\s*\}\}/gi, code);
+      const res = await sendResendEmail({
+        to: email,
+        from: state.integrations.resendFromEmail,
+        subject: state.integrations.resendSubject,
+        html,
+        text,
+      });
+
+      if (res.ok && res.data.sent) {
+        return {
+          sent: true,
+          code,
+          message: `Sent via Resend (${res.data.id || 'OK'})`,
+        };
+      }
+      return {
+        sent: false,
+        code,
+        message:
+          res.data.reason ||
+          res.data.error ||
+          'Resend email delivery failed (check Resend API Key).',
+      };
+    },
+    [
+      activePasscode,
+      state.integrations.resendFromEmail,
+      state.integrations.resendSubject,
+      state.integrations.resendTemplate,
+      state.settings.brandName,
+      state.settings.brandTagline,
+    ]
+  );
+
+  const registerSubscriber = useCallback(
+    async (payload: {
+      mode: 'email' | 'phone';
+      email?: string;
+      countryCode?: string;
+      nationalPhone?: string;
+    }) => {
+      if (payload.mode === 'email') {
+        const email = (payload.email || '').trim();
+        if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+          return { ok: false, error: 'Please enter a valid email address.' };
+        }
+        const existing = state.subscribers.find(
+          (s) => s.contact.toLowerCase() === email.toLowerCase()
+        );
+        if (existing) {
+          return {
+            ok: true,
+            subscriber: existing,
+            emailSent: false,
+            emailNote:
+              existing.status === 'approved'
+                ? 'Your Early Access request is approved and queued for the scheduled drop delivery.'
+                : 'Your Early Access request is already logged and awaiting approval & scheduled release.',
+          };
+        }
+
+        const subscriber: EarlyAccessSubscriber = {
+          id: `sub-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          contact: email,
+          type: 'email',
+          status: 'pending',
+          createdAt: new Date().toISOString(),
+          codeSent: false,
+          emailStatus: 'not_sent',
+          resendMessage: 'Pending admin approval & scheduled drop delivery.',
+        };
+
+        setState((prev) => {
+          if (
+            prev.subscribers.some(
+              (s) => s.contact.toLowerCase() === subscriber.contact.toLowerCase()
+            )
+          ) {
+            return prev;
+          }
+          return { ...prev, subscribers: [subscriber, ...prev.subscribers] };
+        });
+
+        void emitEarlyAccessSignupEvent({
+          subscriberId: subscriber.id,
+          contact: subscriber.contact,
+          type: 'email',
+        });
+
+        void apiRegisterSubscriber({
+          id: subscriber.id,
+          contact: subscriber.contact,
+          type: 'email',
+        });
+
+        return {
+          ok: true,
+          subscriber,
+          emailSent: false,
+          emailNote:
+            'Request received. Once approved, your passcode will be delivered at the scheduled drop release time.',
+        };
+      }
+
+      const country = getCountryByCode(payload.countryCode || 'MA');
+      const phoneCheck = validateInternationalPhone(country, payload.nationalPhone || '');
+      if (!phoneCheck.valid) {
+        return { ok: false, error: phoneCheck.error || 'Invalid international phone number.' };
+      }
+
+      const existing = state.subscribers.find((s) => s.contact === phoneCheck.e164);
+      const subscriber: EarlyAccessSubscriber = existing ?? {
+        id: `sub-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        contact: phoneCheck.e164,
+        type: 'phone',
+        countryCode: country.code,
+        countryName: country.name,
+        dialCode: country.dialCode,
+        status: 'pending',
+        createdAt: new Date().toISOString(),
+        codeSent: false,
+        emailStatus: 'not_sent',
+        resendMessage: 'SMS provider not configured — manual WhatsApp/SMS outreach queued.',
+      };
+
+      setState((prev) => {
+        if (prev.subscribers.some((s) => s.id === subscriber.id)) return prev;
+        return { ...prev, subscribers: [subscriber, ...prev.subscribers] };
+      });
+
+      void apiRegisterSubscriber({
+        id: subscriber.id,
+        contact: subscriber.contact,
+        type: 'phone',
+        countryCode: subscriber.countryCode,
+        countryName: subscriber.countryName,
+        dialCode: subscriber.dialCode,
+      });
+
+      if (!existing) {
+        void emitEarlyAccessSignupEvent({
+          subscriberId: subscriber.id,
+          contact: subscriber.contact,
+          type: 'phone',
+          countryName: country.name,
+        });
+      }
+
+      return {
+        ok: true,
+        subscriber,
+        emailSent: false,
+        emailNote: `Request saved for ${country.flag} ${phoneCheck.e164}. SMS delivery requires a connected SMS provider.`,
+      };
+    },
+    [state.subscribers]
+  );
+
+  const setSubscriberStatus = useCallback(
+    async (
+      id: string,
+      status: EarlyAccessSubscriber['status']
+    ): Promise<{ ok: boolean; error?: string }> => {
+      const target = state.subscribers.find((s) => s.id === id);
+      const res = await apiUpdateSubscriberStatus(id, { status });
+      if (!res.ok) {
+        return { ok: false, error: res.data?.error || 'Could not update subscriber status.' };
+      }
+      setState((prev) => ({
+        ...prev,
+        subscribers: prev.subscribers.map((s) => (s.id === id ? { ...s, status } : s)),
+      }));
+      if (target && status === 'approved' && target.status !== 'approved') {
+        void emitEarlyAccessApprovedEvent({
+          subscriberId: target.id,
+          contact: target.contact,
+        });
+      }
+      return { ok: true };
+    },
+    [state.subscribers]
+  );
+
+  const deleteSubscriber = useCallback(
+    async (id: string): Promise<{ ok: boolean; error?: string }> => {
+      const res = await apiDeleteSubscriber(id);
+      if (!res.ok) {
+        return { ok: false, error: res.data?.error || 'Could not remove subscriber.' };
+      }
+      setState((prev) => ({
+        ...prev,
+        subscribers: prev.subscribers.filter((s) => s.id !== id),
+      }));
+      return { ok: true };
+    },
+    []
+  );
+
+  const sendCodeToSubscriber = useCallback(
+    async (subscriberId: string, overrideCode?: string) => {
+      const sub = state.subscribers.find((s) => s.id === subscriberId);
+      if (!sub) return { sent: false, message: 'Subscriber not found.' };
+      if (sub.type !== 'email') {
+        return {
+          sent: false,
+          message: 'SMS provider not configured. Copy passcode and message via WhatsApp manually.',
+        };
+      }
+      const result = await dispatchResendForContact(sub.contact, overrideCode);
+      const nextStatus: EarlyAccessSubscriber['status'] =
+        result.sent && sub.status === 'pending' ? 'approved' : sub.status;
+      const nextEmailStatus: EarlyAccessSubscriber['emailStatus'] = result.sent
+        ? 'sent'
+        : 'failed';
+      void apiUpdateSubscriberStatus(subscriberId, {
+        status: nextStatus,
+        codeSent: result.sent || sub.codeSent,
+        sentCode: result.sent ? result.code : sub.sentCode,
+        emailStatus: nextEmailStatus,
+        resendMessage: result.message,
+      });
+      setState((prev) => ({
+        ...prev,
+        subscribers: prev.subscribers.map((s) =>
+          s.id === subscriberId
+            ? {
+                ...s,
+                status: nextStatus,
+                codeSent: result.sent || s.codeSent,
+                sentCode: result.sent ? result.code : s.sentCode,
+                lastSentAt: result.sent ? new Date().toISOString() : s.lastSentAt,
+                emailStatus: nextEmailStatus,
+                resendMessage: result.message,
+              }
+            : s
+        ),
+      }));
+      return result;
+    },
+    [dispatchResendForContact, state.subscribers]
+  );
+
+  const sendCodeToAllEmailSubscribers = useCallback(
+    async (overrideCode?: string) => {
+      const emailSubs = state.subscribers.filter(
+        (s) => s.type === 'email' && s.status === 'approved'
+      );
+      let sentCount = 0;
+      let lastNote = 'No approved email subscribers available.';
+      for (const sub of emailSubs) {
+        const result = await sendCodeToSubscriber(sub.id, overrideCode);
+        if (result.sent) sentCount += 1;
+        lastNote = result.message;
+      }
+      return { total: emailSubs.length, sentCount, lastNote };
+    },
+    [sendCodeToSubscriber, state.subscribers]
+  );
+
+  const syncScheduleResults = useCallback((schedules: EarlyAccessDeliverySchedule[]) => {
+    if (!Array.isArray(schedules) || schedules.length === 0) return;
+
+    const latestBySubId = new Map<
+      string,
+      {
+        status: 'sent' | 'failed';
+        sentAt: string;
+        code: string;
+        message: string;
+      }
+    >();
+
+    for (const sched of schedules) {
+      for (const rec of sched.recipients || []) {
+        if (rec.status !== 'sent' && rec.status !== 'failed') continue;
+        const sentAt = rec.sentAt || sched.lastRunAt || sched.updatedAt;
+        const existing = latestBySubId.get(rec.subscriberId);
+        if (!existing || Date.parse(sentAt) >= Date.parse(existing.sentAt)) {
+          latestBySubId.set(rec.subscriberId, {
+            status: rec.status,
+            sentAt,
+            code: sched.passcode,
+            message:
+              rec.status === 'sent'
+                ? `Scheduled delivery sent (${sched.launchName}) • ${rec.messageId || 'Resend OK'}`
+                : `Scheduled delivery failed (${sched.launchName}): ${rec.error || 'Delivery error'}`,
+          });
+        }
+      }
+    }
+
+    if (latestBySubId.size === 0) return;
+
+    setState((prev) => {
+      let changed = false;
+      const nextSubs = prev.subscribers.map((sub) => {
+        const update = latestBySubId.get(sub.id);
+        if (!update) return sub;
+        if (sub.lastSentAt && Date.parse(sub.lastSentAt) > Date.parse(update.sentAt)) {
+          return sub;
+        }
+        const nextEmailStatus: EarlyAccessSubscriber['emailStatus'] =
+          update.status === 'sent' ? 'sent' : 'failed';
+        const nextCodeSent = update.status === 'sent' ? true : sub.codeSent;
+        const nextSentCode = update.status === 'sent' ? update.code : sub.sentCode;
+        if (
+          sub.emailStatus === nextEmailStatus &&
+          sub.codeSent === nextCodeSent &&
+          sub.lastSentAt === update.sentAt &&
+          sub.resendMessage === update.message
+        ) {
+          return sub;
+        }
+        changed = true;
+        return {
+          ...sub,
+          codeSent: nextCodeSent,
+          sentCode: nextSentCode,
+          lastSentAt: update.sentAt,
+          emailStatus: nextEmailStatus,
+          resendMessage: update.message,
+        };
+      });
+      if (!changed) return prev;
+      return { ...prev, subscribers: nextSubs };
+    });
+  }, []);
+
+  const placeOrder = useCallback(
+    async (payload: {
+      customerName: string;
+      customerEmail: string;
+      phone: string;
+      country: string;
+      countryCode: string;
+      dialCode: string;
+      city: string;
+      stateRegion: string;
+      postalCode: string;
+      address: string;
+      items: Array<{ product: ClubProduct; size: SizeOption; quantity: number }>;
+      paymentMethod: 'nardo_pay' | 'whatsapp';
+      clearCartAfter?: boolean;
+    }): Promise<ClubOrder> => {
+      const itemsSig = payload.items
+        .map((i) => `${i.product.id}:${i.size}:${i.quantity}`)
+        .join('|');
+      const sig = `${payload.customerEmail.trim().toLowerCase()}::${payload.paymentMethod}::${itemsSig}`;
+      const now = Date.now();
+      if (
+        lastOrderGuardRef.current &&
+        lastOrderGuardRef.current.sig === sig &&
+        now - lastOrderGuardRef.current.at < 4000
+      ) {
+        return lastOrderGuardRef.current.order;
+      }
+
+      const normalizedItems = payload.items.map((entry) => ({
+        ...entry,
+        product: getEffectiveProductWithShowcase(
+          entry.product,
+          state.settings.discountShowcase
+        ),
+      }));
+
+      const subtotal = normalizedItems.reduce(
+        (sum, entry) => sum + getEffectivePrice(entry.product) * entry.quantity,
+        0
+      );
+      const shippingFee = 0; // Worldwide Free Shipping
+      const discountAmount = 0;
+      const total = subtotal;
+
+      const draftOrder: ClubOrder = {
+        id: `ord-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        orderNumber: `CC-${Math.floor(100000 + Math.random() * 900000)}`,
+        customerName: payload.customerName.trim(),
+        customerEmail: payload.customerEmail.trim(),
+        phone: payload.phone.trim(),
+        country: payload.country.trim(),
+        countryCode: payload.countryCode,
+        dialCode: payload.dialCode,
+        city: payload.city.trim(),
+        stateRegion: payload.stateRegion.trim(),
+        postalCode: payload.postalCode.trim(),
+        address: payload.address.trim(),
+        items: normalizedItems.map((entry) => ({
+          productId: entry.product.id,
+          title: entry.product.title,
+          imageUrl: entry.product.imageUrl,
+          size: entry.size,
+          quantity: entry.quantity,
+          unitPrice: getEffectivePrice(entry.product),
+        })),
+        subtotal,
+        shippingFee,
+        discountAmount,
+        total,
+        currency: state.settings.currency || 'MAD',
+        paymentMethod: payload.paymentMethod,
+        paymentStatus:
+          payload.paymentMethod === 'nardo_pay'
+            ? 'pending_verification'
+            : 'whatsapp_order',
+        customerReceiptStatus: 'not_sent',
+        ownerReceiptStatus: 'not_sent',
+        status: 'pending',
+        createdAt: new Date().toISOString(),
+      };
+
+      const apiRes = await apiPlaceOrder(draftOrder);
+      if (!apiRes.ok) {
+        throw new Error(
+          apiRes.data?.error || 'Could not place order. Please review your bag and try again.'
+        );
+      }
+
+      const order: ClubOrder = apiRes.data?.order
+        ? { ...draftOrder, ...apiRes.data.order }
+        : draftOrder;
+
+      lastOrderGuardRef.current = { sig, at: now, order };
+
+      setCustomerOrderIds((prev) => {
+        const next = [order.id, ...prev.filter((id) => id !== order.id)].slice(0, 25);
+        try {
+          window.localStorage.setItem(CUSTOMER_ORDERS_KEY, JSON.stringify(next));
+        } catch {
+          // ignore
+        }
+        return next;
+      });
+
+      // Keep product stock unchanged while payment is pending verification;
+      // stock is atomically decremented once upon verified payment.
+      setState((prev) => ({
+        ...prev,
+        orders: [order, ...prev.orders.filter((o) => o.id !== order.id)],
+        cart: payload.clearCartAfter ? [] : prev.cart,
+      }));
+
+      void emitRealOrderEvent({
+        orderId: order.id,
+        orderNumber: order.orderNumber,
+        customerName: order.customerName,
+        total: order.total,
+        currency: order.currency,
+        country: order.country,
+        paymentMethod: order.paymentMethod,
+      });
+
+      return order;
+    },
+    [state.settings.currency, state.settings.discountShowcase]
+  );
+
+  const sendOrderReceiptEmails = useCallback(
+    async (order: ClubOrder, target: 'customer' | 'owner' | 'both') => {
+      let customerSent = false;
+      let ownerSent = false;
+      let custStatus: ClubOrder['customerReceiptStatus'] = order.customerReceiptStatus;
+      let custErr = order.customerReceiptError;
+      let ownStatus: ClubOrder['ownerReceiptStatus'] = order.ownerReceiptStatus;
+      let ownErr = order.ownerReceiptError;
+
+      if (target === 'customer' || target === 'both') {
+        if (!order.customerEmail) {
+          custStatus = 'failed';
+          custErr = 'Customer email missing on order.';
+        } else {
+          const html = renderCustomerReceiptEmailHtml(order, state.settings);
+          const res = await sendResendEmail({
+            to: order.customerEmail,
+            from: state.integrations.resendFromEmail,
+            subject: `${state.settings.brandName || 'CRESCENT CLUB®'} — Order Receipt ${order.orderNumber}`,
+            html,
+          });
+          if (res.ok && res.data.sent) {
+            custStatus = 'sent';
+            custErr = undefined;
+            customerSent = true;
+          } else {
+            custStatus = 'failed';
+            custErr = res.data.reason || res.data.error || 'Customer receipt email failed.';
+          }
+        }
+      }
+
+      if (target === 'owner' || target === 'both') {
+        const ownerEmail = (state.settings.ownerEmail || '').trim();
+        if (!ownerEmail) {
+          ownStatus = 'failed';
+          ownErr = 'Owner notification email not configured in Store Settings.';
+        } else {
+          const html = renderOwnerReceiptEmailHtml(order, state.settings);
+          const res = await sendResendEmail({
+            to: ownerEmail,
+            from: state.integrations.resendFromEmail,
+            subject: `[NEW ORDER] ${order.orderNumber} — ${order.customerName} (${order.country})`,
+            html,
+          });
+          if (res.ok && res.data.sent) {
+            ownStatus = 'sent';
+            ownErr = undefined;
+            ownerSent = true;
+          } else {
+            ownStatus = 'failed';
+            ownErr = res.data.reason || res.data.error || 'Owner receipt copy failed.';
+          }
+        }
+      }
+
+      setState((prev) => ({
+        ...prev,
+        orders: prev.orders.map((o) =>
+          o.id === order.id
+            ? {
+                ...o,
+                customerReceiptStatus: custStatus,
+                customerReceiptError: custErr,
+                ownerReceiptStatus: ownStatus,
+                ownerReceiptError: ownErr,
+              }
+            : o
+        ),
+      }));
+
+      return { customerSent, ownerSent, custErr, ownErr };
+    },
+    [state.integrations.resendFromEmail, state.settings]
+  );
+
+  const verifyOrderPayment = useCallback(
+    async (
+      orderId: string,
+      opts?: { transactionRef?: string; signature?: string }
+    ) => {
+      const order = state.orders.find((o) => o.id === orderId);
+      if (!order) return { verified: false, error: 'Order not found.' };
+
+      const verifyRes = await verifyNardoPayment({
+        orderNumber: order.orderNumber,
+        amount: order.total,
+        currency: order.currency,
+        transactionRef: opts?.transactionRef,
+        signature: opts?.signature,
+      });
+
+      if (!verifyRes.ok || !verifyRes.data.verified) {
+        return {
+          verified: false,
+          error:
+            verifyRes.data.error ||
+            'Payment could not be verified. Sign in as Admin/Owner or supply a signed NardoPay callback.',
+        };
+      }
+
+      const verifiedOrder: ClubOrder = {
+        ...order,
+        paymentStatus: 'verified_paid',
+        paymentVerifiedAt: verifyRes.data.verifiedAt || new Date().toISOString(),
+        paymentReference: verifyRes.data.reference || order.orderNumber,
+        status: order.status === 'pending' ? 'paid' : order.status,
+      };
+
+      setState((prev) => ({
+        ...prev,
+        orders: prev.orders.map((o) => (o.id === orderId ? verifiedOrder : o)),
+      }));
+
+      // Refresh authoritative stock & order state after atomic server deduction
+      await Promise.allSettled([refreshClubBackendState(), refreshStaffBackendData()]);
+
+      const mailRes = await sendOrderReceiptEmails(verifiedOrder, 'both');
+      return {
+        verified: true,
+        customerReceiptSent: mailRes.customerSent,
+        ownerReceiptSent: mailRes.ownerSent,
+      };
+    },
+    [refreshClubBackendState, refreshStaffBackendData, sendOrderReceiptEmails, state.orders]
+  );
+
+  const resendCustomerReceipt = useCallback(
+    async (orderId: string) => {
+      const order = state.orders.find((o) => o.id === orderId);
+      if (!order) return { sent: false, message: 'Order not found.' };
+      if (order.paymentMethod === 'nardo_pay' && order.paymentStatus !== 'verified_paid') {
+        return {
+          sent: false,
+          message: 'Verify NardoPay payment first before sending a confirmed paid customer receipt.',
+        };
+      }
+      const res = await sendOrderReceiptEmails(order, 'customer');
+      return {
+        sent: res.customerSent,
+        message: res.customerSent
+          ? `Customer receipt sent to ${order.customerEmail}.`
+          : res.custErr || 'Could not send customer receipt.',
+      };
+    },
+    [sendOrderReceiptEmails, state.orders]
+  );
+
+  const resendOwnerReceipt = useCallback(
+    async (orderId: string) => {
+      const order = state.orders.find((o) => o.id === orderId);
+      if (!order) return { sent: false, message: 'Order not found.' };
+      const res = await sendOrderReceiptEmails(order, 'owner');
+      return {
+        sent: res.ownerSent,
+        message: res.ownerSent
+          ? `Owner fulfillment copy sent to ${state.settings.ownerEmail}.`
+          : res.ownErr || 'Could not send owner receipt copy.',
+      };
+    },
+    [sendOrderReceiptEmails, state.orders, state.settings.ownerEmail]
+  );
+
+  const updateOrderStatus = useCallback(
+    async (
+      orderId: string,
+      status: ClubOrder['status']
+    ): Promise<{ ok: boolean; error?: string }> => {
+      const res = await apiUpdateOrderStatus(orderId, status);
+      if (!res.ok) {
+        return { ok: false, error: res.data?.error || 'Could not update order status.' };
+      }
+      setState((prev) => ({
+        ...prev,
+        orders: prev.orders.map((o) => (o.id === orderId ? { ...o, status } : o)),
+      }));
+      return { ok: true };
+    },
+    []
+  );
+
+  const resetDemoCatalog = useCallback(async (): Promise<{ ok: boolean; error?: string }> => {
+    const fresh = createDefaultClubState();
+    const res = await apiSaveProducts(fresh.products);
+    if (!res.ok) {
+      return { ok: false, error: res.data?.error || 'Could not restore catalog on server.' };
+    }
+    setState((prev) => ({
+      ...prev,
+      products: fresh.products,
+    }));
+    await refreshClubBackendState();
+    return { ok: true };
+  }, [refreshClubBackendState]);
+
+  const authInitialized =
+    !adminStatus.loading && !ownerStatus.loading && !earlyAccessLoading;
+
+  const canAccessStore =
+    state.settings.storeOpen !== false &&
+    (!state.settings.lockStorefront ||
+      earlyAccessUnlocked ||
+      adminStatus.authenticated ||
+      ownerStatus.authenticated);
+
+  const cartCount = state.cart.reduce((sum, item) => sum + item.quantity, 0);
+
+  const footerRegions =
+    state.settings.footerConfig?.regions && state.settings.footerConfig.regions.length > 0
+      ? state.settings.footerConfig.regions
+      : STOREFRONT_CONFIG.footer.regions;
+
+  const activeFooterRegion =
+    footerRegions.find((r) => r.code === selectedRegionCode) ||
+    footerRegions.find(
+      (r) =>
+        r.code ===
+        (state.settings.footerConfig?.defaultRegionCode ||
+          STOREFRONT_CONFIG.footer.defaultRegionCode)
+    ) ||
+    footerRegions[0];
+
+  return (
+    <ClubContext.Provider
+      value={{
+        state,
+        adminStatus,
+        ownerStatus,
+        earlyAccessUnlocked,
+        earlyAccessLoading,
+        authInitialized,
+        canAccessStore,
+        cartCount,
+        activePasscode,
+        testMode,
+        setTestMode,
+        selectedRegionCode,
+        setSelectedRegionCode,
+        activeFooterRegion,
+        customerOrderIds,
+        refreshAdminStatus,
+        refreshOwnerStatus,
+        refreshEarlyAccessStatus,
+        claimAdmin,
+        loginAdmin,
+        logoutAdmin,
+        claimOwner,
+        loginOwner,
+        logoutOwner,
+        unlockWithCode,
+        lockVisitorAccess,
+        updateSettings,
+        updateIntegrations,
+        createAccessPassword,
+        toggleAccessPassword,
+        regenerateAccessPassword,
+        updateAccessPassword,
+        deleteAccessPassword,
+        upsertProduct,
+        deleteProduct,
+        addToCart,
+        updateCartQty,
+        removeFromCart,
+        clearCart,
+        registerSubscriber,
+        setSubscriberStatus,
+        deleteSubscriber,
+        sendCodeToSubscriber,
+        sendCodeToAllEmailSubscribers,
+        syncScheduleResults,
+        placeOrder,
+        verifyOrderPayment,
+        resendCustomerReceipt,
+        resendOwnerReceipt,
+        updateOrderStatus,
+        resetDemoCatalog,
+        syncAllToD1,
+      }}
+    >
+      {children}
+    </ClubContext.Provider>
+  );
+}
+
+export function useClub() {
+  const ctx = useContext(ClubContext);
+  if (!ctx) throw new Error('useClub must be used inside ClubProvider');
+  return ctx;
+}

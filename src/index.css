@@ -1,0 +1,99 @@
+@import "tailwindcss";
+
+@layer base {
+  :root {
+    --font-sans: 'DM Sans', 'Helvetica Neue', Helvetica, Arial, sans-serif;
+    --font-serif: 'Playfair Display', Georgia, serif;
+    --font-mono: 'JetBrains Mono', monospace;
+  }
+
+  html,
+  body {
+    background-color: #060608;
+    color: #ffffff;
+    font-family: var(--font-sans);
+    overflow-x: hidden;
+  }
+
+  .font-editorial {
+    font-family: var(--font-serif);
+  }
+
+  .font-mono-tabular {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Black-and-Charcoal Streetwear Camouflage Identity Pattern */
+.crescent-camo-pattern {
+  background-color: #060608;
+  background-image: url('/assets/aistudio/image_93806046.png');
+  background-size: 460px 460px;
+  background-repeat: repeat;
+}
+
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: #070709;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #232329;
+  border-radius: 3px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #3a3a44;
+}
+
+@media print {
+  body {
+    background: #ffffff !important;
+    color: #000000 !important;
+  }
+  body:not(:has(.print-area)) #root {
+    display: none !important;
+  }
+  .no-print {
+    display: none !important;
+  }
+  .print-area {
+    background: #ffffff !important;
+    color: #000000 !important;
+    border-color: #d4d4d4 !important;
+    box-shadow: none !important;
+  }
+  .print-area * {
+    color: #000000 !important;
+    border-color: #d4d4d4 !important;
+  }
+}
+
+@keyframes crescent-marquee {
+  0% {
+    transform: translate3d(0, 0, 0);
+  }
+  100% {
+    transform: translate3d(-50%, 0, 0);
+  }
+}
+
+.animate-crescent-marquee {
+  display: flex;
+  width: max-content;
+  animation: crescent-marquee var(--marquee-duration, 22s) linear infinite;
+}
+
+.marquee-pause-on-hover:hover .animate-crescent-marquee {
+  animation-play-state: paused;
+}
+
