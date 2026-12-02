@@ -395,7 +395,7 @@ await db.exec(`CREATE TABLE IF NOT EXISTS products (
     featured INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
-  );`);
+  );`
     );
     CREATE TABLE IF NOT EXISTS subscribers (
       id TEXT PRIMARY KEY,
