@@ -1,0 +1,14 @@
+name = "crescentclub-api"
+main = "workers/api.ts"
+compatibility_date = "2026-12-02"
+compatibility_flags = ["nodejs_compat"]
+
+[[d1_databases]]
+binding = "DB"
+database_name = "crescentclub-db"
+database_id = "ccb2a3ea-aff3-4ba1-ae1d-8c573b9c9644"
+migrations_dir = "d1/migrations"
+
+[[r2_buckets]]
+binding = "IMAGES_BUCKET"
+bucket_name = "crescent-club-images"
