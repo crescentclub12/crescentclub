@@ -395,23 +395,22 @@ await db.exec(`CREATE TABLE IF NOT EXISTS products (
     featured INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
-  );`
-    );
-    CREATE TABLE IF NOT EXISTS subscribers (
-      id TEXT PRIMARY KEY,
-      contact TEXT NOT NULL UNIQUE,
-      type TEXT NOT NULL DEFAULT 'email',
-      country_code TEXT,
-      country_name TEXT,
-      dial_code TEXT,
-      status TEXT NOT NULL DEFAULT 'pending',
-      created_at TEXT NOT NULL,
-      code_sent INTEGER NOT NULL DEFAULT 0,
-      sent_code TEXT,
-      last_sent_at TEXT,
-      email_status TEXT NOT NULL DEFAULT 'not_sent',
-      resend_message TEXT
-    );
+  );`);
+     await db.exec(`CREATE TABLE IF NOT EXISTS subscribers (
+    id TEXT PRIMARY KEY,
+    contact TEXT NOT NULL UNIQUE,
+    type TEXT NOT NULL DEFAULT 'email',
+    country_code TEXT,
+    country_name TEXT,
+    dial_code TEXT,
+    status TEXT NOT NULL DEFAULT 'pending',
+    created_at TEXT NOT NULL,
+    code_sent INTEGER NOT NULL DEFAULT 0,
+    sent_code TEXT,
+    last_sent_at TEXT,
+    email_status TEXT NOT NULL DEFAULT 'not_sent',
+    resend_message TEXT
+  );`);
     CREATE TABLE IF NOT EXISTS orders (
       id TEXT PRIMARY KEY,
       order_number TEXT NOT NULL UNIQUE,
