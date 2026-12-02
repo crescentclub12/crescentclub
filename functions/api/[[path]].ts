@@ -378,8 +378,7 @@ function safeJsonParse<T>(raw: unknown, fallback: T): T {
 // =========================================================================
 async function ensureD1Tables(db: D1Database): Promise<void> {
   if (tablesInitialized) return;
-  await db.exec(`
-    CREATE TABLE IF NOT EXISTS club_settings (
+ await db.exec(`CREATE TABLE IF NOT EXISTS club_settings (
       key TEXT PRIMARY KEY,
       value_json TEXT NOT NULL,
       updated_at TEXT NOT NULL
