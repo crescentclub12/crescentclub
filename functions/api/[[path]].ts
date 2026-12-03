@@ -2007,15 +2007,20 @@ export async function onRequest(context: {
         stmts.push(
           env.DB.prepare(
             `INSERT INTO products (
-              id, title, category, description, image_url, back_image_url, gallery_json,
-              price, on_sale, old_price, sale_price, sizes_json, stock, featured, active, created_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            ON CONFLICT(id) DO UPDATE SET
-              title = excluded.title, category = excluded.category, description = excluded.description,
-              image_url = excluded.image_url, back_image_url = excluded.back_image_url, gallery_json = excluded.gallery_json,
-              price = excluded.price, on_sale = excluded.on_sale, old_price = excluded.old_price, sale_price = excluded.sale_price,
-              sizes_json = excluded.sizes_json, stock = excluded.stock, featured = excluded.featured, active = excluded.active, updated_at = excluded.updated_at`
-          ).bind(
+       id, title, category, description, image_url, back_image_url, gallery_json,
+price, on_sale, old_price, sale_price, sizes_json, stock, featured, active,
+is_mystery, mystery_config_json, created_at, updated_at
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+ON CONFLICT(id) DO UPDATE SET
+  title = excluded.title, category = excluded.category, description = excluded.description,
+  image_url = excluded.image_url, back_image_url = excluded.back_image_url, gallery_json = excluded.gallery_json,
+  price = excluded.price, on_sale = excluded.on_sale, old_price = excluded.old_price, sale_price = excluded.sale_price,
+  sizes_json = excluded.sizes_json, stock = excluded.stock, featured = excluded.featured,
+  active = excluded.active,
+  is_mystery = excluded.is_mystery,
+  mystery_config_json = excluded.mystery_config_json,
+  updated_at = excluded.updated_at`
+).bind(
             String(p.id),
             String(p.title).trim(),
             String(p.category || 'SHELLS'),
@@ -2031,6 +2036,12 @@ export async function onRequest(context: {
             Math.max(0, Math.floor(Number(p.stock) || 0)),
             p.featured ? 1 : 0,
             p.active !== false ? 1 : 0,
+            p.isMystery ? 1 : 0,
+JSON.stringify(
+  p.mysteryConfig && typeof p.mysteryConfig === 'object'
+    ? p.mysteryConfig
+    : {}
+),
             String(p.createdAt || now),
             now
           )
@@ -2122,38 +2133,48 @@ export async function onRequest(context: {
         lowStockList.push({ id: pid, title, stock: cleanStock });
       }
 
-      stmts.push(
-        env.DB.prepare(
-          `INSERT INTO products (
-            id, title, category, description, image_url, back_image_url, gallery_json,
-            price, on_sale, old_price, sale_price, sizes_json, stock, featured, active, created_at, updated_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-          ON CONFLICT(id) DO UPDATE SET
-            title = excluded.title, category = excluded.category, description = excluded.description,
-            image_url = excluded.image_url, back_image_url = excluded.back_image_url, gallery_json = excluded.gallery_json,
-            price = excluded.price, on_sale = excluded.on_sale, old_price = excluded.old_price, sale_price = excluded.sale_price,
-            sizes_json = excluded.sizes_json, stock = excluded.stock, featured = excluded.featured, active = excluded.active, updated_at = excluded.updated_at`
-        ).bind(
-          pid,
-          title,
-          String(p.category || 'SHELLS'),
-          String(p.description || ''),
-          imgUrl,
-          p.backImageUrl ? String(p.backImageUrl) : null,
-          JSON.stringify(gallery.length > 0 ? gallery : imgUrl ? [imgUrl] : []),
-          Math.max(0, Number(p.price) || 0),
-          p.onSale ? 1 : 0,
-          Math.max(0, Number(p.oldPrice) || 0),
-          Math.max(0, Number(p.salePrice) || 0),
-          JSON.stringify(sizes),
-          cleanStock,
-          p.featured ? 1 : 0,
-          isActive,
-          String(p.createdAt || now),
-          now
-        )
-      );
-    }
+    stmts.push(
+  env.DB.prepare(
+    `INSERT INTO products (
+      id, title, category, description, image_url, back_image_url, gallery_json,
+      price, on_sale, old_price, sale_price, sizes_json, stock, featured, active,
+      is_mystery, mystery_config_json, created_at, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(id) DO UPDATE SET
+      title = excluded.title, category = excluded.category, description = excluded.description,
+      image_url = excluded.image_url, back_image_url = excluded.back_image_url, gallery_json = excluded.gallery_json,
+      price = excluded.price, on_sale = excluded.on_sale, old_price = excluded.old_price, sale_price = excluded.sale_price,
+      sizes_json = excluded.sizes_json, stock = excluded.stock, featured = excluded.featured,
+      active = excluded.active,
+      is_mystery = excluded.is_mystery,
+      mystery_config_json = excluded.mystery_config_json,
+      updated_at = excluded.updated_at`
+  ).bind(
+    pid,
+    title,
+    String(p.category || 'SHELLS'),
+    String(p.description || ''),
+    imgUrl,
+    p.backImageUrl ? String(p.backImageUrl) : null,
+    JSON.stringify(gallery.length > 0 ? gallery : imgUrl ? [imgUrl] : []),
+    Math.max(0, Number(p.price) || 0),
+    p.onSale ? 1 : 0,
+    Math.max(0, Number(p.oldPrice) || 0),
+    Math.max(0, Number(p.salePrice) || 0),
+    JSON.stringify(sizes),
+    cleanStock,
+    p.featured ? 1 : 0,
+    isActive,
+    p.isMystery ? 1 : 0,
+    JSON.stringify(
+      p.mysteryConfig && typeof p.mysteryConfig === 'object'
+        ? p.mysteryConfig
+        : {}
+    ),
+    String(p.createdAt || now),
+    now
+  )
+);
 
     if (stmts.length > 0) {
       await env.DB.batch(stmts);
