@@ -6,7 +6,7 @@ import { HomeLogo3D } from '../components/HomeLogo3D.tsx';
 import { InternationalPhoneInput } from '../components/InternationalPhoneInput.tsx';
 import { StoreFooterExtras } from '../components/StoreFooterExtras.tsx';
 import { DEFAULT_BRAND_LOGO_URL, computeCountdown } from '../lib/clubData.ts';
-import { hasCompletedBoutiqueIntro } from '../lib/introSession.ts';
+import { markBoutiqueIntroCompleted } from '../lib/introSession.ts';
 import { useClub } from '../lib/authContext.tsx';
 import { useRouter } from '../lib/router.tsx';
 
@@ -25,9 +25,8 @@ export function HomePage() {
     unlockWithCode,
     registerSubscriber,
   } = useClub();
-  const { navigate, search } = useRouter();
+  const { navigate } = useRouter();
   const { settings } = state;
-  const isGatePreviewRequested = search.includes('gate=1');
 
   const [countdown, setCountdown] = useState(() =>
     computeCountdown(settings.countdownTargetIso, settings.countdownTimezone)
@@ -55,8 +54,11 @@ export function HomePage() {
     };
   }, []);
 
-  const smoothNavigate = (target: string) => {
+  const smoothNavigate = (target: string, skipIntro = false) => {
     if (enteringTarget) return;
+    if (skipIntro) {
+      markBoutiqueIntroCompleted();
+    }
     setEnteringTarget(target);
     enterTimerRef.current = window.setTimeout(() => {
       navigate(target);
@@ -64,27 +66,6 @@ export function HomePage() {
   };
 
   const ready = authInitialized && clubStateLoaded;
-
-  useEffect(() => {
-    if (!ready) return;
-    if (isGatePreviewRequested) return;
-    if (adminStatus.authenticated || ownerStatus.authenticated) return;
-    if (!canAccessStore) return;
-
-    if (!hasCompletedBoutiqueIntro() && settings.showBoutiqueIntro !== false) {
-      navigate('/boutique', { replace: true });
-      return;
-    }
-    navigate('/store', { replace: true });
-  }, [
-    adminStatus.authenticated,
-    canAccessStore,
-    isGatePreviewRequested,
-    navigate,
-    ownerStatus.authenticated,
-    ready,
-    settings.showBoutiqueIntro,
-  ]);
 
   useEffect(() => {
     setCountdown(computeCountdown(settings.countdownTargetIso, settings.countdownTimezone));
@@ -139,8 +120,7 @@ export function HomePage() {
         smoothNavigate('/closed');
         return;
       }
-      const shouldPlayIntro =
-        settings.showBoutiqueIntro !== false && !hasCompletedBoutiqueIntro();
+      const shouldPlayIntro = settings.showBoutiqueIntro !== false;
       smoothNavigate(shouldPlayIntro ? '/boutique' : '/store');
     } finally {
       setVerifyingCode(false);
@@ -149,34 +129,6 @@ export function HomePage() {
 
   const isStoreClosedForPublic =
     settings.storeOpen === false && !adminStatus.authenticated && !ownerStatus.authenticated;
-
-  const autoEnteringPublicStore =
-    ready &&
-    canAccessStore &&
-    !isGatePreviewRequested &&
-    !adminStatus.authenticated &&
-    !ownerStatus.authenticated;
-
-  if (!ready || autoEnteringPublicStore) {
-    return (
-      <CrescentBackdrop className="min-h-screen text-white flex items-center justify-center">
-        <div className="flex flex-col items-center justify-center px-6 py-12 text-center space-y-4">
-          <img
-            src={settings.brandLogoUrl || DEFAULT_BRAND_LOGO_URL}
-            alt={settings.brandName || 'CRESCENT CLUB®'}
-            className={`h-14 sm:h-16 w-auto object-contain opacity-85 ${
-              (settings.brandLogoUrl || DEFAULT_BRAND_LOGO_URL) === DEFAULT_BRAND_LOGO_URL
-                ? 'brightness-0 invert'
-                : ''
-            }`}
-          />
-          <p className="text-[10px] uppercase tracking-[0.28em] text-[#888892]">
-            {settings.brandName || 'CRESCENT CLUB®'}
-          </p>
-        </div>
-      </CrescentBackdrop>
-    );
-  }
 
   return (
     <CrescentBackdrop>
@@ -197,8 +149,8 @@ export function HomePage() {
             </div>
           </div>
 
-          {/* Optional Scheduled Drop Countdown (only when explicitly enabled by Admin & active) */}
-          {settings.showCountdown === true && !countdown.expired && (
+          {/* Optional Scheduled Drop Countdown (only after backend load, when explicitly enabled by Admin & active) */}
+          {ready && settings.showCountdown === true && !countdown.expired && (
             <section
               aria-label="Drop countdown"
               className="w-full bg-[#09090C]/88 border border-[#222228] p-5"
@@ -232,8 +184,8 @@ export function HomePage() {
             </section>
           )}
 
-          {/* Single Unified Early Access Request System (Email or International Phone) */}
-          {settings.showEarlyAccessForm && (
+          {/* Single Unified Early Access Request System (when gate is active & store requires code) */}
+          {ready && settings.showEarlyAccessForm && !canAccessStore && !isStoreClosedForPublic && (
             <section
               aria-label="Early access registration"
               className="w-full bg-[#09090C]/90 border border-[#222228] p-5 sm:p-6 space-y-4 text-left"
@@ -326,7 +278,7 @@ export function HomePage() {
 
           {/* Store Closed Notice OR Early Access Password Gate OR Direct Entry */}
           <section className="w-full space-y-3 bg-[#09090C]/90 border border-[#222228] p-5">
-            {!authInitialized ? (
+            {!ready ? (
               <div className="py-3 text-center">
                 <p className="text-[10px] uppercase tracking-[0.24em] text-[#888892]">
                   VERIFYING ACCESS...
@@ -348,18 +300,37 @@ export function HomePage() {
                   VIEW STORE STATUS
                 </button>
               </div>
-            ) : canAccessStore && !enteringTarget ? (
-              <button
-                type="button"
-                disabled={Boolean(enteringTarget)}
-                onClick={() =>
-                  smoothNavigate(settings.showBoutiqueIntro !== false ? '/boutique' : '/store')
-                }
-                className="w-full inline-flex items-center justify-center gap-2.5 border border-white bg-black/80 hover:bg-white hover:text-black text-white py-3.5 px-6 text-xs font-semibold uppercase tracking-[0.24em] transition-colors disabled:opacity-60 cursor-pointer"
-              >
-                <span>{enteringTarget ? 'ENTERING...' : 'ENTER STORE'}</span>
-                <ArrowRight className="h-4 w-4" />
-              </button>
+            ) : canAccessStore ? (
+              <div className="space-y-2.5">
+                <button
+                  type="button"
+                  disabled={Boolean(enteringTarget)}
+                  onClick={() =>
+                    smoothNavigate(settings.showBoutiqueIntro !== false ? '/boutique' : '/store')
+                  }
+                  className="w-full inline-flex items-center justify-center gap-2.5 bg-white text-black hover:bg-[#E5E5E5] py-3.5 px-6 text-xs font-semibold uppercase tracking-[0.24em] transition-colors disabled:opacity-60 cursor-pointer"
+                >
+                  <span>
+                    {enteringTarget
+                      ? 'ENTERING...'
+                      : settings.showBoutiqueIntro !== false
+                      ? 'ENTER BOUTIQUE'
+                      : 'ENTER STORE'}
+                  </span>
+                  <ArrowRight className="h-4 w-4" />
+                </button>
+                {settings.showBoutiqueIntro !== false && (
+                  <button
+                    type="button"
+                    disabled={Boolean(enteringTarget)}
+                    onClick={() => smoothNavigate('/store', true)}
+                    className="w-full inline-flex items-center justify-center gap-2 border border-[#26262C] bg-black/60 hover:border-white text-[#A3A3AF] hover:text-white py-2.5 px-4 text-[10px] uppercase tracking-[0.22em] transition-colors disabled:opacity-60 cursor-pointer"
+                  >
+                    <span>SKIP INTRO</span>
+                    <ArrowRight className="h-3 w-3" />
+                  </button>
+                )}
+              </div>
             ) : (
               <form onSubmit={handleCodeSubmit} className="space-y-2.5">
                 <div className="flex items-center justify-center gap-1.5 text-[10px] uppercase tracking-[0.22em] text-[#9A9AA6]">

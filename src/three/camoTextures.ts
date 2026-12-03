@@ -546,3 +546,152 @@ export function createFloorLightSpillTexture(): THREE.CanvasTexture {
   tex.needsUpdate = true;
   return tex;
 }
+
+/**
+ * Generates poured architectural dark concrete PBR textures with formwork tie-rod
+ * recesses, subtle seam reveals, aggregate grain, and matte-honed roughness modulation.
+ */
+export function createArchitecturalConcreteTextures(
+  renderer: THREE.WebGLRenderer,
+  repeatX = 3,
+  repeatY = 2,
+  seed = 8081
+): CamoTextureSet {
+  const size = 512;
+  const rand = seededRandom(seed);
+
+  const colorCanvas = document.createElement('canvas');
+  colorCanvas.width = size;
+  colorCanvas.height = size;
+  const cCtx = colorCanvas.getContext('2d')!;
+
+  const roughCanvas = document.createElement('canvas');
+  roughCanvas.width = size;
+  roughCanvas.height = size;
+  const rCtx = roughCanvas.getContext('2d')!;
+
+  const bumpCanvas = document.createElement('canvas');
+  bumpCanvas.width = size;
+  bumpCanvas.height = size;
+  const bCtx = bumpCanvas.getContext('2d')!;
+
+  cCtx.fillStyle = '#141519';
+  cCtx.fillRect(0, 0, size, size);
+  rCtx.fillStyle = '#d4d4d4';
+  rCtx.fillRect(0, 0, size, size);
+  bCtx.fillStyle = '#808080';
+  bCtx.fillRect(0, 0, size, size);
+
+  // Mineral trowel tonal clouds
+  for (let i = 0; i < 48; i++) {
+    const x = rand() * size;
+    const y = rand() * size;
+    const r = 34 + rand() * 88;
+    const bright = rand() > 0.5;
+    for (const ox of [-size, 0, size]) {
+      for (const oy of [-size, 0, size]) {
+        const g = cCtx.createRadialGradient(x + ox, y + oy, 2, x + ox, y + oy, r);
+        g.addColorStop(0, bright ? 'rgba(34, 36, 42, 0.24)' : 'rgba(8, 9, 12, 0.28)');
+        g.addColorStop(1, 'rgba(20, 21, 25, 0)');
+        cCtx.fillStyle = g;
+        cCtx.fillRect(0, 0, size, size);
+
+        const rg = rCtx.createRadialGradient(x + ox, y + oy, 2, x + ox, y + oy, r);
+        rg.addColorStop(0, bright ? 'rgba(182, 182, 182, 0.22)' : 'rgba(228, 228, 228, 0.22)');
+        rg.addColorStop(1, 'rgba(212, 212, 212, 0)');
+        rCtx.fillStyle = rg;
+        rCtx.fillRect(0, 0, size, size);
+      }
+    }
+  }
+
+  // Fine mineral pitting & aggregate speckle
+  for (let i = 0; i < 1600; i++) {
+    const x = rand() * size;
+    const y = rand() * size;
+    const rad = 0.5 + rand() * 1.4;
+    const pit = rand() > 0.72;
+    cCtx.fillStyle = pit ? 'rgba(6, 7, 9, 0.55)' : 'rgba(42, 44, 52, 0.22)';
+    cCtx.beginPath();
+    cCtx.arc(x, y, rad, 0, Math.PI * 2);
+    cCtx.fill();
+
+    if (pit) {
+      bCtx.fillStyle = 'rgba(48, 48, 48, 0.65)';
+      bCtx.beginPath();
+      bCtx.arc(x, y, rad, 0, Math.PI * 2);
+      bCtx.fill();
+    }
+  }
+
+  // Architectural formwork panel seams (2x2 slabs)
+  cCtx.strokeStyle = 'rgba(4, 4, 6, 0.85)';
+  cCtx.lineWidth = 2.5;
+  bCtx.strokeStyle = '#323232';
+  bCtx.lineWidth = 3;
+  rCtx.strokeStyle = '#eeeeee';
+  rCtx.lineWidth = 3;
+  for (const pos of [0, size * 0.5]) {
+    for (const ctx of [cCtx, bCtx, rCtx]) {
+      ctx.beginPath();
+      ctx.moveTo(pos, 0);
+      ctx.lineTo(pos, size);
+      ctx.moveTo(0, pos);
+      ctx.lineTo(size, pos);
+      ctx.stroke();
+    }
+  }
+
+  // Formwork tie-rod cone holes (2 per panel)
+  const tieCoords = [
+    [size * 0.12, size * 0.25],
+    [size * 0.38, size * 0.25],
+    [size * 0.62, size * 0.25],
+    [size * 0.88, size * 0.25],
+    [size * 0.12, size * 0.75],
+    [size * 0.38, size * 0.75],
+    [size * 0.62, size * 0.75],
+    [size * 0.88, size * 0.75],
+  ];
+  for (const [tx, ty] of tieCoords) {
+    cCtx.fillStyle = 'rgba(5, 6, 8, 0.8)';
+    cCtx.beginPath();
+    cCtx.arc(tx, ty, 5.5, 0, Math.PI * 2);
+    cCtx.fill();
+    cCtx.strokeStyle = 'rgba(65, 68, 78, 0.28)';
+    cCtx.lineWidth = 1.2;
+    cCtx.stroke();
+
+    bCtx.fillStyle = '#242424';
+    bCtx.beginPath();
+    bCtx.arc(tx, ty, 5.5, 0, Math.PI * 2);
+    bCtx.fill();
+  }
+
+  const maxAniso = Math.min(8, renderer.capabilities.getMaxAnisotropy());
+  const configureTex = (tex: THREE.CanvasTexture, isColor: boolean) => {
+    tex.wrapS = THREE.RepeatWrapping;
+    tex.wrapT = THREE.RepeatWrapping;
+    tex.repeat.set(repeatX, repeatY);
+    tex.anisotropy = maxAniso;
+    tex.colorSpace = isColor ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+    tex.needsUpdate = true;
+    return tex;
+  };
+
+  const map = configureTex(new THREE.CanvasTexture(colorCanvas), true);
+  const roughnessMap = configureTex(new THREE.CanvasTexture(roughCanvas), false);
+  const bumpMap = configureTex(new THREE.CanvasTexture(bumpCanvas), false);
+
+  return {
+    map,
+    roughnessMap,
+    bumpMap,
+    dispose: () => {
+      map.dispose();
+      roughnessMap.dispose();
+      bumpMap.dispose();
+    },
+  };
+}
+

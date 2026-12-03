@@ -56,6 +56,8 @@ export function HomeLogo3D({ className = '' }: HomeLogo3DProps) {
     const isSoftwareGl = isSoftwareWebGL();
     const width = Math.max(260, container.clientWidth || 440);
     const height = Math.max(180, container.clientHeight || 240);
+    const isMobileViewport =
+      width < 768 || /iPhone|iPad|iPod|Android/i.test(navigator.userAgent || '');
 
     let renderer: THREE.WebGLRenderer;
     try {
@@ -87,7 +89,9 @@ export function HomeLogo3D({ className = '' }: HomeLogo3DProps) {
     }
 
     renderer.setSize(width, height);
-    renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2));
+    renderer.setPixelRatio(
+      isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, isMobileViewport ? 1.5 : 2)
+    );
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.25;
@@ -143,7 +147,11 @@ export function HomeLogo3D({ className = '' }: HomeLogo3DProps) {
     scene.add(shadowPlane);
 
     const pivotGroup = new THREE.Group();
+    pivotGroup.position.set(0, 0, 0);
+    pivotGroup.rotation.set(0, 0, 0);
     scene.add(pivotGroup);
+
+    const clock = new THREE.Clock();
 
     buildCrescentLogo3D({
       logoUrl,
@@ -158,6 +166,7 @@ export function HomeLogo3D({ className = '' }: HomeLogo3DProps) {
           return;
         }
         logoResult = res;
+        pivotGroup.rotation.set(0, 0, 0);
         pivotGroup.add(res.group);
         if (!isSoftwareGl && ctxGuard.isContextAlive()) {
           renderer.compile(scene, camera);
@@ -167,6 +176,8 @@ export function HomeLogo3D({ className = '' }: HomeLogo3DProps) {
           setLoading3D(false);
           return;
         }
+        clock.getDelta();
+        renderer.render(scene, camera);
         setFallbackVisible(false);
         setLoading3D(false);
       })
@@ -177,17 +188,29 @@ export function HomeLogo3D({ className = '' }: HomeLogo3DProps) {
         }
       });
 
+    let lastW = width;
+    let lastH = height;
     const handleResize = () => {
       if (!container || disposed || !ctxGuard.isContextAlive()) return;
       const w = Math.max(260, container.clientWidth || 440);
       const h = Math.max(180, container.clientHeight || 240);
+      if (w === lastW && h === lastH) return;
+      lastW = w;
+      lastH = h;
+      const mobileNow =
+        w < 768 || /iPhone|iPad|iPod|Android/i.test(navigator.userAgent || '');
       camera.aspect = w / h;
       camera.updateProjectionMatrix();
+      renderer.setPixelRatio(
+        isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, mobileNow ? 1.5 : 2)
+      );
       renderer.setSize(w, h);
     };
     window.addEventListener('resize', handleResize);
-
-    const clock = new THREE.Clock();
+    window.addEventListener('orientationchange', handleResize);
+    const resizeObserver =
+      typeof ResizeObserver !== 'undefined' ? new ResizeObserver(handleResize) : null;
+    resizeObserver?.observe(container);
 
     function afterDraw(cb: () => void) {
       if (disposed || !ctxGuard.isContextAlive()) return;
@@ -214,16 +237,17 @@ export function HomeLogo3D({ className = '' }: HomeLogo3DProps) {
       frameId = window.setTimeout(poll, 5);
     }
 
+    const FULL_TURN = Math.PI * 2;
     const reducedMotion = isReducedMotionPreferred();
     let isPageHidden = typeof document !== 'undefined' && document.hidden;
 
     const tick = () => {
       if (disposed || !ctxGuard.isContextAlive() || isPageHidden) return;
       const delta = Math.min(clock.getDelta(), 0.1);
-      if (animateRef.current && !reducedMotion) {
+      if (animateRef.current && !reducedMotion && logoResult) {
         const rate =
           speedRef.current === 'slow' ? 0.3 : speedRef.current === 'editorial' ? 0.85 : 0.56;
-        pivotGroup.rotation.y += delta * rate;
+        pivotGroup.rotation.y = (pivotGroup.rotation.y + delta * rate) % FULL_TURN;
       }
       renderer.render(scene, camera);
       if (!ctxGuard.isContextAlive()) return;
@@ -255,6 +279,8 @@ export function HomeLogo3D({ className = '' }: HomeLogo3DProps) {
       clearTimeout(frameId);
       document.removeEventListener('visibilitychange', handleVisibilityChange);
       window.removeEventListener('resize', handleResize);
+      window.removeEventListener('orientationchange', handleResize);
+      resizeObserver?.disconnect();
       ctxGuard.detach();
       if (logoResult) logoResult.dispose();
       shadowGeo.dispose();
