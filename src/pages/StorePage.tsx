@@ -23,6 +23,9 @@ import { StoreFooterExtras } from '../components/StoreFooterExtras.tsx';
 const CheckoutModal = lazy(() =>
   import('../components/CheckoutModal.tsx').then((m) => ({ default: m.CheckoutModal }))
 );
+const NavLogo3D = lazy(() =>
+  import('../components/NavLogo3D.tsx').then((m) => ({ default: m.NavLogo3D }))
+);
 const HomeLogo3D = lazy(() =>
   import('../components/HomeLogo3D.tsx').then((m) => ({ default: m.HomeLogo3D }))
 );
@@ -302,7 +305,13 @@ export function StorePage() {
           </div>
 
           <div className="flex items-center justify-center shrink-0">
-            <BrandLogo heightClass="h-9 sm:h-10" enableSecretAdminTap />
+            <Suspense
+              fallback={
+                <div aria-hidden="true" className="w-[125px] h-9 sm:h-10" />
+              }
+            >
+              <NavLogo3D />
+            </Suspense>
           </div>
 
           <div className="flex items-center justify-end gap-2 sm:gap-3 flex-1">
@@ -431,31 +440,6 @@ export function StorePage() {
 
       {/* Studio Garment Grid over Crescent Backdrop */}
       <main className="flex-1 mx-auto w-full max-w-6xl px-4 sm:px-8 py-10 sm:py-16">
-        {/* Prominent 3D CRESCENT CLUB Rotating Logo Hero */}
-        <section
-          aria-label="Crescent Club 3D Emblem"
-          className="w-full mb-8 sm:mb-12 flex flex-col items-center text-center"
-        >
-          <Suspense
-            fallback={
-              <div
-                aria-hidden="true"
-                className="w-full max-w-[460px] h-[200px] sm:h-[245px] mx-auto"
-              />
-            }
-          >
-            <HomeLogo3D enableSecretTap={false} />
-          </Suspense>
-          <div className="mt-2 space-y-1">
-            <h1 className="text-xs sm:text-sm font-semibold uppercase tracking-[0.32em] text-white">
-              {settings.brandName || 'CRESCENT CLUB®'}
-            </h1>
-            <p className="text-[10px] sm:text-[11px] uppercase tracking-[0.24em] text-[#8E8E9A]">
-              {settings.brandTagline || 'NOT MADE TO BLEND.'}
-            </p>
-          </div>
-        </section>
-
         <DiscountShowcaseSection
           onSelectProduct={openProductDetail}
           onQuickAddProduct={handleQuickAddToCart}

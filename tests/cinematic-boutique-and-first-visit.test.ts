@@ -85,7 +85,7 @@ test('Boutique3D uses concrete + camo luxury architecture, camera-locked choreog
 test('Storefront & showcase maintain camo backdrop and frameless studio grid cards with ADD TO CART', () => {
   const storePage = readProjectFile('src/pages/StorePage.tsx');
   assert.match(storePage, /CrescentBackdrop/);
-  assert.match(storePage, /<HomeLogo3D enableSecretTap=\{false\} \/>/);
+  assert.match(storePage, /NavLogo3D/);
   assert.match(storePage, /grid-cols-2 sm:grid-cols-3/);
   assert.match(storePage, /ADD TO CART/);
   assert.match(storePage, /resolveStorefrontProductImage/);
