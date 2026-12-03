@@ -858,6 +858,11 @@ function d1RowToProduct(row: Record<string, unknown>) {
     sizes,
     stock: Number(row.stock) || 0,
     featured: Boolean(row.featured),
+    isMystery: Number(row.is_mystery) === 1,
+mysteryConfig: safeJsonParse<Record<string, unknown>>(
+  row.mystery_config_json,
+  {}
+),
     active: row.active === undefined || row.active === null ? true : Boolean(row.active),
     createdAt: String(row.created_at || ''),
   };
