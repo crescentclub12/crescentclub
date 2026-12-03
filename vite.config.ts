@@ -4,12 +4,26 @@ import fs from 'fs';
 import path from 'path';
 import {defineConfig} from 'vite';
 import {VitePWA} from 'vite-plugin-pwa';
+import {applyRolePwaHtmlHead} from './server-html-roles.ts';
 
 export default defineConfig(() => {
   return {
     plugins: [
       react(),
       tailwindcss(),
+      // Emit standalone Admin and Owner HTML entry points alongside index.html before VitePWA scans dist/
+      {
+        name: 'emit-role-pwa-html',
+        apply: 'build',
+        writeBundle(): void {
+          const distDir = path.resolve(__dirname, 'dist');
+          const indexPath = path.join(distDir, 'index.html');
+          if (!fs.existsSync(indexPath)) return;
+          const baseHtml = fs.readFileSync(indexPath, 'utf8');
+          fs.writeFileSync(path.join(distDir, 'admin.html'), applyRolePwaHtmlHead(baseHtml, 'admin'), 'utf8');
+          fs.writeFileSync(path.join(distDir, 'owner.html'), applyRolePwaHtmlHead(baseHtml, 'owner'), 'utf8');
+        },
+      },
       VitePWA({
         strategies: 'injectManifest',
         srcDir: 'src',

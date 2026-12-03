@@ -132,7 +132,7 @@ export function StorePage() {
         break;
     }
     return sorted;
-  }, [inStockOnly, products, searchQuery, selectedCategory, sortBy]);
+  }, [inStockOnly, visibleProducts, searchQuery, selectedCategory, sortBy]);
 
   const resolvedCartEntries = useMemo(() => {
     return cart
@@ -167,7 +167,15 @@ export function StorePage() {
 
   const handleAddToCartFromModal = () => {
     if (!activeProduct || activeProduct.stock <= 0) return;
-    addToCart(activeProduct.id, selectedSize, detailQty);
+    const inCartOtherSizes = cart
+      .filter((c) => c.productId === activeProduct.id && c.size !== selectedSize)
+      .reduce((sum, c) => sum + c.quantity, 0);
+    const inCartSameSize =
+      cart.find((c) => c.productId === activeProduct.id && c.size === selectedSize)?.quantity || 0;
+    const remainingCapacity = Math.max(0, activeProduct.stock - inCartOtherSizes - inCartSameSize);
+    if (remainingCapacity > 0) {
+      addToCart(activeProduct.id, selectedSize, Math.min(detailQty, remainingCapacity));
+    }
     setActiveProduct(null);
     setCartOpen(true);
   };
@@ -415,7 +423,7 @@ export function StorePage() {
                     />
 
                     {/* Hover overlay displaying item name and price in a semi-transparent black overlay at bottom of image */}
-                    <div className="absolute inset-x-0 bottom-0 bg-black/80 backdrop-blur-md p-3 sm:p-4 opacity-0 group-hover:opacity-100 transition-opacity duration-300 flex flex-col space-y-1 text-center">
+                    <div className="pointer-events-none absolute inset-x-0 bottom-0 bg-black/80 backdrop-blur-md p-3 sm:p-4 opacity-0 group-hover:opacity-100 transition-opacity duration-300 flex flex-col space-y-1 text-center">
                       <h2 className="text-[11px] sm:text-xs font-semibold uppercase tracking-[0.14em] text-white truncate">
                         {product.title}
                       </h2>
@@ -816,6 +824,11 @@ export function StorePage() {
               ) : (
                 resolvedCartEntries.map((entry) => {
                   const unitPrice = getEffectivePrice(entry.product);
+                  const totalInCartForProduct = cart
+                    .filter((c) => c.productId === entry.product.id)
+                    .reduce((sum, c) => sum + c.quantity, 0);
+                  const atMaxStock =
+                    entry.product.stock <= 0 || totalInCartForProduct >= entry.product.stock;
                   return (
                     <div
                       key={`${entry.product.id}-${entry.size}`}
@@ -836,6 +849,9 @@ export function StorePage() {
                             </p>
                             <p className="text-[10px] uppercase tracking-[0.18em] text-[#888892] mt-1">
                               SIZE: {entry.size}
+                              {entry.product.stock <= 0 && (
+                                <span className="ml-2 text-red-400">• OUT OF STOCK</span>
+                              )}
                             </p>
                           </div>
                           <button
@@ -869,14 +885,16 @@ export function StorePage() {
                             </span>
                             <button
                               type="button"
-                              onClick={() =>
+                              disabled={atMaxStock}
+                              onClick={() => {
+                                if (atMaxStock) return;
                                 updateCartQty(
                                   entry.product.id,
                                   entry.size,
-                                  Math.min(entry.product.stock, entry.quantity + 1)
-                                )
-                              }
-                              className="p-1.5 text-[#888892] hover:text-white cursor-pointer"
+                                  entry.quantity + 1
+                                );
+                              }}
+                              className="p-1.5 text-[#888892] hover:text-white disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer"
                               aria-label="Increase item quantity"
                             >
                               <Plus className="h-3 w-3" />

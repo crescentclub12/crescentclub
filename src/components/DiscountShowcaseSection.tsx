@@ -98,7 +98,7 @@ export function DiscountShowcaseSection({
                   className="w-full h-auto object-cover transition-transform duration-500 group-hover:scale-[1.02]"
                 />
 
-                <div className="absolute inset-x-0 bottom-0 bg-black/80 backdrop-blur-md p-3 sm:p-4 opacity-0 group-hover:opacity-100 transition-opacity duration-300 flex flex-col space-y-1 text-center">
+                <div className="pointer-events-none absolute inset-x-0 bottom-0 bg-black/80 backdrop-blur-md p-3 sm:p-4 opacity-0 group-hover:opacity-100 transition-opacity duration-300 flex flex-col space-y-1 text-center">
                   <h3 className="text-[11px] sm:text-xs font-semibold uppercase tracking-[0.14em] text-white truncate">
                     {product.title}
                   </h3>

@@ -22,6 +22,7 @@ import {
 } from 'lucide-react';
 import { BrandLogo } from '../components/BrandLogo.tsx';
 import { CrescentBackdrop } from '../components/CrescentBackdrop.tsx';
+import { IosInstallNotice } from '../components/IosInstallNotice.tsx';
 import { NotificationCenter } from '../components/NotificationCenter.tsx';
 import { OrderReceiptModal } from '../components/OrderReceiptModal.tsx';
 import { useClub } from '../lib/authContext.tsx';
@@ -56,7 +57,7 @@ export function OwnerAppPage({ initialMode }: { initialMode?: 'login' | 'claim' 
     cancelOrder,
     sendCodeToSubscriber,
   } = useClub();
-  const { navigate } = useRouter();
+  const { navigate, search } = useRouter();
 
   const [userAuthMode, setUserAuthMode] = useState<'login' | 'claim' | null>(null);
   const [authEmail, setAuthEmail] = useState('');
@@ -102,7 +103,7 @@ export function OwnerAppPage({ initialMode }: { initialMode?: 'login' | 'claim' 
   const deepLinkAppliedRef = React.useRef<string>('');
   useEffect(() => {
     if (!ownerStatus.authenticated) return;
-    const params = new URLSearchParams(window.location.search);
+    const params = new URLSearchParams(search || window.location.search);
     const orderParam = (params.get('order') || '').trim();
     const tabParam = (params.get('tab') || '').trim();
     const sig = `${tabParam}:${orderParam}`;
@@ -119,7 +120,7 @@ export function OwnerAppPage({ initialMode }: { initialMode?: 'login' | 'claim' 
       deepLinkAppliedRef.current = sig;
       document.getElementById('owner-early-access-section')?.scrollIntoView({ behavior: 'smooth' });
     }
-  }, [ownerStatus.authenticated, state.orders]);
+  }, [ownerStatus.authenticated, search, state.orders]);
 
   const hasUnsavedOwnerChanges =
     draftStoreOpen !== (state.settings.storeOpen !== false) ||
@@ -552,6 +553,8 @@ export function OwnerAppPage({ initialMode }: { initialMode?: 'login' | 'claim' 
               </button>
             </div>
           </form>
+
+          <IosInstallNotice role="owner" compact />
         </div>
 
         <div />

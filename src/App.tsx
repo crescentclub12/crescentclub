@@ -15,10 +15,13 @@ function AppRoutes() {
   useEffect(() => {
     const brand = state.settings.brandName || 'CRESCENT CLUB®';
     const tagline = state.settings.brandTagline || 'NOT MADE TO BLEND.';
-    if (path === '/admin' || path === '/admin/login' || path === '/admin/setup') {
-      document.title = path === '/admin/login' ? `${brand} | Admin Sign In` : `${brand} | Admin Console`;
-    } else if (path === '/owner' || path === '/owner/login' || path === '/owner/setup') {
-      document.title = path === '/owner/login' ? `${brand} | Owner Sign In` : `${brand} | Owner App`;
+    const isAdminRoute = path === '/admin' || path === '/admin/login' || path === '/admin/setup';
+    const isOwnerRoute = path === '/owner' || path === '/owner/login' || path === '/owner/setup';
+
+    if (isAdminRoute) {
+      document.title = path === '/admin/login' ? 'CRESCENT ADMIN | Sign In' : 'CRESCENT ADMIN | Operations Console';
+    } else if (isOwnerRoute) {
+      document.title = path === '/owner/login' ? 'CRESCENT OWNER | Sign In' : 'CRESCENT OWNER | Command App';
     } else if (path === '/closed') {
       document.title = `${brand} | Store Closed`;
     } else if (path === '/boutique') {
@@ -27,6 +30,44 @@ function AppRoutes() {
       document.title = `${brand} | Streetwear Store`;
     } else {
       document.title = `${brand} | ${tagline}`;
+    }
+
+    const manifestHref = isAdminRoute
+      ? '/manifest-admin.json'
+      : isOwnerRoute
+      ? '/manifest-owner.json'
+      : '/manifest.json';
+    const appleIconHref = isAdminRoute
+      ? '/apple-touch-icon-admin.png'
+      : isOwnerRoute
+      ? '/apple-touch-icon-owner.png'
+      : '/apple-touch-icon.png';
+    const faviconHref = isAdminRoute
+      ? '/pwa-admin-192x192.png'
+      : isOwnerRoute
+      ? '/pwa-owner-192x192.png'
+      : '/pwa-192x192.png';
+    const appTitle = isAdminRoute
+      ? 'CRESCENT ADMIN'
+      : isOwnerRoute
+      ? 'CRESCENT OWNER'
+      : 'CRESCENT';
+
+    const manifestEl = document.querySelector<HTMLLinkElement>('link[rel="manifest"]');
+    if (manifestEl && manifestEl.getAttribute('href') !== manifestHref) {
+      manifestEl.setAttribute('href', manifestHref);
+    }
+    const appleTouchEl = document.querySelector<HTMLLinkElement>('link[rel="apple-touch-icon"]');
+    if (appleTouchEl && appleTouchEl.getAttribute('href') !== appleIconHref) {
+      appleTouchEl.setAttribute('href', appleIconHref);
+    }
+    const iconEl = document.querySelector<HTMLLinkElement>('link[rel="icon"]');
+    if (iconEl && iconEl.getAttribute('href') !== faviconHref) {
+      iconEl.setAttribute('href', faviconHref);
+    }
+    const appleTitleMeta = document.querySelector<HTMLMetaElement>('meta[name="apple-mobile-web-app-title"]');
+    if (appleTitleMeta && appleTitleMeta.getAttribute('content') !== appTitle) {
+      appleTitleMeta.setAttribute('content', appTitle);
     }
   }, [path, state.settings.brandName, state.settings.brandTagline]);
 

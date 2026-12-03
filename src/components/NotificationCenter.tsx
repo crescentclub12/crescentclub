@@ -445,10 +445,28 @@ export function NotificationCenter({
                       IPHONE HOME SCREEN SETUP (IOS 16.4+)
                     </p>
                     <ol className="list-decimal list-inside space-y-1 text-[11px] text-[#D4D4DC]">
-                      <li>Open <span className="text-white">crescentclub.store</span> in Safari on your iPhone.</li>
-                      <li>Tap the Safari <span className="text-white">Share</span> icon and select <span className="text-white">Add to Home Screen</span>.</li>
-                      <li>Launch <span className="text-white">CRESCENT CLUB®</span> from the Home Screen app icon.</li>
-                      <li>Open Alerts and tap <span className="text-white">ENABLE PUSH ALERTS</span> to allow lock-screen notifications.</li>
+                      <li>
+                        Open{' '}
+                        <span className="text-white font-mono">
+                          crescentclub.store/{role === 'admin' ? 'admin' : 'owner'}
+                        </span>{' '}
+                        in Safari on your iPhone.
+                      </li>
+                      <li>
+                        Tap the Safari <span className="text-white">Share</span> icon and select{' '}
+                        <span className="text-white">Add to Home Screen</span>.
+                      </li>
+                      <li>
+                        Launch{' '}
+                        <span className="text-white">
+                          {role === 'admin' ? 'CRESCENT ADMIN' : 'CRESCENT OWNER'}
+                        </span>{' '}
+                        directly from the Home Screen app icon.
+                      </li>
+                      <li>
+                        Open Alerts and tap{' '}
+                        <span className="text-white">ENABLE PUSH ALERTS</span> to allow lock-screen notifications.
+                      </li>
                     </ol>
                   </div>
                 )}

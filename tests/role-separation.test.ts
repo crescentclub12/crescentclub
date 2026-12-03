@@ -20,6 +20,7 @@ import {
   decryptWebPushPayloadForTest,
   generateVapidKeys,
 } from '../server/webPush';
+import { applyRolePwaHtmlHead, resolvePwaShellRole } from '../server-html-roles';
 
 function createSqliteD1Adapter(sqlite: DatabaseSync): D1Database {
   const makePrepared = (query: string, boundValues: unknown[] = []): D1PreparedStatement => {
@@ -784,4 +785,139 @@ test('Express Dev Server: strict Owner/Admin 403 boundaries, X-Crescent-Role coo
     (await apiJson(srv.baseUrl, '/api/club/admin/orders', { token: adminToken })).status,
     200
   );
+});
+
+test('iPhone Separate Admin & Owner PWAs: isolated manifests, dedicated Home Screen icons, and HTML head rewriter', () => {
+  const adminManifest = JSON.parse(
+    fs.readFileSync(path.resolve(process.cwd(), 'public/manifest-admin.json'), 'utf8')
+  ) as { id: string; start_url: string; scope: string; name: string; display: string; icons: Array<{ src: string }> };
+  const ownerManifest = JSON.parse(
+    fs.readFileSync(path.resolve(process.cwd(), 'public/manifest-owner.json'), 'utf8')
+  ) as { id: string; start_url: string; scope: string; name: string; display: string; icons: Array<{ src: string }> };
+
+  assert.equal(adminManifest.start_url, '/admin');
+  assert.equal(adminManifest.scope, '/admin');
+  assert.equal(adminManifest.id, '/admin');
+  assert.equal(adminManifest.display, 'standalone');
+  assert.equal(adminManifest.name, 'CRESCENT ADMIN');
+
+  assert.equal(ownerManifest.start_url, '/owner');
+  assert.equal(ownerManifest.scope, '/owner');
+  assert.equal(ownerManifest.id, '/owner');
+  assert.equal(ownerManifest.display, 'standalone');
+  assert.equal(ownerManifest.name, 'CRESCENT OWNER');
+
+  for (const iconFile of [
+    'public/apple-touch-icon-admin.png',
+    'public/pwa-admin-192x192.png',
+    'public/pwa-admin-512x512.png',
+    'public/pwa-admin-maskable-512x512.png',
+    'public/apple-touch-icon-owner.png',
+    'public/pwa-owner-192x192.png',
+    'public/pwa-owner-512x512.png',
+    'public/pwa-owner-maskable-512x512.png',
+  ]) {
+    assert.equal(fs.existsSync(path.resolve(process.cwd(), iconFile)), true, `Missing icon ${iconFile}`);
+  }
+
+  assert.equal(resolvePwaShellRole('/admin'), 'admin');
+  assert.equal(resolvePwaShellRole('/admin/login'), 'admin');
+  assert.equal(resolvePwaShellRole('/owner'), 'owner');
+  assert.equal(resolvePwaShellRole('/owner/login'), 'owner');
+  assert.equal(resolvePwaShellRole('/store'), 'storefront');
+  assert.equal(resolvePwaShellRole('/'), 'storefront');
+
+  const baseHtml = fs.readFileSync(path.resolve(process.cwd(), 'index.html'), 'utf8');
+  const adminHtml = applyRolePwaHtmlHead(baseHtml, 'admin');
+  const ownerHtml = applyRolePwaHtmlHead(baseHtml, 'owner');
+
+  assert.match(adminHtml, /href="\/manifest-admin\.json"/);
+  assert.match(adminHtml, /href="\/apple-touch-icon-admin\.png"/);
+  assert.match(adminHtml, /name="apple-mobile-web-app-title"\s+content="CRESCENT ADMIN"/);
+  assert.match(ownerHtml, /href="\/manifest-owner\.json"/);
+  assert.match(ownerHtml, /href="\/apple-touch-icon-owner\.png"/);
+  assert.match(ownerHtml, /name="apple-mobile-web-app-title"\s+content="CRESCENT OWNER"/);
+});
+
+test('Cloudflare Edge Worker parity: PATCH /api/club/admin/test-orders/:id and POST /api/club/admin/test/emit enforce strict Admin auth', async (t) => {
+  const sqlite = new DatabaseSync(':memory:');
+  t.after(() => sqlite.close());
+
+  for (const mig of [
+    'd1/migrations/0001_initial_schema.sql',
+    'd1/migrations/0002_production_hardening.sql',
+    'd1/migrations/0003_notifications_push_orders_3d.sql',
+  ]) {
+    sqlite.exec(fs.readFileSync(path.resolve(process.cwd(), mig), 'utf8'));
+  }
+
+  const env: Env = {
+    DB: createSqliteD1Adapter(sqlite),
+    IMAGES_BUCKET: createMemoryR2Bucket(),
+    SESSION_SECRET: 'crescent-edge-parity-secret-key-64chars-2026-test!!!!!!!!!!!!!!!',
+    ADMIN_EMAIL: 'admin@crescentclub.store',
+    ADMIN_PASSWORD: 'StrongAdminPassword!2026',
+    OWNER_EMAIL: 'owner@crescentclub.store',
+    OWNER_PASSWORD: 'StrongOwnerPassword!2026',
+  };
+
+  const adminLogin = await callEdge(env, '/api/club/admin/login', {
+    method: 'POST',
+    body: { email: 'admin@crescentclub.store', password: 'StrongAdminPassword!2026' },
+  });
+  assert.equal(adminLogin.status, 200);
+  const adminToken = String(adminLogin.data.token);
+
+  const ownerLogin = await callEdge(env, '/api/club/owner/login', {
+    method: 'POST',
+    body: { email: 'owner@crescentclub.store', password: 'StrongOwnerPassword!2026' },
+  });
+  assert.equal(ownerLogin.status, 200);
+  const ownerToken = String(ownerLogin.data.token);
+
+  // Unauthenticated or Owner tokens cannot invoke Admin test-orders/emit
+  assert.equal((await callEdge(env, '/api/club/admin/test/emit', { method: 'POST', body: { type: 'new_order', title: 'X', description: 'Y' } })).status, 401);
+  assert.equal((await callEdge(env, '/api/club/admin/test/emit', { method: 'POST', token: ownerToken, body: { type: 'new_order', title: 'X', description: 'Y' } })).status, 403);
+
+  const createdTestOrd = await callEdge(env, '/api/club/admin/test-orders', {
+    method: 'POST',
+    token: adminToken,
+    body: {
+      customerName: 'VIP Edge Tester',
+      customerEmail: 'vip@crescent.test',
+      phone: '+212600000001',
+      items: [{ productId: 'p1', title: 'Shell Jacket', size: 'L', quantity: 1, unitPrice: 950 }],
+      subtotal: 950,
+      shippingFee: 0,
+      currency: 'MAD',
+      paymentMethod: 'nardo_pay',
+    },
+  });
+  assert.equal(createdTestOrd.status, 200);
+  const ordId = String(createdTestOrd.data.id);
+
+  const patched = await callEdge(env, `/api/club/admin/test-orders/${encodeURIComponent(ordId)}`, {
+    method: 'PATCH',
+    token: adminToken,
+    body: { paymentStatus: 'verified_paid', status: 'confirmed' },
+  });
+  assert.equal(patched.status, 200);
+  const patchedOrder = patched.data.testOrder as Record<string, unknown>;
+  assert.equal(patchedOrder.paymentStatus, 'verified_paid');
+  assert.equal(patchedOrder.status, 'confirmed');
+
+  const emitted = await callEdge(env, '/api/club/admin/test/emit', {
+    method: 'POST',
+    token: adminToken,
+    body: {
+      type: 'new_order',
+      title: '[TEST] Order Received',
+      description: 'Simulated order notification',
+      orderId: ordId,
+      orderNumber: String(createdTestOrd.data.orderNumber),
+    },
+  });
+  assert.equal(emitted.status, 200);
+  const notif = emitted.data.notification as Record<string, unknown>;
+  assert.equal(notif.isTest, true);
 });

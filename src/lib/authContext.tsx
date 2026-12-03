@@ -1300,29 +1300,69 @@ export function ClubProvider({ children }: { children: React.ReactNode }) {
   );
 
   const addToCart = useCallback((productId: string, size: SizeOption, quantity = 1) => {
+    const qtyToAdd = Math.max(1, Math.floor(quantity));
     setState((prev) => {
+      const product = prev.products.find((p) => p.id === productId);
+      const otherSizesQty = prev.cart
+        .filter((c) => c.productId === productId && c.size !== size)
+        .reduce((sum, c) => sum + c.quantity, 0);
       const existing = prev.cart.find((c) => c.productId === productId && c.size === size);
+      if (product) {
+        if (product.stock <= 0) return prev;
+        const maxForLine = Math.max(0, product.stock - otherSizesQty);
+        if (maxForLine <= 0) return prev;
+        const targetQty = Math.min(maxForLine, (existing?.quantity || 0) + qtyToAdd);
+        if (existing && targetQty === existing.quantity) return prev;
+        const nextCart: CartItem[] = existing
+          ? prev.cart.map((c) =>
+              c.productId === productId && c.size === size ? { ...c, quantity: targetQty } : c
+            )
+          : [...prev.cart, { productId, size, quantity: targetQty }];
+        return { ...prev, cart: nextCart };
+      }
+
       const nextCart: CartItem[] = existing
         ? prev.cart.map((c) =>
             c.productId === productId && c.size === size
-              ? { ...c, quantity: c.quantity + quantity }
+              ? { ...c, quantity: c.quantity + qtyToAdd }
               : c
           )
-        : [...prev.cart, { productId, size, quantity }];
+        : [...prev.cart, { productId, size, quantity: qtyToAdd }];
       return { ...prev, cart: nextCart };
     });
   }, []);
 
   const updateCartQty = useCallback((productId: string, size: SizeOption, quantity: number) => {
-    setState((prev) => ({
-      ...prev,
-      cart:
-        quantity <= 0
-          ? prev.cart.filter((c) => !(c.productId === productId && c.size === size))
-          : prev.cart.map((c) =>
-              c.productId === productId && c.size === size ? { ...c, quantity } : c
-            ),
-    }));
+    setState((prev) => {
+      if (quantity <= 0) {
+        return {
+          ...prev,
+          cart: prev.cart.filter((c) => !(c.productId === productId && c.size === size)),
+        };
+      }
+      const product = prev.products.find((p) => p.id === productId);
+      const existing = prev.cart.find((c) => c.productId === productId && c.size === size);
+      let nextQty = Math.floor(quantity);
+      if (product) {
+        const otherSizesQty = prev.cart
+          .filter((c) => c.productId === productId && c.size !== size)
+          .reduce((sum, c) => sum + c.quantity, 0);
+        const maxForLine = Math.max(0, product.stock - otherSizesQty);
+        if (maxForLine <= 0) {
+          // Only allow decrementing toward 0; never auto-delete on accidental increment when stock drops to 0.
+          if (existing && nextQty > existing.quantity) return prev;
+          nextQty = Math.min(existing?.quantity || 1, nextQty);
+        } else {
+          nextQty = Math.min(maxForLine, nextQty);
+        }
+      }
+      return {
+        ...prev,
+        cart: prev.cart.map((c) =>
+          c.productId === productId && c.size === size ? { ...c, quantity: nextQty } : c
+        ),
+      };
+    });
   }, []);
 
   const removeFromCart = useCallback((productId: string, size: SizeOption) => {

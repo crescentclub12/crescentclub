@@ -2,11 +2,13 @@ import React, { createContext, useCallback, useContext, useEffect, useState } fr
 
 interface RouterContextValue {
   path: string;
+  search: string;
   navigate: (to: string, options?: { replace?: boolean }) => void;
 }
 
 const RouterContext = createContext<RouterContextValue>({
   path: '/',
+  search: '',
   navigate: () => {},
 });
 
@@ -19,12 +21,20 @@ function normalizePath(raw: string): string {
   return pathname || '/';
 }
 
+function extractSearch(raw: string): string {
+  if (!raw) return '';
+  const idx = raw.indexOf('?');
+  return idx >= 0 ? raw.slice(idx) : '';
+}
+
 export function RouterProvider({ children }: { children: React.ReactNode }) {
   const [path, setPath] = useState<string>(() => normalizePath(window.location.pathname));
+  const [search, setSearch] = useState<string>(() => window.location.search || '');
 
   useEffect(() => {
     const handlePopState = () => {
       setPath(normalizePath(window.location.pathname));
+      setSearch(window.location.search || '');
     };
     window.addEventListener('popstate', handlePopState);
     return () => window.removeEventListener('popstate', handlePopState);
@@ -32,17 +42,19 @@ export function RouterProvider({ children }: { children: React.ReactNode }) {
 
   const navigate = useCallback((to: string, options?: { replace?: boolean }) => {
     const next = normalizePath(to);
+    const nextSearch = extractSearch(to);
     if (options?.replace) {
       window.history.replaceState({}, '', to);
     } else {
       window.history.pushState({}, '', to);
     }
     setPath(next);
+    setSearch(nextSearch);
     window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
   }, []);
 
   return (
-    <RouterContext.Provider value={{ path, navigate }}>
+    <RouterContext.Provider value={{ path, search, navigate }}>
       {children}
     </RouterContext.Provider>
   );

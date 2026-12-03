@@ -37,6 +37,7 @@ import {
 import { BrandLogo } from '../components/BrandLogo.tsx';
 import { CrescentBackdrop } from '../components/CrescentBackdrop.tsx';
 import { EarlyAccessSchedulerPanel } from '../components/EarlyAccessSchedulerPanel.tsx';
+import { IosInstallNotice } from '../components/IosInstallNotice.tsx';
 import { NotificationCenter } from '../components/NotificationCenter.tsx';
 import { OrderReceiptModal } from '../components/OrderReceiptModal.tsx';
 import { StorefrontFeatureSettingsPanel } from '../components/StorefrontFeatureSettingsPanel.tsx';
@@ -139,7 +140,7 @@ export function AdminDashboardPage({ initialMode }: { initialMode?: 'login' | 'c
     resetDemoCatalog,
     syncAllToD1,
   } = useClub();
-  const { navigate } = useRouter();
+  const { navigate, search } = useRouter();
 
   const [activeTab, setActiveTab] = useState<AdminTab>('settings');
   const [toast, setToast] = useState<string>('');
@@ -272,7 +273,7 @@ export function AdminDashboardPage({ initialMode }: { initialMode?: 'login' | 'c
   const adminDeepLinkRef = React.useRef<string>('');
   useEffect(() => {
     if (!adminStatus.authenticated) return;
-    const params = new URLSearchParams(window.location.search);
+    const params = new URLSearchParams(search || window.location.search);
     const tabParam = (params.get('tab') || '').trim();
     const orderParam = (params.get('order') || '').trim();
     const sig = `${tabParam}:${orderParam}`;
@@ -302,7 +303,7 @@ export function AdminDashboardPage({ initialMode }: { initialMode?: 'login' | 'c
     } else if (tabParam) {
       adminDeepLinkRef.current = sig;
     }
-  }, [adminStatus.authenticated, state.orders]);
+  }, [adminStatus.authenticated, search, state.orders]);
 
   const effectiveAuthMode: 'login' | 'claim' =
     userAuthMode ||
@@ -1098,6 +1099,8 @@ export function AdminDashboardPage({ initialMode }: { initialMode?: 'login' | 'c
               </button>
             </div>
           </form>
+
+          <IosInstallNotice role="admin" compact />
         </div>
 
         <div />

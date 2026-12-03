@@ -419,12 +419,33 @@ export function createBoutiqueFloorTextures(
     }
   }
 
+  // Fine directional stone-honing micro-streaks for realistic grazing light sheen
+  for (let i = 0; i < 420; i++) {
+    const x = rand() * size;
+    const y = rand() * size;
+    const len = 18 + rand() * 52;
+    const vertical = rand() > 0.5;
+    cCtx.strokeStyle = rand() > 0.5 ? 'rgba(55, 58, 68, 0.09)' : 'rgba(4, 4, 6, 0.14)';
+    cCtx.lineWidth = 0.8 + rand() * 0.9;
+    cCtx.beginPath();
+    cCtx.moveTo(x, y);
+    cCtx.lineTo(vertical ? x + (rand() - 0.5) * 4 : x + len, vertical ? y + len : y + (rand() - 0.5) * 4);
+    cCtx.stroke();
+
+    rCtx.strokeStyle = rand() > 0.5 ? 'rgba(44, 44, 44, 0.14)' : 'rgba(96, 96, 96, 0.12)';
+    rCtx.lineWidth = 1;
+    rCtx.beginPath();
+    rCtx.moveTo(x, y);
+    rCtx.lineTo(vertical ? x + (rand() - 0.5) * 4 : x + len, vertical ? y + len : y + (rand() - 0.5) * 4);
+    rCtx.stroke();
+  }
+
   // Chamfered architectural slab expansion joints
-  cCtx.strokeStyle = 'rgba(0, 0, 0, 0.78)';
+  cCtx.strokeStyle = 'rgba(0, 0, 0, 0.84)';
   cCtx.lineWidth = 3;
   rCtx.strokeStyle = '#c8c8c8';
   rCtx.lineWidth = 4;
-  bCtx.strokeStyle = '#282828';
+  bCtx.strokeStyle = '#242424';
   bCtx.lineWidth = 4;
 
   for (let k = 0; k < tileN; k++) {
@@ -440,7 +461,7 @@ export function createBoutiqueFloorTextures(
   }
 
   // Subtle chamfer edge highlight next to joints
-  cCtx.strokeStyle = 'rgba(255, 255, 255, 0.04)';
+  cCtx.strokeStyle = 'rgba(255, 255, 255, 0.05)';
   cCtx.lineWidth = 1.5;
   for (let k = 0; k < tileN; k++) {
     const pos = Math.round(k * tileSize) + 2;
@@ -491,8 +512,31 @@ export function createContactShadowTexture(): THREE.CanvasTexture {
   const ctx = canvas.getContext('2d')!;
 
   const grad = ctx.createRadialGradient(size / 2, size / 2, size * 0.08, size / 2, size / 2, size * 0.5);
-  grad.addColorStop(0, 'rgba(0, 0, 0, 0.72)');
-  grad.addColorStop(0.5, 'rgba(0, 0, 0, 0.34)');
+  grad.addColorStop(0, 'rgba(0, 0, 0, 0.76)');
+  grad.addColorStop(0.5, 'rgba(0, 0, 0, 0.36)');
+  grad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, size, size);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+/**
+ * Soft warm architectural floor light-spill pool placed under overhead tracks & stations.
+ */
+export function createFloorLightSpillTexture(): THREE.CanvasTexture {
+  const size = 128;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+
+  const grad = ctx.createRadialGradient(size / 2, size / 2, 0, size / 2, size / 2, size * 0.5);
+  grad.addColorStop(0, 'rgba(255, 240, 218, 0.9)');
+  grad.addColorStop(0.42, 'rgba(235, 224, 206, 0.35)');
   grad.addColorStop(1, 'rgba(0, 0, 0, 0)');
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, size, size);

@@ -735,7 +735,7 @@ test('Node server persists product create/edit/delete & settings across full pro
   assert.equal(state.products[0].price, 1100);
 });
 
-test('Vercel SPA rewrites route /admin & storefront routes to /index.html without breaking /api or assets', () => {
+test('Vercel SPA rewrites route /admin -> /admin.html, /owner -> /owner.html, and storefront routes -> /index.html without breaking /api or assets', () => {
   const raw = fs.readFileSync(path.resolve(process.cwd(), 'vercel.json'), 'utf8');
   const vercelCfg = JSON.parse(raw) as {
     framework?: string;
@@ -747,34 +747,68 @@ test('Vercel SPA rewrites route /admin & storefront routes to /index.html withou
   assert.equal(vercelCfg.framework, 'vite');
   assert.equal(vercelCfg.buildCommand, 'npm run build');
   assert.equal(vercelCfg.outputDirectory, 'dist');
-  assert.ok(Array.isArray(vercelCfg.rewrites) && vercelCfg.rewrites.length >= 2);
+  assert.ok(Array.isArray(vercelCfg.rewrites) && vercelCfg.rewrites.length >= 6);
 
   const apiRule = vercelCfg.rewrites[0];
-  const spaRule = vercelCfg.rewrites[1];
+  const adminExactRule = vercelCfg.rewrites.find((r) => r.source === '/admin');
+  const adminSubRule = vercelCfg.rewrites.find((r) => r.source === '/admin/(.*)');
+  const ownerExactRule = vercelCfg.rewrites.find((r) => r.source === '/owner');
+  const ownerSubRule = vercelCfg.rewrites.find((r) => r.source === '/owner/(.*)');
+  const spaRule = vercelCfg.rewrites[vercelCfg.rewrites.length - 1];
+
   assert.equal(apiRule.source, '/api/(.*)');
   assert.match(apiRule.destination, /^https:\/\/.+\/api\/\$1$/);
+  assert.equal(adminExactRule?.destination, '/admin.html');
+  assert.equal(adminSubRule?.destination, '/admin.html');
+  assert.equal(ownerExactRule?.destination, '/owner.html');
+  assert.equal(ownerSubRule?.destination, '/owner.html');
   assert.equal(spaRule.destination, '/index.html');
 
-  // Compile Vercel regex pattern (^ + pattern + $) to verify path matching
   const apiRegex = new RegExp(`^${apiRule.source}$`);
   const spaRegex = new RegExp(`^${spaRule.source}$`);
+  const matchRewrite = (urlPath: string): string => {
+    for (const rule of vercelCfg.rewrites || []) {
+      if (new RegExp(`^${rule.source}$`).test(urlPath)) {
+        return rule.destination;
+      }
+    }
+    return '';
+  };
 
-  // Frontend SPA routes must hit /index.html fallback (and NOT /api proxy)
-  for (const route of ['/', '/admin', '/admin/login', '/admin/setup', '/owner', '/owner/login', '/store', '/boutique', '/closed']) {
-    assert.equal(apiRegex.test(route), false, `API rule should not capture ${route}`);
-    assert.equal(spaRegex.test(route), true, `SPA rule should rewrite ${route} to /index.html`);
+  // Dedicated standalone PWA entry points for Admin and Owner
+  for (const adminRoute of ['/admin', '/admin/login', '/admin/setup']) {
+    assert.equal(matchRewrite(adminRoute), '/admin.html', `Route ${adminRoute} must rewrite to /admin.html`);
+  }
+  for (const ownerRoute of ['/owner', '/owner/login', '/owner/setup']) {
+    assert.equal(matchRewrite(ownerRoute), '/owner.html', `Route ${ownerRoute} must rewrite to /owner.html`);
   }
 
-  // API & R2 upload routes must hit /api proxy and NOT be swallowed by /index.html
+  // Storefront SPA routes must hit /index.html fallback (and NOT /api proxy)
+  for (const route of ['/', '/store', '/boutique', '/closed']) {
+    assert.equal(apiRegex.test(route), false, `API rule should not capture ${route}`);
+    assert.equal(matchRewrite(route), '/index.html', `Route ${route} should rewrite to /index.html`);
+  }
+
+  // API & R2 upload routes must hit /api proxy and NOT be swallowed by HTML rewrites
   for (const apiPath of ['/api/club/admin/login', '/api/club/state', '/api/club/nardo/webhook', '/api/uploads/product-123.png']) {
     assert.equal(apiRegex.test(apiPath), true, `API rule must match ${apiPath}`);
     assert.equal(spaRegex.test(apiPath), false, `SPA rule must NOT swallow ${apiPath}`);
   }
 
-  // Built static assets must NOT be rewritten to /index.html
-  for (const staticPath of ['/assets/index-123.js', '/src/assets/images/product_camo_hoodie.jpg', '/manifest.json', '/favicon.ico']) {
-    assert.equal(apiRegex.test(staticPath), false);
-    assert.equal(spaRegex.test(staticPath), false, `SPA rule must NOT rewrite static asset ${staticPath}`);
+  // Built static assets & role manifests must NOT be rewritten to HTML shells
+  for (const staticPath of [
+    '/assets/index-123.js',
+    '/src/assets/images/product_camo_hoodie.jpg',
+    '/manifest.json',
+    '/manifest-admin.json',
+    '/manifest-owner.json',
+    '/pwa-admin-192x192.png',
+    '/pwa-owner-192x192.png',
+    '/apple-touch-icon-admin.png',
+    '/apple-touch-icon-owner.png',
+    '/favicon.ico',
+  ]) {
+    assert.equal(matchRewrite(staticPath), '', `Static asset ${staticPath} must NOT be rewritten`);
   }
 });
 

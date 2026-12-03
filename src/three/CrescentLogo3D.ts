@@ -106,11 +106,15 @@ export async function buildCrescentLogo3D(
       }
 
       // Metallic brushed sheen preserving tonal shading of the logo strokes
-      const tone = hasTransparency ? 210 + Math.round(lum * 45) : 235;
-      const highlight = finish === 'chrome' ? Math.min(255, tone + 12) : Math.max(175, tone - 20);
+      const tone = hasTransparency ? 206 + Math.round(lum * 45) : 232;
+      const brushGrain = Math.round(Math.sin(y * 1.4) * 5 + Math.cos(x * 0.35) * 3);
+      const highlight =
+        finish === 'chrome'
+          ? Math.min(255, Math.max(170, tone + 12 + brushGrain))
+          : Math.min(230, Math.max(155, tone - 20 + brushGrain));
       cData[idx] = highlight;
       cData[idx + 1] = highlight;
-      cData[idx + 2] = Math.min(255, highlight + 4);
+      cData[idx + 2] = Math.min(255, highlight + 5);
       cData[idx + 3] = 255;
 
       aData[idx] = mask;
@@ -167,25 +171,26 @@ export async function buildCrescentLogo3D(
   const disposables: Array<{ dispose: () => void }> = [colorMap, alphaMap];
 
   const faceMaterial = new THREE.MeshPhysicalMaterial({
-    color: finish === 'chrome' ? 0xf2f4f8 : 0xd9dde4,
+    color: finish === 'chrome' ? 0xf5f7fa : 0xd9dde4,
     map: colorMap,
     alphaMap,
     alphaTest: 0.28,
-    metalness: 0.94,
-    roughness: 0.16,
-    clearcoat: 0.65,
-    clearcoatRoughness: 0.14,
-    envMapIntensity: 1.45,
+    metalness: 0.95,
+    roughness: 0.14,
+    anisotropy: 0.45,
+    clearcoat: 0.78,
+    clearcoatRoughness: 0.11,
+    envMapIntensity: 1.55,
     side: THREE.FrontSide,
   });
   disposables.push(faceMaterial);
 
   const sideMaterial = new THREE.MeshPhysicalMaterial({
-    color: finish === 'chrome' ? 0x9aa0aa : 0x5c616b,
-    metalness: 0.92,
-    roughness: 0.24,
-    clearcoat: 0.4,
-    envMapIntensity: 1.25,
+    color: finish === 'chrome' ? 0x8d939e : 0x555a64,
+    metalness: 0.93,
+    roughness: 0.22,
+    clearcoat: 0.48,
+    envMapIntensity: 1.3,
     side: THREE.DoubleSide,
   });
   disposables.push(sideMaterial);

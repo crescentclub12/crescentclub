@@ -5,6 +5,7 @@ import http from 'http';
 import path from 'path';
 import express from 'express';
 import { createServer as createViteServer } from 'vite';
+import { applyRolePwaHtmlHead, resolvePwaShellRole } from './server-html-roles.ts';
 import {
   ACCESS_COOKIE,
   ADMIN_COOKIE,
@@ -2620,12 +2621,56 @@ async function startServer() {
         },
         appType: 'spa',
       });
+      app.use(async (req, res, next) => {
+        const shellRole = resolvePwaShellRole(req.path);
+        const accept = req.headers.accept || '';
+        if (
+          req.method === 'GET' &&
+          shellRole !== 'storefront' &&
+          accept.includes('text/html') &&
+          !req.path.startsWith('/api/')
+        ) {
+          try {
+            const rawHtml = fs.readFileSync(path.resolve(process.cwd(), 'index.html'), 'utf8');
+            const transformed = await vite.transformIndexHtml(req.originalUrl, rawHtml);
+            res
+              .status(200)
+              .set('Content-Type', 'text/html; charset=utf-8')
+              .set('Cache-Control', 'no-cache, no-store, must-revalidate')
+              .end(applyRolePwaHtmlHead(transformed, shellRole));
+            return;
+          } catch {
+            // Fall through to vite.middlewares
+          }
+        }
+        next();
+      });
       app.use(vite.middlewares);
     } else {
       const distPath = path.resolve(process.cwd(), 'dist');
       app.use(express.static(distPath));
-      app.get('*', (_req, res) => {
-        res.sendFile(path.join(distPath, 'index.html'));
+      app.get('*', (req, res) => {
+        const shellRole = resolvePwaShellRole(req.path);
+        const targetFile =
+          shellRole === 'admin'
+            ? path.join(distPath, 'admin.html')
+            : shellRole === 'owner'
+            ? path.join(distPath, 'owner.html')
+            : path.join(distPath, 'index.html');
+        if (fs.existsSync(targetFile)) {
+          res.sendFile(targetFile);
+          return;
+        }
+        const fallbackIndex = path.join(distPath, 'index.html');
+        if (shellRole !== 'storefront' && fs.existsSync(fallbackIndex)) {
+          const baseHtml = fs.readFileSync(fallbackIndex, 'utf8');
+          res
+            .status(200)
+            .set('Content-Type', 'text/html; charset=utf-8')
+            .end(applyRolePwaHtmlHead(baseHtml, shellRole));
+          return;
+        }
+        res.sendFile(fallbackIndex);
       });
     }
   }

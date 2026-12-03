@@ -26,6 +26,7 @@ import {
   createBlackCamoTextures,
   createBoutiqueFloorTextures,
   createContactShadowTexture,
+  createFloorLightSpillTexture,
   createGarmentWeaveTextures,
 } from '../three/camoTextures.ts';
 import { buildCrescentLogo3D } from '../three/CrescentLogo3D.ts';
@@ -171,6 +172,10 @@ function buildGarmentRack(
   const hemGeo = new THREE.BoxGeometry(0.45, 0.065, 0.135);
   const cuffGeo = new THREE.CylinderGeometry(0.054, 0.052, 0.055, 12);
   const placketGeo = new THREE.BoxGeometry(0.022, 0.64, 0.148);
+  const pocketGeo = new THREE.BoxGeometry(0.24, 0.145, 0.022);
+  const drawCordGeo = new THREE.CylinderGeometry(0.0045, 0.0045, 0.16, 8);
+  const agletGeo = new THREE.CylinderGeometry(0.006, 0.006, 0.022, 8);
+  const neckTagGeo = new THREE.BoxGeometry(0.042, 0.072, 0.005);
   disposables.push(
     hangerHookGeo,
     hangerShoulderGeo,
@@ -179,7 +184,11 @@ function buildGarmentRack(
     hoodGeo,
     hemGeo,
     cuffGeo,
-    placketGeo
+    placketGeo,
+    pocketGeo,
+    drawCordGeo,
+    agletGeo,
+    neckTagGeo
   );
 
   const count = garmentColors.length;
@@ -219,7 +228,12 @@ function buildGarmentRack(
       sheen: 0.55,
       sheenRoughness: 0.75,
     });
-    disposables.push(fabricMat, ribMat);
+    const labelMat = new THREE.MeshStandardMaterial({
+      color: isLightFleece ? 0x15151a : 0xe4e6ec,
+      roughness: 0.55,
+      metalness: 0.1,
+    });
+    disposables.push(fabricMat, ribMat, labelMat);
 
     const torso = new THREE.Mesh(torsoGeo, fabricMat);
     torso.position.set(0, -0.44, 0);
@@ -230,6 +244,11 @@ function buildGarmentRack(
     const placket = new THREE.Mesh(placketGeo, darkSteelMat);
     placket.position.set(0, -0.44, 0.002);
     itemGroup.add(placket);
+
+    const pocket = new THREE.Mesh(pocketGeo, fabricMat);
+    pocket.position.set(0, -0.66, 0.068);
+    pocket.castShadow = true;
+    itemGroup.add(pocket);
 
     const leftSleeve = new THREE.Mesh(sleeveGeo, fabricMat);
     leftSleeve.position.set(-0.27, -0.37, 0);
@@ -259,7 +278,23 @@ function buildGarmentRack(
       hood.rotation.x = 0.14;
       hood.castShadow = true;
       itemGroup.add(hood);
+
+      for (const xCord of [-0.038, 0.038]) {
+        const cord = new THREE.Mesh(drawCordGeo, ribMat);
+        cord.position.set(xCord, -0.21, 0.072);
+        cord.rotation.z = xCord < 0 ? 0.04 : -0.04;
+        itemGroup.add(cord);
+
+        const aglet = new THREE.Mesh(agletGeo, hangerMat);
+        aglet.position.set(xCord * 1.08, -0.295, 0.072);
+        itemGroup.add(aglet);
+      }
     }
+
+    const neckTag = new THREE.Mesh(neckTagGeo, labelMat);
+    neckTag.position.set(0.05, -0.14, 0.075);
+    neckTag.rotation.z = -0.12;
+    itemGroup.add(neckTag);
 
     const hem = new THREE.Mesh(hemGeo, ribMat);
     hem.position.set(0, -0.81, 0);
@@ -432,6 +467,8 @@ export function Boutique3D({ onEnterStore }: Boutique3DProps) {
   const steelMatRef = useRef<THREE.Material | null>(null);
   const chromeMatRef = useRef<THREE.Material | null>(null);
   const contactShadowMatRef = useRef<THREE.Material | null>(null);
+  const floorSpillMatRef = useRef<THREE.Material | null>(null);
+  const stationGlazeMatRef = useRef<THREE.Material | null>(null);
   const warmWashEmissiveMatRef = useRef<THREE.Material | null>(null);
   const jumpToExploreRef = useRef<(() => void) | null>(null);
   const resetOrbitViewRef = useRef<(() => void) | null>(null);
@@ -522,6 +559,8 @@ export function Boutique3D({ onEnterStore }: Boutique3DProps) {
     const isSoftwareGl = isSoftwareWebGL();
     const width = Math.max(320, container.clientWidth || window.innerWidth);
     const height = Math.max(320, container.clientHeight || window.innerHeight);
+    const isMobileViewport =
+      width < 768 || /iPhone|iPad|iPod|Android/i.test(navigator.userAgent || '');
 
     let renderer: THREE.WebGLRenderer;
     try {
@@ -552,15 +591,18 @@ export function Boutique3D({ onEnterStore }: Boutique3DProps) {
     }
 
     renderer.setSize(width, height);
-    renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2));
+    renderer.setPixelRatio(
+      isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, isMobileViewport ? 1.75 : 2)
+    );
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.14;
+    renderer.toneMappingExposure = 1.2;
     renderer.shadowMap.enabled = !isSoftwareGl;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     renderer.domElement.style.width = '100%';
     renderer.domElement.style.height = '100%';
     renderer.domElement.style.display = 'block';
+    renderer.domElement.style.touchAction = 'none';
     rendererRef.current = renderer;
 
     container.innerHTML = '';
@@ -568,13 +610,13 @@ export function Boutique3D({ onEnterStore }: Boutique3DProps) {
 
     const scene = new THREE.Scene();
     scene.background = new THREE.Color(0x060609);
-    scene.fog = new THREE.FogExp2(0x060609, 0.025);
+    scene.fog = new THREE.FogExp2(0x060609, 0.022);
 
     const pmrem = new THREE.PMREMGenerator(renderer);
     const roomEnv = new RoomEnvironment();
     const envTarget = pmrem.fromScene(roomEnv, 0.04);
     scene.environment = envTarget.texture;
-    scene.environmentIntensity = 0.85;
+    scene.environmentIntensity = 0.92;
     roomEnv.dispose();
     pmrem.dispose();
     disposables.push(envTarget);
@@ -585,7 +627,9 @@ export function Boutique3D({ onEnterStore }: Boutique3DProps) {
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.enabled = false;
     controls.enableDamping = !isSoftwareGl;
-    controls.dampingFactor = 0.06;
+    controls.dampingFactor = 0.065;
+    controls.rotateSpeed = isMobileViewport ? 0.85 : 0.72;
+    controls.zoomSpeed = 0.85;
     controls.enablePan = true;
     controls.minDistance = 1.6;
     controls.maxDistance = 9.2;
@@ -600,13 +644,15 @@ export function Boutique3D({ onEnterStore }: Boutique3DProps) {
     const floorTex = createBoutiqueFloorTextures(renderer, 5, 8);
     const garmentWeave = createGarmentWeaveTextures(renderer, 6, 8);
     const contactShadowTex = createContactShadowTexture();
+    const floorSpillTex = createFloorLightSpillTexture();
     disposables.push(
       wallCamo,
       facadeCamo,
       pillarCamo,
       floorTex,
       garmentWeave,
-      contactShadowTex
+      contactShadowTex,
+      floorSpillTex
     );
 
     const camoWallMat = new THREE.MeshStandardMaterial({
@@ -715,6 +761,24 @@ export function Boutique3D({ onEnterStore }: Boutique3DProps) {
       polygonOffsetFactor: -1,
       polygonOffsetUnits: -1,
     });
+    const floorSpillMat = new THREE.MeshBasicMaterial({
+      map: floorSpillTex,
+      transparent: true,
+      opacity: 0.15,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const stationGlazeMat = new THREE.MeshPhysicalMaterial({
+      color: 0xffffff,
+      transparent: true,
+      opacity: isSoftwareGl ? 0.07 : 0.09,
+      roughness: 0.05,
+      metalness: 0.05,
+      clearcoat: 1.0,
+      clearcoatRoughness: 0.04,
+      envMapIntensity: 1.65,
+      depthWrite: false,
+    });
     disposables.push(
       camoWallMat,
       facadeCamoMat,
@@ -727,16 +791,20 @@ export function Boutique3D({ onEnterStore }: Boutique3DProps) {
       plinthCamoMat,
       stripEmissiveMat,
       galleryBarLightMat,
-      contactShadowMat
+      contactShadowMat,
+      floorSpillMat,
+      stationGlazeMat
     );
 
     plinthMatRef.current = plinthCamoMat;
     steelMatRef.current = steelMat;
     chromeMatRef.current = chromeMat;
     contactShadowMatRef.current = contactShadowMat;
+    floorSpillMatRef.current = floorSpillMat;
+    stationGlazeMatRef.current = stationGlazeMat;
     warmWashEmissiveMatRef.current = galleryBarLightMat;
 
-    // Floor & Ceiling
+    // Floor & Architectural Promenade Inlays & Ceiling
     const floorGeo = new THREE.PlaneGeometry(14, 24);
     const floor = new THREE.Mesh(floorGeo, floorMat);
     floor.rotation.x = -Math.PI / 2;
@@ -744,6 +812,22 @@ export function Boutique3D({ onEnterStore }: Boutique3DProps) {
     floor.receiveShadow = true;
     scene.add(floor);
     disposables.push(floorGeo);
+
+    const inlayRailGeo = new THREE.BoxGeometry(0.022, 0.004, 13.6);
+    const spillPoolGeo = new THREE.PlaneGeometry(3.8, 3.8);
+    disposables.push(inlayRailGeo, spillPoolGeo);
+    for (const xInlay of [-1.42, 1.42]) {
+      const inlay = new THREE.Mesh(inlayRailGeo, chromeMat);
+      inlay.position.set(xInlay, 0.002, -0.4);
+      inlay.receiveShadow = true;
+      scene.add(inlay);
+    }
+    for (const zSpill of [-3.4, -0.4, 2.6, 7.6]) {
+      const spill = new THREE.Mesh(spillPoolGeo, floorSpillMat);
+      spill.rotation.x = -Math.PI / 2;
+      spill.position.set(0, 0.003, zSpill);
+      scene.add(spill);
+    }
 
     const ceilingGeo = new THREE.PlaneGeometry(14, 24);
     const ceiling = new THREE.Mesh(ceilingGeo, darkAnodizedMat);
@@ -799,25 +883,48 @@ export function Boutique3D({ onEnterStore }: Boutique3DProps) {
       }
     }
 
-    // Entrance Partition Wall at z = 6.2 + Floor Sill Threshold
-    const portalSideGeo = new THREE.BoxGeometry(4.3, 5.2, 0.34);
-    const portalHeaderGeo = new THREE.BoxGeometry(3.4, 1.9, 0.34);
+    // Entrance Partition Wall at z = 6.2 + Smoked Architectural Sidelights + Floor Sill Threshold
+    const portalOuterGeo = new THREE.BoxGeometry(3.45, 5.2, 0.34);
+    const portalHeaderGeo = new THREE.BoxGeometry(5.1, 1.9, 0.34);
+    const sidelightGlassGeo = new THREE.BoxGeometry(0.68, 3.22, 0.045);
+    const mullionVGeo = new THREE.BoxGeometry(0.055, 3.3, 0.38);
     const doorFramePostGeo = new THREE.BoxGeometry(0.15, 3.38, 0.44);
-    const doorFrameLintelGeo = new THREE.BoxGeometry(3.64, 0.16, 0.46);
-    const sillPlateGeo = new THREE.BoxGeometry(3.52, 0.014, 0.48);
-    disposables.push(portalSideGeo, portalHeaderGeo, doorFramePostGeo, doorFrameLintelGeo, sillPlateGeo);
+    const doorFrameLintelGeo = new THREE.BoxGeometry(5.18, 0.16, 0.46);
+    const sillPlateGeo = new THREE.BoxGeometry(5.05, 0.014, 0.48);
+    disposables.push(
+      portalOuterGeo,
+      portalHeaderGeo,
+      sidelightGlassGeo,
+      mullionVGeo,
+      doorFramePostGeo,
+      doorFrameLintelGeo,
+      sillPlateGeo
+    );
 
-    const leftPortalWall = new THREE.Mesh(portalSideGeo, facadeCamoMat);
-    leftPortalWall.position.set(-3.85, 2.6, 6.2);
+    const leftPortalWall = new THREE.Mesh(portalOuterGeo, facadeCamoMat);
+    leftPortalWall.position.set(-4.275, 2.6, 6.2);
     leftPortalWall.castShadow = true;
     leftPortalWall.receiveShadow = true;
     scene.add(leftPortalWall);
 
-    const rightPortalWall = new THREE.Mesh(portalSideGeo, facadeCamoMat);
-    rightPortalWall.position.set(3.85, 2.6, 6.2);
+    const rightPortalWall = new THREE.Mesh(portalOuterGeo, facadeCamoMat);
+    rightPortalWall.position.set(4.275, 2.6, 6.2);
     rightPortalWall.castShadow = true;
     rightPortalWall.receiveShadow = true;
     scene.add(rightPortalWall);
+
+    for (const xSide of [-2.14, 2.14]) {
+      const sidelight = new THREE.Mesh(sidelightGlassGeo, doorGlassMat);
+      sidelight.position.set(xSide, 1.66, 6.2);
+      sidelight.renderOrder = 2;
+      scene.add(sidelight);
+    }
+    for (const xMul of [-2.52, 2.52]) {
+      const mullion = new THREE.Mesh(mullionVGeo, chromeMat);
+      mullion.position.set(xMul, 1.66, 6.2);
+      mullion.castShadow = true;
+      scene.add(mullion);
+    }
 
     const headerPortalWall = new THREE.Mesh(portalHeaderGeo, facadeCamoMat);
     headerPortalWall.position.set(0, 4.25, 6.2);
@@ -1101,7 +1208,64 @@ export function Boutique3D({ onEnterStore }: Boutique3DProps) {
     vitrineWire.position.set(0, 0.67, 0);
     plinthGroup.add(vitrineWire);
 
+    // Subtle warm recessed toe-kick glow rim under centerpiece plinth
+    const toeKickFGeo = new THREE.BoxGeometry(2.74, 0.016, 0.016);
+    const toeKickSGeo = new THREE.BoxGeometry(0.016, 0.016, 1.18);
+    disposables.push(toeKickFGeo, toeKickSGeo);
+    for (const zToe of [-0.61, 0.61]) {
+      const rim = new THREE.Mesh(toeKickFGeo, galleryBarLightMat);
+      rim.position.set(0, 0.052, zToe);
+      plinthGroup.add(rim);
+    }
+    for (const xToe of [-1.39, 1.39]) {
+      const rim = new THREE.Mesh(toeKickSGeo, galleryBarLightMat);
+      rim.position.set(xToe, 0.052, 0);
+      plinthGroup.add(rim);
+    }
+
     scene.add(plinthGroup);
+
+    // Minimalist Sculptural Obsidian & Wool Boucle Boutique Bench on Promenade
+    const benchGroup = new THREE.Group();
+    benchGroup.position.set(0, 0, 0.28);
+    const benchShadowGeo = new THREE.PlaneGeometry(2.15, 1.1);
+    const benchCushionGeo = new THREE.BoxGeometry(1.78, 0.14, 0.64);
+    const benchPlinthGeo = new THREE.BoxGeometry(1.84, 0.036, 0.68);
+    const benchLegGeo = new THREE.BoxGeometry(0.055, 0.28, 0.56);
+    const benchCushionMat = new THREE.MeshPhysicalMaterial({
+      color: 0x16171c,
+      bumpMap: garmentWeave.bumpMap,
+      bumpScale: 0.022,
+      roughnessMap: garmentWeave.roughnessMap,
+      roughness: 0.94,
+      sheen: 0.88,
+      sheenRoughness: 0.72,
+      sheenColor: new THREE.Color(0x4b4e5a),
+    });
+    disposables.push(benchShadowGeo, benchCushionGeo, benchPlinthGeo, benchLegGeo, benchCushionMat);
+
+    const benchShadow = new THREE.Mesh(benchShadowGeo, contactShadowMat);
+    benchShadow.rotation.x = -Math.PI / 2;
+    benchShadow.position.y = 0.004;
+    benchGroup.add(benchShadow);
+
+    for (const xLeg of [-0.72, 0.72]) {
+      const leg = new THREE.Mesh(benchLegGeo, chromeMat);
+      leg.position.set(xLeg, 0.14, 0);
+      leg.castShadow = true;
+      benchGroup.add(leg);
+    }
+    const benchBase = new THREE.Mesh(benchPlinthGeo, darkAnodizedMat);
+    benchBase.position.y = 0.295;
+    benchBase.castShadow = true;
+    benchGroup.add(benchBase);
+
+    const benchCushion = new THREE.Mesh(benchCushionGeo, benchCushionMat);
+    benchCushion.position.y = 0.382;
+    benchCushion.castShadow = true;
+    benchCushion.receiveShadow = true;
+    benchGroup.add(benchCushion);
+    scene.add(benchGroup);
 
     // Tailored Garment Racks
     const leftRack = buildGarmentRack(
@@ -1325,12 +1489,19 @@ export function Boutique3D({ onEnterStore }: Boutique3DProps) {
       const w = Math.max(320, container.clientWidth || window.innerWidth);
       const h = Math.max(320, container.clientHeight || window.innerHeight);
       const nextAspect = w / h;
+      const mobileNow =
+        w < 768 || /iPhone|iPad|iPod|Android/i.test(navigator.userAgent || '');
       camera.fov = nextAspect < 0.85 ? 58 : 48;
       camera.aspect = nextAspect;
       camera.updateProjectionMatrix();
+      renderer.setPixelRatio(
+        isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, mobileNow ? 1.75 : 2)
+      );
       renderer.setSize(w, h);
     };
     window.addEventListener('resize', onResize);
+    window.addEventListener('orientationchange', onResize);
+    window.visualViewport?.addEventListener('resize', onResize);
 
     const TOUR_DURATION = 5.4;
     let elapsed = 0;
@@ -1447,7 +1618,8 @@ export function Boutique3D({ onEnterStore }: Boutique3DProps) {
           setSequenceProgress(pct);
         }
 
-        camera.position.lerp(_camPos, 0.18);
+        const dampAlpha = 1 - Math.exp(-8.5 * delta);
+        camera.position.lerp(_camPos, dampAlpha);
         camera.lookAt(_lookAtPos);
 
         if (rawT >= 1) {
@@ -1488,6 +1660,8 @@ export function Boutique3D({ onEnterStore }: Boutique3DProps) {
       renderer.domElement.removeEventListener('pointerup', onPointerUp);
       renderer.domElement.removeEventListener('pointermove', onPointerMove);
       window.removeEventListener('resize', onResize);
+      window.removeEventListener('orientationchange', onResize);
+      window.visualViewport?.removeEventListener('resize', onResize);
       controls.dispose();
       ctxGuard.detach();
       for (const d of stationDisposablesRef.current) {
@@ -1502,6 +1676,8 @@ export function Boutique3D({ onEnterStore }: Boutique3DProps) {
       rendererRef.current = null;
       stationsGroupRef.current = null;
       contactShadowMatRef.current = null;
+      floorSpillMatRef.current = null;
+      stationGlazeMatRef.current = null;
       warmWashEmissiveMatRef.current = null;
       if (container) container.innerHTML = '';
     };
@@ -1515,6 +1691,8 @@ export function Boutique3D({ onEnterStore }: Boutique3DProps) {
     const steelMat = steelMatRef.current;
     const chromeMat = chromeMatRef.current;
     const contactShadowMat = contactShadowMatRef.current;
+    const floorSpillMat = floorSpillMatRef.current;
+    const stationGlazeMat = stationGlazeMatRef.current;
     const warmWashMat = warmWashEmissiveMatRef.current;
     if (
       !stationsGroup ||
@@ -1549,6 +1727,7 @@ export function Boutique3D({ onEnterStore }: Boutique3DProps) {
 
     // Shared architectural station geometries
     const shadowPadGeo = new THREE.PlaneGeometry(1.52, 1.15);
+    const stationSpillGeo = new THREE.PlaneGeometry(2.1, 1.85);
     const stepGeo = new THREE.BoxGeometry(1.16, 0.05, 0.8);
     const baseGeo = new THREE.BoxGeometry(1.06, 0.51, 0.72);
     const capGeo = new THREE.BoxGeometry(1.1, 0.04, 0.76);
@@ -1562,6 +1741,7 @@ export function Boutique3D({ onEnterStore }: Boutique3DProps) {
     const hoodLampGeo = new THREE.BoxGeometry(0.56, 0.032, 0.06);
     const hoodDiffuserGeo = new THREE.BoxGeometry(0.52, 0.012, 0.035);
     const artPlaneGeo = new THREE.PlaneGeometry(0.9, 1.12);
+    const glazePlaneGeo = new THREE.PlaneGeometry(0.93, 1.15);
     const plaqueGeo = new THREE.PlaneGeometry(0.92, 0.25);
     const plaqueBackGeo = new THREE.BoxGeometry(0.96, 0.28, 0.028);
     const plaqueStandGeo = new THREE.BoxGeometry(0.18, 0.11, 0.035);
@@ -1569,6 +1749,7 @@ export function Boutique3D({ onEnterStore }: Boutique3DProps) {
     const hitMat = new THREE.MeshBasicMaterial({ visible: false });
     localDisposables.push(
       shadowPadGeo,
+      stationSpillGeo,
       stepGeo,
       baseGeo,
       capGeo,
@@ -1582,6 +1763,7 @@ export function Boutique3D({ onEnterStore }: Boutique3DProps) {
       hoodLampGeo,
       hoodDiffuserGeo,
       artPlaneGeo,
+      glazePlaneGeo,
       plaqueGeo,
       plaqueBackGeo,
       plaqueStandGeo,
@@ -1597,11 +1779,18 @@ export function Boutique3D({ onEnterStore }: Boutique3DProps) {
       station.position.set(pose.x, pose.y, pose.z);
       station.rotation.y = pose.rotY;
 
-      // 0. Grounded Radial Contact Shadow
+      // 0. Grounded Radial Contact Shadow + Soft Overhead Light Spill Pool
       const shadowPad = new THREE.Mesh(shadowPadGeo, contactShadowMat);
       shadowPad.rotation.x = -Math.PI / 2;
       shadowPad.position.y = 0.004;
       station.add(shadowPad);
+
+      if (floorSpillMat) {
+        const spillPool = new THREE.Mesh(stationSpillGeo, floorSpillMat);
+        spillPool.rotation.x = -Math.PI / 2;
+        spillPool.position.set(0, 0.003, 0.18);
+        station.add(spillPool);
+      }
 
       // 1. Two-tier plinth base + brushed steel top collar
       const stepMesh = new THREE.Mesh(stepGeo, steelMat);
@@ -1665,14 +1854,14 @@ export function Boutique3D({ onEnterStore }: Boutique3DProps) {
       hoodDiffuser.position.set(0, 1.942, 0.13);
       station.add(hoodDiffuser);
 
-      // 3. Artwork Plane with procedural fallback + async real TextureLoader
+      // 3. Artwork Plane with procedural fallback + async real TextureLoader + gallery glazing sheen
       const fallbackTex = createFallbackProductArtworkTexture(product, maxAnisotropy);
       localDisposables.push(fallbackTex);
 
       const artMat = new THREE.MeshStandardMaterial({
         color: 0xffffff,
         map: fallbackTex,
-        roughness: 0.36,
+        roughness: 0.34,
         metalness: 0.05,
       });
       localDisposables.push(artMat);
@@ -1680,6 +1869,13 @@ export function Boutique3D({ onEnterStore }: Boutique3DProps) {
       const artMesh = new THREE.Mesh(artPlaneGeo, artMat);
       artMesh.position.set(0, 1.3, -0.012);
       station.add(artMesh);
+
+      if (stationGlazeMat) {
+        const glazeMesh = new THREE.Mesh(glazePlaneGeo, stationGlazeMat);
+        glazeMesh.position.set(0, 1.3, -0.002);
+        glazeMesh.renderOrder = 2;
+        station.add(glazeMesh);
+      }
 
       if (product.imageUrl) {
         texLoader.load(
@@ -1787,7 +1983,20 @@ export function Boutique3D({ onEnterStore }: Boutique3DProps) {
 
   const handleAddToCart = () => {
     if (!selectedProduct || selectedProduct.stock <= 0) return;
-    addToCart(selectedProduct.id, selectedSize, detailQty);
+    const inCartOtherSizes = state.cart
+      .filter((c) => c.productId === selectedProduct.id && c.size !== selectedSize)
+      .reduce((sum, c) => sum + c.quantity, 0);
+    const inCartSameSize =
+      state.cart.find((c) => c.productId === selectedProduct.id && c.size === selectedSize)?.quantity || 0;
+    const remainingCapacity = Math.max(0, selectedProduct.stock - inCartOtherSizes - inCartSameSize);
+    if (remainingCapacity <= 0) {
+      setBagNotice(`Maximum stock (${selectedProduct.stock}) already in bag`);
+      window.setTimeout(() => setBagNotice(''), 2500);
+      setSelectedProduct(null);
+      setCartOpen(true);
+      return;
+    }
+    addToCart(selectedProduct.id, selectedSize, Math.min(detailQty, remainingCapacity));
     setBagNotice(`${selectedProduct.title} added to bag`);
     window.setTimeout(() => setBagNotice(''), 2500);
     setSelectedProduct(null);
@@ -2061,64 +2270,76 @@ export function Boutique3D({ onEnterStore }: Boutique3DProps) {
                   </p>
                 </div>
               ) : (
-                resolvedCartEntries.map((entry) => (
-                  <div
-                    key={`${entry.product.id}-${entry.size}`}
-                    className="flex items-center gap-3 border border-[#1E1E24] bg-black p-3"
-                  >
-                    <img
-                      src={entry.product.imageUrl}
-                      alt={entry.product.title}
-                      className="h-14 w-14 object-contain bg-[#09090C] border border-[#1E1E24] shrink-0"
-                    />
-                    <div className="min-w-0 flex-1 space-y-1">
-                      <p className="text-xs font-medium uppercase tracking-[0.1em] text-white truncate">
-                        {entry.product.title}
-                      </p>
-                      <p className="text-[10px] uppercase tracking-[0.16em] text-[#888892]">
-                        SIZE {entry.size} •{' '}
-                        <span className="text-white tabular-nums">
-                          {formatMoneyInRegion(
-                            getEffectivePrice(entry.product),
-                            currency,
-                            activeFooterRegion
-                          )}
-                        </span>
-                      </p>
-                      <div className="flex items-center gap-2 pt-0.5">
-                        <button
-                          type="button"
-                          onClick={() =>
-                            updateCartQty(entry.product.id, entry.size, entry.quantity - 1)
-                          }
-                          aria-label="Decrease bag quantity"
-                          className="border border-[#26262E] p-1 text-[#A0A0AC] hover:text-white cursor-pointer"
-                        >
-                          <Minus className="h-3 w-3" />
-                        </button>
-                        <span className="text-xs tabular-nums">{entry.quantity}</span>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            updateCartQty(entry.product.id, entry.size, entry.quantity + 1)
-                          }
-                          aria-label="Increase bag quantity"
-                          className="border border-[#26262E] p-1 text-[#A0A0AC] hover:text-white cursor-pointer"
-                        >
-                          <Plus className="h-3 w-3" />
-                        </button>
-                      </div>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => removeFromCart(entry.product.id, entry.size)}
-                      aria-label="Remove item"
-                      className="p-1.5 text-[#7E7E8A] hover:text-red-400 cursor-pointer"
+                resolvedCartEntries.map((entry) => {
+                  const totalInCartForProduct = state.cart
+                    .filter((c) => c.productId === entry.product.id)
+                    .reduce((sum, c) => sum + c.quantity, 0);
+                  const atMaxStock =
+                    entry.product.stock <= 0 || totalInCartForProduct >= entry.product.stock;
+                  return (
+                    <div
+                      key={`${entry.product.id}-${entry.size}`}
+                      className="flex items-center gap-3 border border-[#1E1E24] bg-black p-3"
                     >
-                      <Trash2 className="h-4 w-4" />
-                    </button>
-                  </div>
-                ))
+                      <img
+                        src={entry.product.imageUrl}
+                        alt={entry.product.title}
+                        className="h-14 w-14 object-contain bg-[#09090C] border border-[#1E1E24] shrink-0"
+                      />
+                      <div className="min-w-0 flex-1 space-y-1">
+                        <p className="text-xs font-medium uppercase tracking-[0.1em] text-white truncate">
+                          {entry.product.title}
+                        </p>
+                        <p className="text-[10px] uppercase tracking-[0.16em] text-[#888892]">
+                          SIZE {entry.size} •{' '}
+                          <span className="text-white tabular-nums">
+                            {formatMoneyInRegion(
+                              getEffectivePrice(entry.product),
+                              currency,
+                              activeFooterRegion
+                            )}
+                          </span>
+                          {entry.product.stock <= 0 && (
+                            <span className="ml-2 text-red-400">• OUT OF STOCK</span>
+                          )}
+                        </p>
+                        <div className="flex items-center gap-2 pt-0.5">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              updateCartQty(entry.product.id, entry.size, entry.quantity - 1)
+                            }
+                            aria-label="Decrease bag quantity"
+                            className="border border-[#26262E] p-1 text-[#A0A0AC] hover:text-white cursor-pointer"
+                          >
+                            <Minus className="h-3 w-3" />
+                          </button>
+                          <span className="text-xs tabular-nums">{entry.quantity}</span>
+                          <button
+                            type="button"
+                            disabled={atMaxStock}
+                            onClick={() => {
+                              if (atMaxStock) return;
+                              updateCartQty(entry.product.id, entry.size, entry.quantity + 1);
+                            }}
+                            aria-label="Increase bag quantity"
+                            className="border border-[#26262E] p-1 text-[#A0A0AC] hover:text-white disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer"
+                          >
+                            <Plus className="h-3 w-3" />
+                          </button>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => removeFromCart(entry.product.id, entry.size)}
+                        aria-label="Remove item"
+                        className="p-1.5 text-[#7E7E8A] hover:text-red-400 cursor-pointer"
+                      >
+                        <Trash2 className="h-4 w-4" />
+                      </button>
+                    </div>
+                  );
+                })
               )}
             </div>
 
@@ -2258,9 +2479,9 @@ export function Boutique3D({ onEnterStore }: Boutique3DProps) {
   }
 
   return (
-    <div className="relative w-screen h-screen overflow-hidden bg-[#060609] text-white select-none">
+    <div className="relative w-full h-[100dvh] overflow-hidden bg-[#060609] text-white select-none">
       {/* Isolated 3D WebGL Viewport */}
-      <div ref={mountRef} className="absolute inset-0 w-full h-full" />
+      <div ref={mountRef} className="absolute inset-0 w-full h-full touch-none" />
 
       {/* Top HUD (No backdrop-blur over WebGL) */}
       <div className="pointer-events-none absolute top-0 inset-x-0 z-10 flex flex-wrap items-center justify-between gap-3 px-4 sm:px-8 py-4">

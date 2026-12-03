@@ -104,7 +104,7 @@ const ACCESS_COOKIE = 'crescent_access_token';
 const DEFAULT_NARDO_PAYMENT_LINK_API =
   'https://mczqwqsvumfsneoknlep.supabase.co/functions/v1/create-payment-link-api';
 
-let tablesInitialized = false;
+const initializedDbs = new WeakSet<D1Database>();
 
 function getEdgeSecret(env: Env): string | null {
   const configured = (env.SESSION_SECRET || '').trim();
@@ -249,16 +249,28 @@ function getCookie(header: string | null, name: string): string | null {
   return null;
 }
 
+function getRequestedRoleHeader(request: Request): 'admin' | 'owner' | null {
+  const raw = (request.headers.get('X-Crescent-Role') || '').trim().toLowerCase();
+  if (raw === 'admin' || raw === 'owner') return raw;
+  return null;
+}
+
 async function extractAuth(
   request: Request,
   allowedRoles: EdgeRole[],
   secret: string | null
 ): Promise<{ role: EdgeRole; email: string } | null> {
   if (!secret) return null;
+  const requestedRole = getRequestedRoleHeader(request);
   const authHeader = request.headers.get('Authorization') || '';
   if (authHeader.startsWith('Bearer ')) {
     const verified = await verifyToken(authHeader.slice(7).trim(), allowedRoles, secret);
-    if (verified) return verified;
+    if (verified) {
+      if (requestedRole && (verified.role === 'admin' || verified.role === 'owner') && verified.role !== requestedRole) {
+        return null;
+      }
+      return verified;
+    }
   }
   const cookieHeader = request.headers.get('Cookie');
   const order: Array<{ role: EdgeRole; name: string }> = [
@@ -266,15 +278,151 @@ async function extractAuth(
     { role: 'admin', name: ADMIN_COOKIE },
     { role: 'early_access', name: ACCESS_COOKIE },
   ];
+  if (requestedRole) {
+    if (allowedRoles.includes(requestedRole)) {
+      const targetCookie = requestedRole === 'owner' ? OWNER_COOKIE : ADMIN_COOKIE;
+      const token = getCookie(cookieHeader, targetCookie);
+      if (token) {
+        const verified = await verifyToken(token, [requestedRole], secret);
+        if (verified) return verified;
+      }
+    }
+    if (allowedRoles.includes('early_access')) {
+      const accessToken = getCookie(cookieHeader, ACCESS_COOKIE);
+      if (accessToken) {
+        const verified = await verifyToken(accessToken, ['early_access'], secret);
+        if (verified) return verified;
+      }
+    }
+    return null;
+  }
   for (const entry of order) {
     if (!allowedRoles.includes(entry.role)) continue;
     const token = getCookie(cookieHeader, entry.name);
     if (token) {
-      const verified = await verifyToken(token, allowedRoles, secret);
+      const verified = await verifyToken(token, [entry.role], secret);
       if (verified) return verified;
     }
   }
   return null;
+}
+
+async function authenticateRole(
+  request: Request,
+  allowedRoles: Array<'admin' | 'owner'>,
+  secret: string | null
+): Promise<{ auth: { role: 'admin' | 'owner'; email: string } } | { error: Response }> {
+  if (!secret) {
+    return {
+      error: jsonResponse(request, { error: 'Authentication required.' }, 401),
+    };
+  }
+  const requestedRole = getRequestedRoleHeader(request);
+  const authHeader = request.headers.get('Authorization') || '';
+  if (authHeader.startsWith('Bearer ')) {
+    const verified = await verifyToken(authHeader.slice(7).trim(), ['admin', 'owner'], secret);
+    if (verified) {
+      const role = verified.role as 'admin' | 'owner';
+      if (!allowedRoles.includes(role) || (requestedRole && requestedRole !== role)) {
+        return {
+          error: jsonResponse(
+            request,
+            { error: `Access denied. ${allowedRoles.join(' or ')} role required.` },
+            403
+          ),
+        };
+      }
+      return { auth: { role, email: verified.email } };
+    }
+  }
+
+  const cookieHeader = request.headers.get('Cookie');
+  if (requestedRole) {
+    const reqCookie = getCookie(cookieHeader, requestedRole === 'owner' ? OWNER_COOKIE : ADMIN_COOKIE);
+    if (reqCookie) {
+      const verified = await verifyToken(reqCookie, [requestedRole], secret);
+      if (verified) {
+        if (!allowedRoles.includes(requestedRole)) {
+          return {
+            error: jsonResponse(
+              request,
+              { error: `Access denied. ${allowedRoles.join(' or ')} role required.` },
+              403
+            ),
+          };
+        }
+        return { auth: { role: requestedRole, email: verified.email } };
+      }
+    }
+  } else {
+    for (const role of allowedRoles) {
+      const cookieVal = getCookie(cookieHeader, role === 'owner' ? OWNER_COOKIE : ADMIN_COOKIE);
+      if (cookieVal) {
+        const verified = await verifyToken(cookieVal, [role], secret);
+        if (verified) {
+          return { auth: { role, email: verified.email } };
+        }
+      }
+    }
+    const allStaff: Array<'admin' | 'owner'> = ['owner', 'admin'];
+    for (const otherRole of allStaff) {
+      if (allowedRoles.includes(otherRole)) continue;
+      const cookieVal = getCookie(cookieHeader, otherRole === 'owner' ? OWNER_COOKIE : ADMIN_COOKIE);
+      if (cookieVal) {
+        const verified = await verifyToken(cookieVal, [otherRole], secret);
+        if (verified) {
+          return {
+            error: jsonResponse(
+              request,
+              { error: `Access denied. ${allowedRoles.join(' or ')} role required.` },
+              403
+            ),
+          };
+        }
+      }
+    }
+  }
+
+  return {
+    error: jsonResponse(request, { error: 'Authentication required.' }, 401),
+  };
+}
+
+const OWNER_SETTING_KEYS = ['storeOpen', 'closedMessage', 'ownerEmail', 'supportEmail'] as const;
+
+function extractOwnerSettingsSlice(settings: Record<string, unknown> | null | undefined) {
+  return {
+    storeOpen: settings ? settings.storeOpen !== false : true,
+    closedMessage: typeof settings?.closedMessage === 'string' ? settings.closedMessage : '',
+    ownerEmail: typeof settings?.ownerEmail === 'string' ? settings.ownerEmail : '',
+    supportEmail: typeof settings?.supportEmail === 'string' ? settings.supportEmail : '',
+  };
+}
+
+function stripOwnerSettingsKeys(settings: Record<string, unknown>): Record<string, unknown> {
+  const copy: Record<string, unknown> = { ...settings };
+  for (const k of OWNER_SETTING_KEYS) {
+    delete copy[k];
+  }
+  return copy;
+}
+
+function mergeAdminSettingsPreservingOwner(
+  existingSettings: Record<string, unknown> | null | undefined,
+  incomingAdminSettings: Record<string, unknown>
+): Record<string, unknown> {
+  const prev = existingSettings && typeof existingSettings === 'object' ? existingSettings : {};
+  const sanitized = stripOwnerSettingsKeys(incomingAdminSettings);
+  const merged: Record<string, unknown> = {
+    ...prev,
+    ...sanitized,
+  };
+  for (const k of OWNER_SETTING_KEYS) {
+    if (prev[k] !== undefined) {
+      merged[k] = prev[k];
+    }
+  }
+  return merged;
 }
 
 const allowedOriginsByRequest = new WeakMap<Request, Set<string>>();
@@ -389,7 +537,7 @@ function safeJsonParse<T>(raw: unknown, fallback: T): T {
 // =========================================================================
 
 async function ensureD1Tables(db: D1Database): Promise<void> {
-  if (tablesInitialized) return;
+  if (initializedDbs.has(db)) return;
 
   const createTables = [
     `CREATE TABLE IF NOT EXISTS club_settings (
@@ -632,7 +780,17 @@ async function ensureD1Tables(db: D1Database): Promise<void> {
     }
   }
 
-  tablesInitialized = true;
+  const testOrdColsRes = await db
+    .prepare('PRAGMA table_info(test_orders)')
+    .all<{ name: string }>();
+  if (testOrdColsRes.success) {
+    const testOrdColNames = new Set((testOrdColsRes.results || []).map((c) => c.name));
+    if (!testOrdColNames.has('payload_json')) {
+      await db.prepare('ALTER TABLE test_orders ADD COLUMN payload_json TEXT').run();
+    }
+  }
+
+  initializedDbs.add(db);
 }
 
 async function getD1Setting<T>(db: D1Database, key: string, fallback: T): Promise<T> {
@@ -1118,7 +1276,7 @@ async function dispatchWebPushToStaff(
   db: D1Database,
   env: Env,
   targetRole: 'both' | 'owner' | 'admin',
-  payload: WebPushPayload,
+  payload: WebPushPayload & { badgeCountByRole?: { owner: number; admin: number } },
   specificSubscriptionId?: string
 ): Promise<{ sentCount: number; failedCount: number; removedCount: number; errors: string[] }> {
   const publicKey = (env.VAPID_PUBLIC_KEY || '').trim();
@@ -1152,13 +1310,23 @@ async function dispatchWebPushToStaff(
   await Promise.allSettled(
     rows.map(async (sub) => {
       const subId = String(sub.id);
+      const subRole = String(sub.role) === 'admin' ? 'admin' : 'owner';
+      const baseUrl = payload.url || '/owner';
+      const scopedUrl =
+        subRole === 'admin'
+          ? baseUrl.replace(/^\/owner\b/, '/admin')
+          : baseUrl.replace(/^\/admin\b/, '/owner');
+      const roleBadge =
+        subRole === 'admin'
+          ? payload.badgeCountByRole?.admin ?? payload.badgeCount
+          : payload.badgeCountByRole?.owner ?? payload.badgeCount;
       const res = await sendWebPushNotification(
         {
           endpoint: String(sub.endpoint),
           p256dh: String(sub.p256dh),
           auth: String(sub.auth),
         },
-        payload,
+        { ...payload, url: scopedUrl, badgeCount: roleBadge },
         { publicKey, privateKey, subject }
       );
       if (res.ok) {
@@ -1248,15 +1416,25 @@ async function createD1Notification(
     return null;
   }
 
-  const pushUrl =
-    input.pushUrl ||
-    (input.orderId || input.orderNumber
-      ? `/owner?tab=orders&order=${encodeURIComponent(input.orderNumber || input.orderId || '')}`
-      : `/owner?tab=${encodeURIComponent(targetSection)}`);
+  const defaultQuery =
+    input.orderId || input.orderNumber
+      ? `?tab=orders&order=${encodeURIComponent(input.orderNumber || input.orderId || '')}`
+      : `?tab=${encodeURIComponent(targetSection)}`;
+  const pushUrl = input.pushUrl || `/${targetRole === 'admin' ? 'admin' : 'owner'}${defaultQuery}`;
 
-  const unreadRow = await db
-    .prepare('SELECT COUNT(*) as cnt FROM notifications WHERE is_read_owner = 0')
+  const ownerUnreadRow = await db
+    .prepare(
+      "SELECT COUNT(*) as cnt FROM notifications WHERE is_read_owner = 0 AND (target_role = 'both' OR target_role = 'owner')"
+    )
     .first<{ cnt: number }>();
+  const adminUnreadRow = await db
+    .prepare(
+      "SELECT COUNT(*) as cnt FROM notifications WHERE is_read_admin = 0 AND (target_role = 'both' OR target_role = 'admin')"
+    )
+    .first<{ cnt: number }>();
+
+  const ownerUnread = Number(ownerUnreadRow?.cnt || 1);
+  const adminUnread = Number(adminUnreadRow?.cnt || 1);
 
   const pushPromise = dispatchWebPushToStaff(db, env, targetRole, {
     title: input.title,
@@ -1266,7 +1444,8 @@ async function createD1Notification(
     notificationId: id,
     orderNumber: input.orderNumber,
     type: input.type,
-    badgeCount: Number(unreadRow?.cnt || 1),
+    badgeCount: targetRole === 'admin' ? adminUnread : ownerUnread,
+    badgeCountByRole: { owner: ownerUnread, admin: adminUnread },
   }).catch(() => {});
 
   if (waitUntil) {
@@ -1275,7 +1454,27 @@ async function createD1Notification(
     await pushPromise;
   }
 
-  return id;
+  return d1RowToNotification(
+    {
+      id,
+      type: input.type,
+      category,
+      title: input.title.trim(),
+      description: input.description.trim(),
+      created_at: now,
+      target_role: targetRole,
+      is_read_owner: 0,
+      is_read_admin: 0,
+      is_test: input.isTest ? 1 : 0,
+      order_id: input.orderId || null,
+      order_number: input.orderNumber || null,
+      subscriber_id: input.subscriberId || null,
+      customer_label: input.customerLabel || null,
+      target_section: targetSection,
+      metadata_json: input.metadata ? JSON.stringify(input.metadata) : null,
+    },
+    'admin'
+  );
 }
 
 async function appendD1OrderHistory(
@@ -1455,7 +1654,7 @@ export async function onRequest(context: {
       headers: {
         ...buildSameOriginCorsHeaders(request),
         'Access-Control-Allow-Methods': 'GET, POST, PUT, PATCH, DELETE, OPTIONS',
-        'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Requested-With, X-Cron-Secret',
+        'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Requested-With, X-Cron-Secret, X-Crescent-Role',
       },
     });
   }
@@ -1535,10 +1734,9 @@ export async function onRequest(context: {
         503
       );
     }
-    const staffAuth = await extractAuth(request, ['admin', 'owner'], secret);
-    if (!staffAuth) {
-      return jsonResponse(request, { error: 'Authentication required to upload images.' }, 401);
-    }
+    const adminCheck = await authenticateRole(request, ['admin'], secret);
+    if ('error' in adminCheck) return adminCheck.error;
+    const staffAuth = adminCheck.auth;
 
     const body = (await request.json().catch(() => ({}))) as {
       dataUrl?: string;
@@ -1726,10 +1924,8 @@ export async function onRequest(context: {
   }
 
   if (path === '/api/club/admin/settings' && method === 'PUT') {
-    const staffAuth = await extractAuth(request, ['admin', 'owner'], secret);
-    if (!staffAuth) {
-      return jsonResponse(request, { error: 'Authentication required.' }, 401);
-    }
+    const adminCheck = await authenticateRole(request, ['admin'], secret);
+    if ('error' in adminCheck) return adminCheck.error;
     if (!env.DB) {
       return jsonResponse(request, { error: 'Cloudflare D1 binding DB is not bound.' }, 503);
     }
@@ -1740,16 +1936,16 @@ export async function onRequest(context: {
     if (!settingsObj || typeof settingsObj !== 'object') {
       return jsonResponse(request, { error: 'Valid settings object is required.' }, 400);
     }
-    await setD1Setting(env.DB, 'general', settingsObj);
+    const existingSettings = await getD1Setting<Record<string, unknown> | null>(env.DB, 'general', null);
+    const mergedSettings = mergeAdminSettingsPreservingOwner(existingSettings, settingsObj);
+    await setD1Setting(env.DB, 'general', mergedSettings);
     await markD1CatalogInitialized(env.DB);
-    return jsonResponse(request, { ok: true, settings: settingsObj });
+    return jsonResponse(request, { ok: true, settings: mergedSettings });
   }
 
   if (path === '/api/club/admin/sync-state' && method === 'POST') {
-    const staffAuth = await extractAuth(request, ['admin', 'owner'], secret);
-    if (!staffAuth) {
-      return jsonResponse(request, { error: 'Authentication required.' }, 401);
-    }
+    const adminCheck = await authenticateRole(request, ['admin'], secret);
+    if ('error' in adminCheck) return adminCheck.error;
     if (!env.DB) {
       return jsonResponse(
         request,
@@ -1768,7 +1964,9 @@ export async function onRequest(context: {
     const now = new Date().toISOString();
 
     if (body.settings && typeof body.settings === 'object') {
-      await setD1Setting(env.DB, 'general', body.settings);
+      const existingSettings = await getD1Setting<Record<string, unknown> | null>(env.DB, 'general', null);
+      const mergedSettings = mergeAdminSettingsPreservingOwner(existingSettings, body.settings);
+      await setD1Setting(env.DB, 'general', mergedSettings);
     }
     if (body.integrations && typeof body.integrations === 'object') {
       await setD1Setting(env.DB, 'integrations', body.integrations);
@@ -1861,10 +2059,8 @@ export async function onRequest(context: {
   // 3. PRODUCTS CATALOG MANAGEMENT (CLOUDFLARE D1)
   // =========================================================================
   if (path === '/api/club/admin/products' && (method === 'PUT' || method === 'POST')) {
-    const staffAuth = await extractAuth(request, ['admin', 'owner'], secret);
-    if (!staffAuth) {
-      return jsonResponse(request, { error: 'Authentication required.' }, 401);
-    }
+    const adminCheck = await authenticateRole(request, ['admin'], secret);
+    if ('error' in adminCheck) return adminCheck.error;
     if (!env.DB) {
       return jsonResponse(request, { error: 'Cloudflare D1 binding DB is not bound.' }, 503);
     }
@@ -1961,10 +2157,8 @@ export async function onRequest(context: {
   }
 
   if (path.startsWith('/api/club/admin/products/') && method === 'DELETE') {
-    const staffAuth = await extractAuth(request, ['admin', 'owner'], secret);
-    if (!staffAuth) {
-      return jsonResponse(request, { error: 'Authentication required.' }, 401);
-    }
+    const adminCheck = await authenticateRole(request, ['admin'], secret);
+    if ('error' in adminCheck) return adminCheck.error;
     if (!env.DB) {
       return jsonResponse(request, { error: 'Cloudflare D1 binding DB is not bound.' }, 503);
     }
@@ -1984,10 +2178,8 @@ export async function onRequest(context: {
   }
 
   if (path === '/api/club/admin/products' && method === 'DELETE') {
-    const staffAuth = await extractAuth(request, ['admin', 'owner'], secret);
-    if (!staffAuth) {
-      return jsonResponse(request, { error: 'Authentication required.' }, 401);
-    }
+    const adminCheck = await authenticateRole(request, ['admin'], secret);
+    if ('error' in adminCheck) return adminCheck.error;
     if (!env.DB) {
       return jsonResponse(request, { error: 'Cloudflare D1 binding DB is not bound.' }, 503);
     }
@@ -2562,8 +2754,8 @@ export async function onRequest(context: {
   // 6. EARLY ACCESS SCHEDULER CRUD (CLOUDFLARE D1)
   // =========================================================================
   if (path === '/api/club/admin/schedules' && method === 'GET') {
-    const staffAuth = await extractAuth(request, ['admin', 'owner'], secret);
-    if (!staffAuth) return jsonResponse(request, { error: 'Authentication required.' }, 401);
+    const adminCheck = await authenticateRole(request, ['admin'], secret);
+    if ('error' in adminCheck) return adminCheck.error;
     if (!env.DB) {
       return jsonResponse(request, {
         globalEnabled: true,
@@ -2576,8 +2768,8 @@ export async function onRequest(context: {
   }
 
   if (path === '/api/club/admin/schedules/settings' && method === 'PUT') {
-    const staffAuth = await extractAuth(request, ['admin', 'owner'], secret);
-    if (!staffAuth) return jsonResponse(request, { error: 'Authentication required.' }, 401);
+    const adminCheck = await authenticateRole(request, ['admin'], secret);
+    if ('error' in adminCheck) return adminCheck.error;
     if (!env.DB) return jsonResponse(request, { error: 'Cloudflare D1 binding DB is not bound.' }, 503);
     const body = (await request.json().catch(() => ({}))) as { globalEnabled?: unknown };
     if (typeof body.globalEnabled !== 'boolean') {
@@ -2588,8 +2780,8 @@ export async function onRequest(context: {
   }
 
   if ((path === '/api/club/admin/schedules' || path === '/api/club/schedule') && method === 'POST') {
-    const staffAuth = await extractAuth(request, ['admin', 'owner'], secret);
-    if (!staffAuth) return jsonResponse(request, { error: 'Authentication required.' }, 401);
+    const adminCheck = await authenticateRole(request, ['admin'], secret);
+    if ('error' in adminCheck) return adminCheck.error;
     if (!env.DB) return jsonResponse(request, { error: 'Cloudflare D1 binding DB is not bound.' }, 503);
 
     const body = (await request.json().catch(() => ({}))) as Record<string, unknown>;
@@ -2687,8 +2879,8 @@ export async function onRequest(context: {
   }
 
   if (path.startsWith('/api/club/admin/schedules/') && method === 'PUT') {
-    const staffAuth = await extractAuth(request, ['admin', 'owner'], secret);
-    if (!staffAuth) return jsonResponse(request, { error: 'Authentication required.' }, 401);
+    const adminCheck = await authenticateRole(request, ['admin'], secret);
+    if ('error' in adminCheck) return adminCheck.error;
     if (!env.DB) return jsonResponse(request, { error: 'Cloudflare D1 binding DB is not bound.' }, 503);
 
     const scheduleId = decodeURIComponent(path.replace('/api/club/admin/schedules/', '').trim());
@@ -2789,8 +2981,8 @@ export async function onRequest(context: {
   }
 
   if (path.startsWith('/api/club/admin/schedules/') && path.endsWith('/cancel') && method === 'POST') {
-    const staffAuth = await extractAuth(request, ['admin', 'owner'], secret);
-    if (!staffAuth) return jsonResponse(request, { error: 'Authentication required.' }, 401);
+    const adminCheck = await authenticateRole(request, ['admin'], secret);
+    if ('error' in adminCheck) return adminCheck.error;
     if (!env.DB) return jsonResponse(request, { error: 'Cloudflare D1 binding DB is not bound.' }, 503);
     const scheduleId = path.replace('/api/club/admin/schedules/', '').replace('/cancel', '').trim();
     await env.DB.prepare('UPDATE delivery_schedules SET enabled = 0, status = ?, updated_at = ? WHERE id = ?')
@@ -2807,8 +2999,8 @@ export async function onRequest(context: {
   }
 
   if (path.startsWith('/api/club/admin/schedules/') && path.endsWith('/send-now') && method === 'POST') {
-    const staffAuth = await extractAuth(request, ['admin', 'owner'], secret);
-    if (!staffAuth) return jsonResponse(request, { error: 'Authentication required.' }, 401);
+    const adminCheck = await authenticateRole(request, ['admin'], secret);
+    if ('error' in adminCheck) return adminCheck.error;
     if (!env.DB) return jsonResponse(request, { error: 'Cloudflare D1 binding DB is not bound.' }, 503);
     const scheduleId = path.replace('/api/club/admin/schedules/', '').replace('/send-now', '').trim();
     const row = await env.DB.prepare('SELECT * FROM delivery_schedules WHERE id = ?')
@@ -2827,8 +3019,8 @@ export async function onRequest(context: {
   }
 
   if (path.startsWith('/api/club/admin/schedules/') && path.endsWith('/retry-failed') && method === 'POST') {
-    const staffAuth = await extractAuth(request, ['admin', 'owner'], secret);
-    if (!staffAuth) return jsonResponse(request, { error: 'Authentication required.' }, 401);
+    const adminCheck = await authenticateRole(request, ['admin'], secret);
+    if ('error' in adminCheck) return adminCheck.error;
     if (!env.DB) return jsonResponse(request, { error: 'Cloudflare D1 binding DB is not bound.' }, 503);
     const scheduleId = path.replace('/api/club/admin/schedules/', '').replace('/retry-failed', '').trim();
     const schedule = await executeD1ScheduleDeliveries(env.DB, env, scheduleId, 'retry_failed');
@@ -2836,8 +3028,8 @@ export async function onRequest(context: {
   }
 
   if (path.startsWith('/api/club/admin/schedules/') && path.endsWith('/resend') && method === 'POST') {
-    const staffAuth = await extractAuth(request, ['admin', 'owner'], secret);
-    if (!staffAuth) return jsonResponse(request, { error: 'Authentication required.' }, 401);
+    const adminCheck = await authenticateRole(request, ['admin'], secret);
+    if ('error' in adminCheck) return adminCheck.error;
     if (!env.DB) return jsonResponse(request, { error: 'Cloudflare D1 binding DB is not bound.' }, 503);
     const scheduleId = path.replace('/api/club/admin/schedules/', '').replace('/resend', '').trim();
     const body = (await request.json().catch(() => ({}))) as { subscriberIds?: unknown[] };
@@ -2855,8 +3047,8 @@ export async function onRequest(context: {
   }
 
   if (path.startsWith('/api/club/admin/schedules/') && method === 'DELETE') {
-    const staffAuth = await extractAuth(request, ['admin', 'owner'], secret);
-    if (!staffAuth) return jsonResponse(request, { error: 'Authentication required.' }, 401);
+    const adminCheck = await authenticateRole(request, ['admin'], secret);
+    if ('error' in adminCheck) return adminCheck.error;
     if (!env.DB) return jsonResponse(request, { error: 'Cloudflare D1 binding DB is not bound.' }, 503);
     const scheduleId = decodeURIComponent(path.replace('/api/club/admin/schedules/', '').trim());
     await env.DB.prepare('DELETE FROM delivery_schedules WHERE id = ?').bind(scheduleId).run();
@@ -2894,71 +3086,220 @@ export async function onRequest(context: {
   }
 
   // =========================================================================
-  // 7. SYSTEM TEST CENTER ORDERS (CLOUDFLARE D1)
+  // 7. SYSTEM TEST CENTER ORDERS & TEST NOTIFICATIONS (CLOUDFLARE D1)
   // =========================================================================
-  if ((path === '/api/club/admin/test-orders' || path === '/api/club/test-orders') && method === 'GET') {
-    const staffAuth = await extractAuth(request, ['admin', 'owner'], secret);
-    if (!staffAuth) return jsonResponse(request, { error: 'Authentication required.' }, 401);
-    if (!env.DB) return jsonResponse(request, { testOrders: [] });
-
-    const rows = await env.DB.prepare('SELECT * FROM test_orders ORDER BY created_at DESC').all<
-      Record<string, unknown>
-    >();
-    const testOrders = (rows.results || []).map((r) => ({
+  const mapTestOrderRow = (r: Record<string, unknown>) => {
+    const extra = safeJsonParse<Record<string, unknown>>(r.payload_json, {});
+    const total = Number(r.total) || Number(extra.total) || 0;
+    const subtotal = Number(extra.subtotal) || total;
+    const shippingFee = Number(extra.shippingFee) || 0;
+    return {
+      ...extra,
       id: String(r.id),
       orderNumber: String(r.order_number),
       customerName: String(r.customer_name),
       customerEmail: String(r.customer_email),
       phone: String(r.phone),
+      country: String(extra.country || 'Morocco'),
+      countryCode: String(extra.countryCode || 'MA'),
+      dialCode: String(extra.dialCode || '+212'),
+      city: String(extra.city || ''),
+      stateRegion: String(extra.stateRegion || ''),
+      postalCode: String(extra.postalCode || ''),
+      address: String(extra.address || ''),
       items: safeJsonParse(r.items_json, []),
-      total: Number(r.total) || 0,
+      subtotal,
+      shippingFee,
+      total,
       currency: String(r.currency || 'MAD'),
-      paymentMethod: String(r.payment_method || 'test'),
-      paymentStatus: String(r.payment_status || 'test_verified'),
+      status: String(extra.status || 'pending'),
+      paymentMethod: r.payment_method === 'whatsapp' ? 'whatsapp' : 'nardo_pay',
+      paymentStatus: String(r.payment_status || 'pending_verification'),
       notes: r.notes ? String(r.notes) : undefined,
       createdAt: String(r.created_at),
-    }));
+      isTest: true as const,
+    };
+  };
+
+  if (path === '/api/club/admin/test/emit' && method === 'POST') {
+    const adminCheck = await authenticateRole(request, ['admin'], secret);
+    if ('error' in adminCheck) return adminCheck.error;
+    if (!env.DB) return jsonResponse(request, { error: 'Cloudflare D1 binding DB is not bound.' }, 503);
+
+    const body = (await request.json().catch(() => ({}))) as Record<string, unknown>;
+    const type = typeof body.type === 'string' ? body.type.trim() : '';
+    const title = typeof body.title === 'string' ? body.title.trim() : '';
+    const description = typeof body.description === 'string' ? body.description.trim() : '';
+    if (!type || !title || !description) {
+      return jsonResponse(request, { error: 'type, title, and description are required.' }, 400);
+    }
+
+    const notification = await createD1Notification(
+      env.DB,
+      env,
+      {
+        type,
+        title,
+        description,
+        isTest: true,
+        orderId: typeof body.orderId === 'string' ? body.orderId : undefined,
+        orderNumber: typeof body.orderNumber === 'string' ? body.orderNumber : undefined,
+        customerLabel: typeof body.customerLabel === 'string' ? body.customerLabel : undefined,
+        metadata:
+          body.testOrderSnapshot && typeof body.testOrderSnapshot === 'object'
+            ? { testOrderSnapshot: body.testOrderSnapshot }
+            : undefined,
+      },
+      waitUntil
+    );
+    return jsonResponse(request, { ok: true, notification });
+  }
+
+  if ((path === '/api/club/admin/test-orders' || path === '/api/club/test-orders') && method === 'GET') {
+    const adminCheck = await authenticateRole(request, ['admin'], secret);
+    if ('error' in adminCheck) return adminCheck.error;
+    if (!env.DB) return jsonResponse(request, { testOrders: [] });
+
+    const rows = await env.DB.prepare('SELECT * FROM test_orders ORDER BY created_at DESC').all<
+      Record<string, unknown>
+    >();
+    const testOrders = (rows.results || []).map(mapTestOrderRow);
     return jsonResponse(request, { testOrders });
   }
 
   if ((path === '/api/club/admin/test-orders' || path === '/api/club/test-orders') && method === 'POST') {
-    const staffAuth = await extractAuth(request, ['admin', 'owner'], secret);
-    if (!staffAuth) return jsonResponse(request, { error: 'Authentication required.' }, 401);
+    const adminCheck = await authenticateRole(request, ['admin'], secret);
+    if ('error' in adminCheck) return adminCheck.error;
     if (!env.DB) return jsonResponse(request, { error: 'Cloudflare D1 binding DB is not bound.' }, 503);
 
     const body = (await request.json().catch(() => ({}))) as Record<string, unknown>;
+    const items = Array.isArray(body.items) ? body.items : [];
+    if (items.length === 0) {
+      return jsonResponse(request, { error: 'At least one item is required for a test order.' }, 400);
+    }
     const id = `test-ord-${Date.now()}`;
     const orderNumber = String(body.orderNumber || `TEST-CC-${Date.now().toString().slice(-4)}`);
     const now = new Date().toISOString();
+    const subtotal = Number(body.subtotal) || 0;
+    const shippingFee = Number(body.shippingFee) || 0;
+    const total = Number(body.total) || subtotal + shippingFee;
+    const paymentMethod = body.paymentMethod === 'whatsapp' ? 'whatsapp' : 'nardo_pay';
+    const paymentStatus = paymentMethod === 'whatsapp' ? 'whatsapp_order' : 'pending_verification';
+    const extraPayload = {
+      country: String(body.country || 'Morocco'),
+      countryCode: String(body.countryCode || 'MA'),
+      dialCode: String(body.dialCode || '+212'),
+      city: String(body.city || 'Casablanca'),
+      stateRegion: String(body.stateRegion || 'Casablanca-Settat'),
+      postalCode: String(body.postalCode || '20000'),
+      address: String(body.address || 'Test Street 101'),
+      subtotal,
+      shippingFee,
+      status: 'pending',
+    };
+
     await env.DB.prepare(
       `INSERT INTO test_orders (
-        id, order_number, customer_name, customer_email, phone, items_json, total, currency, payment_method, payment_status, notes, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'test', 'test_verified', ?, ?)`
+        id, order_number, customer_name, customer_email, phone, items_json, total, currency, payment_method, payment_status, notes, payload_json, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     )
       .bind(
         id,
         orderNumber,
-        String(body.customerName || 'Test Customer (VIP)'),
-        String(body.customerEmail || 'test@crescentclub.dev'),
+        String(body.customerName || 'Test VIP Customer'),
+        String(body.customerEmail || ''),
         String(body.phone || '+212600000000'),
-        JSON.stringify(Array.isArray(body.items) ? body.items : []),
-        Number(body.total) || 1250,
+        JSON.stringify(items),
+        total,
         String(body.currency || 'MAD'),
+        paymentMethod,
+        paymentStatus,
         String(body.notes || 'System Test Center order simulation'),
+        JSON.stringify(extraPayload),
         now
       )
       .run();
 
-    return jsonResponse(request, { ok: true, id, orderNumber });
+    const rows = await env.DB.prepare('SELECT * FROM test_orders ORDER BY created_at DESC').all<
+      Record<string, unknown>
+    >();
+    const testOrders = (rows.results || []).map(mapTestOrderRow);
+    const testOrder = testOrders.find((o) => o.id === id) || null;
+    return jsonResponse(request, { ok: true, id, orderNumber, testOrder, testOrders });
+  }
+
+  if (path.startsWith('/api/club/admin/test-orders/') && method === 'PATCH') {
+    const adminCheck = await authenticateRole(request, ['admin'], secret);
+    if ('error' in adminCheck) return adminCheck.error;
+    if (!env.DB) return jsonResponse(request, { error: 'Cloudflare D1 binding DB is not bound.' }, 503);
+
+    const id = decodeURIComponent(path.replace('/api/club/admin/test-orders/', '').trim());
+    const existing = await env.DB.prepare('SELECT * FROM test_orders WHERE id = ?')
+      .bind(id)
+      .first<Record<string, unknown>>();
+    if (!existing) {
+      return jsonResponse(request, { error: 'Test order not found.' }, 404);
+    }
+
+    const patch = (await request.json().catch(() => ({}))) as Record<string, unknown>;
+    const currentMapped = mapTestOrderRow(existing);
+    const merged = {
+      ...currentMapped,
+      ...patch,
+      id: currentMapped.id,
+      orderNumber: currentMapped.orderNumber,
+      isTest: true as const,
+    };
+
+    const { id: _id, orderNumber: _ord, customerName, customerEmail, phone, items, total, currency, paymentMethod, paymentStatus, notes, createdAt: _created, isTest: _isTest, ...extraFields } = merged;
+    await env.DB.prepare(
+      `UPDATE test_orders SET
+        customer_name = ?,
+        customer_email = ?,
+        phone = ?,
+        items_json = ?,
+        total = ?,
+        currency = ?,
+        payment_method = ?,
+        payment_status = ?,
+        notes = ?,
+        payload_json = ?
+      WHERE id = ?`
+    )
+      .bind(
+        String(customerName || currentMapped.customerName),
+        String(customerEmail ?? currentMapped.customerEmail),
+        String(phone || currentMapped.phone),
+        JSON.stringify(Array.isArray(items) ? items : currentMapped.items),
+        Number(total) || 0,
+        String(currency || currentMapped.currency),
+        String(paymentMethod || currentMapped.paymentMethod),
+        String(paymentStatus || currentMapped.paymentStatus),
+        notes ? String(notes) : null,
+        JSON.stringify(extraFields),
+        id
+      )
+      .run();
+
+    const rows = await env.DB.prepare('SELECT * FROM test_orders ORDER BY created_at DESC').all<
+      Record<string, unknown>
+    >();
+    const testOrders = (rows.results || []).map(mapTestOrderRow);
+    const testOrder = testOrders.find((o) => o.id === id) || null;
+    return jsonResponse(request, { ok: true, testOrder, testOrders });
   }
 
   if (path.startsWith('/api/club/admin/test-orders/') && method === 'DELETE') {
-    const staffAuth = await extractAuth(request, ['admin', 'owner'], secret);
-    if (!staffAuth) return jsonResponse(request, { error: 'Authentication required.' }, 401);
+    const adminCheck = await authenticateRole(request, ['admin'], secret);
+    if ('error' in adminCheck) return adminCheck.error;
     if (!env.DB) return jsonResponse(request, { error: 'Cloudflare D1 binding DB is not bound.' }, 503);
     const id = decodeURIComponent(path.replace('/api/club/admin/test-orders/', '').trim());
     await env.DB.prepare('DELETE FROM test_orders WHERE id = ?').bind(id).run();
-    return jsonResponse(request, { ok: true, id });
+    const rows = await env.DB.prepare('SELECT * FROM test_orders ORDER BY created_at DESC').all<
+      Record<string, unknown>
+    >();
+    const testOrders = (rows.results || []).map(mapTestOrderRow);
+    return jsonResponse(request, { ok: true, id, testOrders });
   }
 
   // =========================================================================
@@ -3175,6 +3516,65 @@ export async function onRequest(context: {
     });
   }
 
+  if (path === '/api/club/owner/settings' && method === 'GET') {
+    const ownerCheck = await authenticateRole(request, ['owner'], secret);
+    if ('error' in ownerCheck) return ownerCheck.error;
+    if (!env.DB) {
+      return jsonResponse(request, {
+        ok: true,
+        ownerSettings: extractOwnerSettingsSlice(null),
+        settings: null,
+      });
+    }
+    const existingSettings = await getD1Setting<Record<string, unknown> | null>(env.DB, 'general', null);
+    return jsonResponse(request, {
+      ok: true,
+      ownerSettings: extractOwnerSettingsSlice(existingSettings),
+      settings: existingSettings,
+    });
+  }
+
+  if (path === '/api/club/owner/settings' && method === 'PUT') {
+    const ownerCheck = await authenticateRole(request, ['owner'], secret);
+    if ('error' in ownerCheck) return ownerCheck.error;
+    if (!env.DB) {
+      return jsonResponse(request, { error: 'Cloudflare D1 binding DB is not bound.' }, 503);
+    }
+    const body = (await request.json().catch(() => ({}))) as Record<string, unknown>;
+    const payload = (
+      body.ownerSettings && typeof body.ownerSettings === 'object'
+        ? body.ownerSettings
+        : body.settings && typeof body.settings === 'object'
+        ? body.settings
+        : body
+    ) as Record<string, unknown>;
+
+    const existingSettings = await getD1Setting<Record<string, unknown> | null>(env.DB, 'general', null);
+    const prevSettings: Record<string, unknown> =
+      existingSettings && typeof existingSettings === 'object' ? { ...existingSettings } : {};
+
+    if (typeof payload.storeOpen === 'boolean') {
+      prevSettings.storeOpen = payload.storeOpen;
+    }
+    if (typeof payload.closedMessage === 'string') {
+      prevSettings.closedMessage = payload.closedMessage;
+    }
+    if (typeof payload.ownerEmail === 'string') {
+      prevSettings.ownerEmail = payload.ownerEmail.trim();
+    }
+    if (typeof payload.supportEmail === 'string') {
+      prevSettings.supportEmail = payload.supportEmail.trim();
+    }
+
+    await setD1Setting(env.DB, 'general', prevSettings);
+    await markD1CatalogInitialized(env.DB);
+    return jsonResponse(request, {
+      ok: true,
+      ownerSettings: extractOwnerSettingsSlice(prevSettings),
+      settings: prevSettings,
+    });
+  }
+
   // =========================================================================
   // 10. CUSTOMER EARLY ACCESS GATE & PASSCODES CRUD
   // =========================================================================
@@ -3258,8 +3658,8 @@ export async function onRequest(context: {
     (path === '/api/club/admin/access-passwords' || path === '/api/club/early-access/passwords') &&
     method === 'GET'
   ) {
-    const staffAuth = await extractAuth(request, ['admin', 'owner'], secret);
-    if (!staffAuth) return jsonResponse(request, { error: 'Authentication required.' }, 401);
+    const adminCheck = await authenticateRole(request, ['admin'], secret);
+    if ('error' in adminCheck) return adminCheck.error;
     if (!env.DB) return jsonResponse(request, { passcodes: [] });
     const rows = await env.DB.prepare(
       'SELECT id, code, label, active, expires_at, created_at, usage_count FROM access_passwords ORDER BY created_at DESC'
@@ -3280,8 +3680,8 @@ export async function onRequest(context: {
     (path === '/api/club/admin/access-passwords' || path === '/api/club/early-access/passwords') &&
     (method === 'PUT' || method === 'POST')
   ) {
-    const staffAuth = await extractAuth(request, ['admin', 'owner'], secret);
-    if (!staffAuth) return jsonResponse(request, { error: 'Authentication required.' }, 401);
+    const adminCheck = await authenticateRole(request, ['admin'], secret);
+    if ('error' in adminCheck) return adminCheck.error;
     if (!env.DB) return jsonResponse(request, { error: 'Cloudflare D1 binding DB is not bound.' }, 503);
 
     const body = (await request.json().catch(() => ({}))) as {
@@ -3317,8 +3717,8 @@ export async function onRequest(context: {
   }
 
   if (path.startsWith('/api/club/admin/access-passwords/') && method === 'DELETE') {
-    const staffAuth = await extractAuth(request, ['admin', 'owner'], secret);
-    if (!staffAuth) return jsonResponse(request, { error: 'Authentication required.' }, 401);
+    const adminCheck = await authenticateRole(request, ['admin'], secret);
+    if ('error' in adminCheck) return adminCheck.error;
     if (!env.DB) return jsonResponse(request, { error: 'Cloudflare D1 binding DB is not bound.' }, 503);
     const pid = decodeURIComponent(path.replace('/api/club/admin/access-passwords/', '').trim());
     await env.DB.prepare('DELETE FROM access_passwords WHERE id = ?').bind(pid).run();
@@ -3329,10 +3729,8 @@ export async function onRequest(context: {
   // 11. INTEGRATIONS, RESEND EMAILS & NARDOPAY VERIFICATION
   // =========================================================================
   if (path === '/api/club/admin/integrations' && method === 'GET') {
-    const staffAuth = await extractAuth(request, ['admin', 'owner'], secret);
-    if (!staffAuth) {
-      return jsonResponse(request, { error: 'Authentication required.' }, 401);
-    }
+    const adminCheck = await authenticateRole(request, ['admin'], secret);
+    if ('error' in adminCheck) return adminCheck.error;
 
     const resendKey = (env.RESEND_API_KEY || '').trim();
     const nardoKey = getEnvNardoKey(env);
@@ -3360,8 +3758,8 @@ export async function onRequest(context: {
   }
 
   if (path === '/api/club/admin/integrations' && method === 'PUT') {
-    const staffAuth = await extractAuth(request, ['admin', 'owner'], secret);
-    if (!staffAuth) return jsonResponse(request, { error: 'Authentication required.' }, 401);
+    const adminCheck = await authenticateRole(request, ['admin'], secret);
+    if ('error' in adminCheck) return adminCheck.error;
     if (!env.DB) return jsonResponse(request, { error: 'Cloudflare D1 binding DB is not bound.' }, 503);
 
     const body = (await request.json().catch(() => ({}))) as {
