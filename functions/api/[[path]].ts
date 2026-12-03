@@ -736,12 +736,20 @@ mystery_config_json TEXT NOT NULL DEFAULT '{}',
     }
   }
 
-  // Inspect products table before applying additive active column
+  // Inspect products table before applying additive columns
   const prodColsRes = await db
     .prepare('PRAGMA table_info(products)')
     .all<{ name: string }>();
- if (prodColsRes.success) {
-  const prodColNames = new Set((prodColsRes.results || []).map((c) => c.name));
+
+  if (!prodColsRes.success) {
+    throw new Error(
+      `Could not inspect products table: ${prodColsRes.error || 'Unknown database error'}`
+    );
+  }
+
+  const prodColNames = new Set(
+    (prodColsRes.results || []).map((c) => c.name)
+  );
 
   if (!prodColNames.has('active')) {
     await db.prepare(
@@ -760,7 +768,6 @@ mystery_config_json TEXT NOT NULL DEFAULT '{}',
       `ALTER TABLE products ADD COLUMN mystery_config_json TEXT NOT NULL DEFAULT '{}'`
     ).run();
   }
-}
 
   // Check existing orders columns before applying upgrades.
   const colsRes = await db
