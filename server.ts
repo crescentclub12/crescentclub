@@ -805,16 +805,34 @@ async function startServer() {
     const lockStorefront = settings ? settings.lockStorefront !== false : true;
     const isGated = storeOpen === false || lockStorefront === true;
     const redactProducts = isGated && !accessToken;
-    const products = Array.isArray(fileData?.products) ? fileData.products : [];
+    const rawProducts = Array.isArray(fileData?.products) ? fileData.products : [];
+    const visibleProductsRaw = staffToken
+      ? rawProducts
+      : rawProducts.filter((p) => (p as { active?: unknown })?.active !== false);
+
     const visibleProducts = staffToken
-      ? products
-      : products.filter((p) => (p as { active?: unknown })?.active !== false);
+      ? visibleProductsRaw
+      : visibleProductsRaw.map((p) => {
+          const prod = p as Record<string, unknown>;
+          if (prod.isMystery) {
+            return {
+              ...prod,
+              title: 'MYSTERY PRODUCT',
+              imageUrl: '',
+              backImageUrl: '',
+              gallery: [],
+              description:
+                'Secret mystery archive piece. Exact contents are completely unknown before purchase. Final sale.',
+            };
+          }
+          return prod;
+        });
 
     res.json({
       ok: true,
       source: fileData ? 'server_json' : 'server_json_empty',
       hasD1: true,
-      initialized: Boolean(fileData?.initialized) || products.length > 0 || settings !== null,
+      initialized: Boolean(fileData?.initialized) || rawProducts.length > 0 || settings !== null,
       locked: lockStorefront,
       storeOpen,
       productsRedacted: redactProducts,

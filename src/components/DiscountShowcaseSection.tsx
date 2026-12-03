@@ -110,7 +110,7 @@ export function DiscountShowcaseSection({
                 />
 
                 {product.isMystery ? (
-                  <div className="relative z-10 w-full h-[88%] flex flex-col items-center justify-center bg-black border border-white/15 rounded-sm shadow-2xl">
+                  <div className="relative z-10 w-full h-full flex flex-col items-center justify-center bg-black border border-white/15 rounded-sm shadow-2xl">
                     <span
                       className="text-[64px] sm:text-[80px] font-extrabold drop-shadow-[0_0_24px_rgba(239,68,68,0.5)] select-none"
                       style={{
