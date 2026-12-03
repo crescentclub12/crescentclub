@@ -26,6 +26,7 @@ import {
   getEffectivePrice,
   getEffectiveProductWithShowcase,
   normalizeProductCategory,
+  resolveStorefrontProductImage,
 } from '../lib/clubData.ts';
 import { useClub } from '../lib/authContext.tsx';
 import { useRouter } from '../lib/router.tsx';
@@ -39,6 +40,7 @@ export function StorePage() {
     adminStatus,
     ownerStatus,
     authInitialized,
+    clubStateLoaded,
     canAccessStore,
     cartCount,
     activeFooterRegion,
@@ -67,11 +69,12 @@ export function StorePage() {
   const [checkoutEntries, setCheckoutEntries] = useState<CheckoutEntry[] | null>(null);
   const [checkoutClearCart, setCheckoutClearCart] = useState(false);
 
+  const ready = authInitialized && clubStateLoaded;
   const isClosedForPublic =
     settings.storeOpen === false && !adminStatus.authenticated && !ownerStatus.authenticated;
 
   useEffect(() => {
-    if (!authInitialized) return;
+    if (!ready) return;
     if (isClosedForPublic) {
       navigate('/closed', { replace: true });
       return;
@@ -79,7 +82,7 @@ export function StorePage() {
     if (!canAccessStore) {
       navigate('/', { replace: true });
     }
-  }, [authInitialized, canAccessStore, isClosedForPublic, navigate]);
+  }, [canAccessStore, isClosedForPublic, navigate, ready]);
 
   const visibleProducts = useMemo(
     () => products.filter((p) => p.active !== false),
@@ -165,6 +168,18 @@ export function StorePage() {
     setImageZoomed(false);
   };
 
+  const handleQuickAddToCart = (product: ClubProduct) => {
+    if (product.stock <= 0) return;
+    const defaultSize: SizeOption = product.sizes[0] || 'M';
+    const inCartForProduct = cart
+      .filter((c) => c.productId === product.id)
+      .reduce((sum, c) => sum + c.quantity, 0);
+    if (inCartForProduct < product.stock) {
+      addToCart(product.id, defaultSize, 1);
+    }
+    setCartOpen(true);
+  };
+
   const handleAddToCartFromModal = () => {
     if (!activeProduct || activeProduct.stock <= 0) return;
     const inCartOtherSizes = cart
@@ -200,7 +215,7 @@ export function StorePage() {
     setCartOpen(false);
   };
 
-  if (!authInitialized) {
+  if (!ready) {
     return (
       <CrescentBackdrop className="min-h-screen text-white flex items-center justify-center">
         <p className="text-xs uppercase tracking-[0.24em] text-[#888892]">
@@ -239,9 +254,9 @@ export function StorePage() {
       <AnnouncementMarquee />
 
       {/* Sticky Minimalist Header */}
-      <header className="sticky top-0 z-30 bg-[#08080B]/92 backdrop-blur-md border-b border-[#222228]">
+      <header className="sticky top-0 z-30 bg-[#060608]/86 backdrop-blur-md border-b border-white/10">
         <div className="mx-auto max-w-6xl px-4 sm:px-6 h-16 flex items-center justify-between">
-          <div className="flex items-center gap-3 w-24">
+          <div className="flex items-center gap-5 flex-1">
             <button
               type="button"
               onClick={() => setDrawerOpen(true)}
@@ -250,13 +265,46 @@ export function StorePage() {
             >
               <Menu className="h-5 w-5" />
             </button>
+            <nav aria-label="Quick navigation" className="hidden md:flex items-center gap-6">
+              <button
+                type="button"
+                onClick={() => setSelectedCategory('ALL PIECES')}
+                className={`text-[10px] uppercase tracking-[0.22em] pb-0.5 transition-colors cursor-pointer ${
+                  selectedCategory === 'ALL PIECES'
+                    ? 'text-white border-b border-white'
+                    : 'text-[#9A9AA6] hover:text-white'
+                }`}
+              >
+                SHOP
+              </button>
+              <button
+                type="button"
+                onClick={() => setSelectedCategory('SHELLS')}
+                className={`text-[10px] uppercase tracking-[0.22em] pb-0.5 transition-colors cursor-pointer ${
+                  selectedCategory === 'SHELLS'
+                    ? 'text-white border-b border-white'
+                    : 'text-[#9A9AA6] hover:text-white'
+                }`}
+              >
+                SHELLS
+              </button>
+              {settings.showBoutiqueIntro !== false && (
+                <button
+                  type="button"
+                  onClick={() => navigate('/boutique')}
+                  className="text-[10px] uppercase tracking-[0.22em] pb-0.5 text-[#9A9AA6] hover:text-white transition-colors cursor-pointer"
+                >
+                  BOUTIQUE
+                </button>
+              )}
+            </nav>
           </div>
 
-          <div className="flex-1 flex justify-center">
-            <BrandLogo heightClass="h-8 sm:h-9" enableSecretAdminTap />
+          <div className="flex items-center justify-center shrink-0">
+            <BrandLogo heightClass="h-9 sm:h-10" enableSecretAdminTap />
           </div>
 
-          <div className="flex items-center justify-end gap-2 sm:gap-3 w-24">
+          <div className="flex items-center justify-end gap-2 sm:gap-3 flex-1">
             <button
               type="button"
               onClick={() => setSearchOpen((prev) => !prev)}
@@ -308,19 +356,19 @@ export function StorePage() {
       </header>
 
       {/* Filter and Product Count Bar */}
-      <div className="border-b border-[#222228] bg-[#08080B]/88">
-        <div className="mx-auto max-w-6xl px-4 sm:px-6 py-3.5 flex items-center justify-between text-xs">
+      <div className="border-b border-white/10 bg-[#070709]/68">
+        <div className="mx-auto max-w-6xl px-4 sm:px-6 py-3 flex items-center justify-between text-xs">
           <button
             type="button"
             onClick={() => setFilterPanelOpen((prev) => !prev)}
             className="inline-flex items-center gap-2 text-[#D4D4DC] hover:text-white transition-colors cursor-pointer"
           >
             <SlidersHorizontal className="h-4 w-4" />
-            <span className="text-[11px] uppercase tracking-[0.18em]">Filter and sort</span>
+            <span className="text-[10px] uppercase tracking-[0.2em]">Filter & sort</span>
           </button>
 
-          <span className="text-[11px] uppercase tracking-[0.18em] text-[#888892] tabular-nums">
-            {filteredProducts.length} {filteredProducts.length === 1 ? 'product' : 'products'}
+          <span className="text-[10px] uppercase tracking-[0.2em] text-[#888892] tabular-nums">
+            {filteredProducts.length} {filteredProducts.length === 1 ? 'piece' : 'pieces'}
           </span>
         </div>
 
@@ -380,9 +428,12 @@ export function StorePage() {
         )}
       </div>
 
-      {/* 2-Column Product Grid (Product photos remain crisp & uncovered by camo) */}
-      <main className="flex-1 mx-auto w-full max-w-6xl px-3 sm:px-6 py-6 sm:py-10">
-        <DiscountShowcaseSection onSelectProduct={openProductDetail} />
+      {/* Studio Garment Grid over Crescent Camo Backdrop */}
+      <main className="flex-1 mx-auto w-full max-w-6xl px-4 sm:px-8 py-10 sm:py-16">
+        <DiscountShowcaseSection
+          onSelectProduct={openProductDetail}
+          onQuickAddProduct={handleQuickAddToCart}
+        />
 
         {filteredProducts.length === 0 ? (
           <div className="py-24 text-center space-y-4 bg-[#09090C]/85 border border-[#222228]">
@@ -402,75 +453,134 @@ export function StorePage() {
             </button>
           </div>
         ) : (
-          <div className="columns-2 sm:columns-3 gap-4 sm:gap-8 [column-fill:_balance]">
-            {filteredProducts.map((product) => {
-              const isDiscounted =
-                product.onSale && product.salePrice > 0 && product.oldPrice > product.salePrice;
-              const displayPrice = getEffectivePrice(product);
+          <div className="space-y-12 sm:space-y-16">
+            <div className="grid grid-cols-2 sm:grid-cols-3 gap-x-4 gap-y-12 sm:gap-x-10 sm:gap-y-16">
+              {filteredProducts.map((product) => {
+                const isDiscounted =
+                  product.onSale && product.salePrice > 0 && product.oldPrice > product.salePrice;
+                const displayPrice = getEffectivePrice(product);
+                const displayImg = resolveStorefrontProductImage(product.imageUrl);
+                const displayBackImg = product.backImageUrl
+                  ? resolveStorefrontProductImage(product.backImageUrl)
+                  : '';
 
-              return (
-                <article
-                  key={product.id}
-                  onClick={() => openProductDetail(product)}
-                  className="break-inside-avoid mb-8 sm:mb-12 group cursor-pointer flex flex-col"
-                >
-                  <div className="relative w-full overflow-hidden">
-                    <img
-                      src={product.imageUrl}
-                      alt={product.title}
-                      loading="lazy"
-                      className="w-full h-auto object-cover transition-transform duration-500 group-hover:scale-[1.02]"
-                    />
+                return (
+                  <article
+                    key={product.id}
+                    onClick={() => openProductDetail(product)}
+                    className="group cursor-pointer flex flex-col items-center text-center"
+                  >
+                    {/* Frameless studio garment stage on dark camo backdrop */}
+                    <div className="relative aspect-[4/5] w-full flex items-end justify-center px-2 pt-3 pb-6 overflow-visible">
+                      {/* Soft floor light pool + grounded shadow */}
+                      <div
+                        aria-hidden="true"
+                        className="pointer-events-none absolute inset-x-4 sm:inset-x-6 bottom-2 h-11 sm:h-14 rounded-[100%] bg-[radial-gradient(ellipse_at_center,rgba(255,255,255,0.17)_0%,rgba(255,255,255,0.04)_48%,transparent_75%)] blur-[2px] transition-opacity duration-500 group-hover:opacity-100 opacity-85"
+                      />
+                      <div
+                        aria-hidden="true"
+                        className="pointer-events-none absolute inset-x-8 bottom-3 h-5 rounded-[100%] bg-[radial-gradient(ellipse_at_center,rgba(0,0,0,0.92)_0%,transparent_75%)]"
+                      />
 
-                    {/* Hover overlay displaying item name and price in a semi-transparent black overlay at bottom of image */}
-                    <div className="pointer-events-none absolute inset-x-0 bottom-0 bg-black/80 backdrop-blur-md p-3 sm:p-4 opacity-0 group-hover:opacity-100 transition-opacity duration-300 flex flex-col space-y-1 text-center">
-                      <h2 className="text-[11px] sm:text-xs font-semibold uppercase tracking-[0.14em] text-white truncate">
+                      <img
+                        src={displayImg}
+                        alt={product.title}
+                        loading="lazy"
+                        onError={(e) => {
+                          if (e.currentTarget.src !== product.imageUrl && product.imageUrl) {
+                            e.currentTarget.src = product.imageUrl;
+                          }
+                        }}
+                        className={`relative z-10 max-h-full w-full object-contain drop-shadow-[0_18px_28px_rgba(0,0,0,0.82)] transition-all duration-500 ease-out group-hover:scale-[1.04] ${
+                          displayBackImg ? 'group-hover:opacity-0' : ''
+                        }`}
+                      />
+                      {displayBackImg && (
+                        <img
+                          src={displayBackImg}
+                          alt={`${product.title} back view`}
+                          loading="lazy"
+                          aria-hidden="true"
+                          className="pointer-events-none absolute inset-x-2 top-3 bottom-6 z-10 m-auto max-h-[calc(100%-2.25rem)] w-[calc(100%-1rem)] object-contain drop-shadow-[0_18px_28px_rgba(0,0,0,0.82)] opacity-0 transition-all duration-500 ease-out group-hover:opacity-100 group-hover:scale-[1.04]"
+                        />
+                      )}
+                    </div>
+
+                    {/* Centered Title, Price & ADD TO CART Button */}
+                    <div className="w-full flex flex-col items-center space-y-2 pt-1">
+                      <h2 className="text-[11px] sm:text-xs font-medium uppercase tracking-[0.2em] text-white/95 leading-snug line-clamp-2 max-w-[240px]">
                         {product.title}
                       </h2>
-                      <div className="flex items-center justify-center gap-2 text-xs tabular-nums">
+
+                      <div className="flex flex-wrap items-center justify-center gap-x-2 text-xs tracking-[0.12em] tabular-nums">
                         {isDiscounted ? (
                           <>
-                            <span className="text-[#888892] line-through text-[10px]">
-                              {formatMoneyInRegion(product.oldPrice, currency, activeFooterRegion)}
+                            <span className="text-[#888892] line-through text-[11px]">
+                              {formatMoneyInRegion(
+                                product.oldPrice,
+                                currency,
+                                activeFooterRegion
+                              )}
                             </span>
-                            <span className="text-white font-medium text-xs">
-                              {formatMoneyInRegion(displayPrice, currency, activeFooterRegion)}
+                            <span className="text-white font-semibold">
+                              {formatMoneyInRegion(
+                                displayPrice,
+                                currency,
+                                activeFooterRegion
+                              )}
                             </span>
                           </>
                         ) : (
-                          <span className="text-[#D4D4DC] text-xs font-medium">
-                            {formatMoneyInRegion(displayPrice, currency, activeFooterRegion)}
+                          <span className="text-[#D4D4DC] font-medium">
+                            {formatMoneyInRegion(
+                              displayPrice,
+                              currency,
+                              activeFooterRegion
+                            )}
                           </span>
                         )}
                       </div>
-                    </div>
-                  </div>
 
-                  <div className="pt-3 space-y-1 px-0.5">
-                    <h2 className="text-[11px] sm:text-xs font-medium uppercase tracking-[0.14em] text-white leading-snug">
-                      {product.title}
-                    </h2>
-
-                    <div className="flex flex-wrap items-center gap-x-2 text-xs tabular-nums">
-                      {isDiscounted ? (
-                        <>
-                          <span className="text-[#888892] line-through text-[11px]">
-                            {formatMoneyInRegion(product.oldPrice, currency, activeFooterRegion)}
-                          </span>
-                          <span className="text-white font-medium">
-                            {formatMoneyInRegion(displayPrice, currency, activeFooterRegion)}
-                          </span>
-                        </>
-                      ) : (
-                        <span className="text-[#D4D4DC]">
-                          {formatMoneyInRegion(displayPrice, currency, activeFooterRegion)}
-                        </span>
-                      )}
+                      <div className="pt-1.5 w-full flex justify-center">
+                        <button
+                          type="button"
+                          disabled={product.stock <= 0}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleQuickAddToCart(product);
+                          }}
+                          className={`w-full max-w-[168px] border py-2 px-3 text-[10px] font-semibold uppercase tracking-[0.22em] transition-colors ${
+                            product.stock <= 0
+                              ? 'border-white/10 text-[#666670] cursor-not-allowed'
+                              : 'border-white/30 bg-black/55 text-white hover:border-white hover:bg-white hover:text-black cursor-pointer'
+                          }`}
+                        >
+                          {product.stock <= 0 ? 'SOLD OUT' : 'ADD TO CART'}
+                        </button>
+                      </div>
                     </div>
-                  </div>
-                </article>
-              );
-            })}
+                  </article>
+                );
+              })}
+            </div>
+
+            {(selectedCategory !== 'ALL PIECES' || searchQuery || inStockOnly) && (
+              <div className="flex items-center gap-4 pt-4">
+                <div className="h-px flex-1 bg-white/15" />
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectedCategory('ALL PIECES');
+                    setSearchQuery('');
+                    setInStockOnly(false);
+                  }}
+                  className="border border-white/25 bg-black/60 hover:border-white hover:bg-white hover:text-black px-5 py-2.5 text-[10px] font-semibold uppercase tracking-[0.22em] text-white transition-colors cursor-pointer"
+                >
+                  VIEW ALL PRODUCTS →
+                </button>
+                <div className="h-px flex-1 bg-white/15" />
+              </div>
+            )}
           </div>
         )}
       </main>
@@ -531,17 +641,31 @@ export function StorePage() {
               </nav>
             </div>
 
-            <button
-              type="button"
-              onClick={() => {
-                setDrawerOpen(false);
-                navigate('/');
-              }}
-              className="inline-flex items-center gap-2 text-[11px] uppercase tracking-[0.2em] text-[#888892] hover:text-white transition-colors cursor-pointer"
-            >
-              <ArrowLeft className="h-3.5 w-3.5" />
-              <span>BACK TO DROP GATE</span>
-            </button>
+            <div className="space-y-2 border-t border-[#18181E] pt-4">
+              {settings.showBoutiqueIntro !== false && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDrawerOpen(false);
+                    navigate('/boutique');
+                  }}
+                  className="w-full text-left py-2 text-[11px] uppercase tracking-[0.2em] text-white hover:text-[#D4D4DC] transition-colors cursor-pointer"
+                >
+                  REPLAY 3D BOUTIQUE
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  setDrawerOpen(false);
+                  navigate('/?gate=1');
+                }}
+                className="inline-flex items-center gap-2 text-[11px] uppercase tracking-[0.2em] text-[#888892] hover:text-white transition-colors cursor-pointer"
+              >
+                <ArrowLeft className="h-3.5 w-3.5" />
+                <span>BACK TO DROP GATE</span>
+              </button>
+            </div>
           </aside>
         </div>
       )}
@@ -571,8 +695,16 @@ export function StorePage() {
                   className="relative aspect-square w-full overflow-hidden flex items-center justify-center cursor-zoom-in"
                 >
                   <img
-                    src={activeGallery[activeImageIdx] || activeProduct.imageUrl}
+                    src={resolveStorefrontProductImage(
+                      activeGallery[activeImageIdx] || activeProduct.imageUrl
+                    )}
                     alt={activeProduct.title}
+                    onError={(e) => {
+                      const raw = activeGallery[activeImageIdx] || activeProduct.imageUrl;
+                      if (raw && e.currentTarget.src !== raw) {
+                        e.currentTarget.src = raw;
+                      }
+                    }}
                     className={`h-full w-full object-contain transition-transform duration-300 ${
                       imageZoomed ? 'scale-150 cursor-zoom-out' : 'scale-100'
                     }`}
@@ -628,7 +760,16 @@ export function StorePage() {
                           idx === activeImageIdx ? 'border-white' : 'border-[#24242A]'
                         }`}
                       >
-                        <img src={img} alt="" className="h-full w-full object-contain" />
+                        <img
+                          src={resolveStorefrontProductImage(img)}
+                          alt=""
+                          onError={(e) => {
+                            if (img && e.currentTarget.src !== img) {
+                              e.currentTarget.src = img;
+                            }
+                          }}
+                          className="h-full w-full object-contain"
+                        />
                       </button>
                     ))}
                   </div>
@@ -836,8 +977,13 @@ export function StorePage() {
                     >
                       <div className="h-20 w-20 shrink-0 bg-black border border-[#1E1E24] p-1">
                         <img
-                          src={entry.product.imageUrl}
+                          src={resolveStorefrontProductImage(entry.product.imageUrl)}
                           alt={entry.product.title}
+                          onError={(e) => {
+                            if (entry.product.imageUrl && e.currentTarget.src !== entry.product.imageUrl) {
+                              e.currentTarget.src = entry.product.imageUrl;
+                            }
+                          }}
                           className="h-full w-full object-contain"
                         />
                       </div>

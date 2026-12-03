@@ -5,7 +5,8 @@ import { CrescentBackdrop } from '../components/CrescentBackdrop.tsx';
 import { HomeLogo3D } from '../components/HomeLogo3D.tsx';
 import { InternationalPhoneInput } from '../components/InternationalPhoneInput.tsx';
 import { StoreFooterExtras } from '../components/StoreFooterExtras.tsx';
-import { computeCountdown } from '../lib/clubData.ts';
+import { DEFAULT_BRAND_LOGO_URL, computeCountdown } from '../lib/clubData.ts';
+import { hasCompletedBoutiqueIntro } from '../lib/introSession.ts';
 import { useClub } from '../lib/authContext.tsx';
 import { useRouter } from '../lib/router.tsx';
 
@@ -19,12 +20,14 @@ export function HomePage() {
     adminStatus,
     ownerStatus,
     authInitialized,
+    clubStateLoaded,
     canAccessStore,
     unlockWithCode,
     registerSubscriber,
   } = useClub();
-  const { navigate } = useRouter();
+  const { navigate, search } = useRouter();
   const { settings } = state;
+  const isGatePreviewRequested = search.includes('gate=1');
 
   const [countdown, setCountdown] = useState(() =>
     computeCountdown(settings.countdownTargetIso, settings.countdownTimezone)
@@ -59,6 +62,29 @@ export function HomePage() {
       navigate(target);
     }, 260);
   };
+
+  const ready = authInitialized && clubStateLoaded;
+
+  useEffect(() => {
+    if (!ready) return;
+    if (isGatePreviewRequested) return;
+    if (adminStatus.authenticated || ownerStatus.authenticated) return;
+    if (!canAccessStore) return;
+
+    if (!hasCompletedBoutiqueIntro() && settings.showBoutiqueIntro !== false) {
+      navigate('/boutique', { replace: true });
+      return;
+    }
+    navigate('/store', { replace: true });
+  }, [
+    adminStatus.authenticated,
+    canAccessStore,
+    isGatePreviewRequested,
+    navigate,
+    ownerStatus.authenticated,
+    ready,
+    settings.showBoutiqueIntro,
+  ]);
 
   useEffect(() => {
     setCountdown(computeCountdown(settings.countdownTargetIso, settings.countdownTimezone));
@@ -113,7 +139,9 @@ export function HomePage() {
         smoothNavigate('/closed');
         return;
       }
-      smoothNavigate(settings.showBoutiqueIntro !== false ? '/boutique' : '/store');
+      const shouldPlayIntro =
+        settings.showBoutiqueIntro !== false && !hasCompletedBoutiqueIntro();
+      smoothNavigate(shouldPlayIntro ? '/boutique' : '/store');
     } finally {
       setVerifyingCode(false);
     }
@@ -121,6 +149,34 @@ export function HomePage() {
 
   const isStoreClosedForPublic =
     settings.storeOpen === false && !adminStatus.authenticated && !ownerStatus.authenticated;
+
+  const autoEnteringPublicStore =
+    ready &&
+    canAccessStore &&
+    !isGatePreviewRequested &&
+    !adminStatus.authenticated &&
+    !ownerStatus.authenticated;
+
+  if (!ready || autoEnteringPublicStore) {
+    return (
+      <CrescentBackdrop className="min-h-screen text-white flex items-center justify-center">
+        <div className="flex flex-col items-center justify-center px-6 py-12 text-center space-y-4">
+          <img
+            src={settings.brandLogoUrl || DEFAULT_BRAND_LOGO_URL}
+            alt={settings.brandName || 'CRESCENT CLUB®'}
+            className={`h-14 sm:h-16 w-auto object-contain opacity-85 ${
+              (settings.brandLogoUrl || DEFAULT_BRAND_LOGO_URL) === DEFAULT_BRAND_LOGO_URL
+                ? 'brightness-0 invert'
+                : ''
+            }`}
+          />
+          <p className="text-[10px] uppercase tracking-[0.28em] text-[#888892]">
+            {settings.brandName || 'CRESCENT CLUB®'}
+          </p>
+        </div>
+      </CrescentBackdrop>
+    );
+  }
 
   return (
     <CrescentBackdrop>
@@ -141,14 +197,14 @@ export function HomePage() {
             </div>
           </div>
 
-          {/* Live Drop Countdown Timer */}
-          {settings.showCountdown && (
+          {/* Optional Scheduled Drop Countdown (only when explicitly enabled by Admin & active) */}
+          {settings.showCountdown === true && !countdown.expired && (
             <section
               aria-label="Drop countdown"
               className="w-full bg-[#09090C]/88 border border-[#222228] p-5"
             >
               <p className="text-[10px] uppercase tracking-[0.26em] text-[#888892] mb-3.5">
-                {countdown.expired ? 'DROP WINDOW OPEN' : 'NEXT DROP COUNTDOWN'}
+                NEXT DROP COUNTDOWN
               </p>
               <div className="grid grid-cols-4 gap-2 sm:gap-3">
                 {[

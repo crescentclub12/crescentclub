@@ -11,7 +11,7 @@ function pad2(v: number) {
 }
 
 export function ClosedPage() {
-  const { state, adminStatus, ownerStatus, authInitialized } = useClub();
+  const { state, adminStatus, ownerStatus, authInitialized, clubStateLoaded } = useClub();
   const { navigate } = useRouter();
   const { settings } = state;
 
@@ -20,7 +20,11 @@ export function ClosedPage() {
   );
 
   useEffect(() => {
-    if (!authInitialized) return;
+    setCountdown(computeCountdown(settings.countdownTargetIso, settings.countdownTimezone));
+  }, [settings.countdownTargetIso, settings.countdownTimezone]);
+
+  useEffect(() => {
+    if (!authInitialized || !clubStateLoaded) return;
     if (
       settings.storeOpen !== false ||
       adminStatus.authenticated ||
@@ -31,6 +35,7 @@ export function ClosedPage() {
   }, [
     adminStatus.authenticated,
     authInitialized,
+    clubStateLoaded,
     navigate,
     ownerStatus.authenticated,
     settings.storeOpen,
@@ -65,7 +70,7 @@ export function ClosedPage() {
             </p>
           </div>
 
-          {settings.showCountdown && (
+          {settings.showCountdown === true && !countdown.expired && (
             <div className="grid grid-cols-4 gap-2 pt-2">
               {[
                 { label: 'DAYS', value: pad2(countdown.days) },
@@ -85,7 +90,7 @@ export function ClosedPage() {
 
           <button
             type="button"
-            onClick={() => navigate('/')}
+            onClick={() => navigate('/?gate=1')}
             className="w-full inline-flex items-center justify-center gap-2 bg-white text-black hover:bg-[#E5E5E5] py-3 px-5 text-[11px] font-semibold uppercase tracking-[0.2em] cursor-pointer"
           >
             <ArrowLeft className="h-3.5 w-3.5" />

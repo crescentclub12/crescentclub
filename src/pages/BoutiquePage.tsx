@@ -1,20 +1,29 @@
-import React, { useEffect } from 'react';
+import React, { useCallback, useEffect } from 'react';
 import { Boutique3D } from '../components/Boutique3D.tsx';
 import { CrescentBackdrop } from '../components/CrescentBackdrop.tsx';
 import { useClub } from '../lib/authContext.tsx';
+import { markBoutiqueIntroCompleted } from '../lib/introSession.ts';
 import { useRouter } from '../lib/router.tsx';
 
 export function BoutiquePage() {
-  const { state, adminStatus, ownerStatus, authInitialized, canAccessStore } = useClub();
+  const {
+    state,
+    adminStatus,
+    ownerStatus,
+    authInitialized,
+    clubStateLoaded,
+    canAccessStore,
+  } = useClub();
   const { navigate } = useRouter();
 
+  const ready = authInitialized && clubStateLoaded;
   const isClosed =
     state.settings.storeOpen === false &&
     !adminStatus.authenticated &&
     !ownerStatus.authenticated;
 
   useEffect(() => {
-    if (!authInitialized) return;
+    if (!ready) return;
     if (isClosed) {
       navigate('/closed', { replace: true });
       return;
@@ -22,13 +31,18 @@ export function BoutiquePage() {
     if (!canAccessStore) {
       navigate('/', { replace: true });
     }
-  }, [authInitialized, canAccessStore, isClosed, navigate]);
+  }, [canAccessStore, isClosed, navigate, ready]);
 
-  if (!authInitialized) {
+  const handleEnterStore = useCallback(() => {
+    markBoutiqueIntroCompleted();
+    navigate('/store', { replace: true });
+  }, [navigate]);
+
+  if (!ready) {
     return (
       <CrescentBackdrop className="min-h-screen text-white flex items-center justify-center">
         <p className="text-xs uppercase tracking-[0.24em] text-[#888892]">
-          VERIFYING ACCESS...
+          ENTERING BOUTIQUE...
         </p>
       </CrescentBackdrop>
     );
@@ -38,5 +52,5 @@ export function BoutiquePage() {
     return null;
   }
 
-  return <Boutique3D onEnterStore={() => navigate('/store')} />;
+  return <Boutique3D onEnterStore={handleEnterStore} />;
 }

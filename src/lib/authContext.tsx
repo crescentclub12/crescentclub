@@ -245,6 +245,7 @@ interface ClubContextValue {
   ownerStatus: OwnerStatusResponse & { loading: boolean };
   earlyAccessUnlocked: boolean;
   earlyAccessLoading: boolean;
+  clubStateLoaded: boolean;
   authInitialized: boolean;
   canAccessStore: boolean;
   cartCount: number;
@@ -394,6 +395,7 @@ export function ClubProvider({ children }: { children: React.ReactNode }) {
   const [state, setState] = useState<ClubState>(() => loadClubState());
   const [earlyAccessUnlocked, setEarlyAccessUnlocked] = useState<boolean>(false);
   const [earlyAccessLoading, setEarlyAccessLoading] = useState<boolean>(true);
+  const [clubStateLoaded, setClubStateLoaded] = useState<boolean>(false);
   const [testMode, setTestModeState] = useState<boolean>(() => {
     try {
       return window.sessionStorage.getItem(TEST_MODE_SESSION_KEY) === '1';
@@ -614,6 +616,8 @@ export function ClubProvider({ children }: { children: React.ReactNode }) {
       });
     } catch {
       // Retain existing state on transient network error
+    } finally {
+      setClubStateLoaded(true);
     }
   }, [staffRoleParam]);
 
@@ -2171,6 +2175,7 @@ export function ClubProvider({ children }: { children: React.ReactNode }) {
         ownerStatus,
         earlyAccessUnlocked,
         earlyAccessLoading,
+        clubStateLoaded,
         authInitialized,
         canAccessStore,
         cartCount,

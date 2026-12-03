@@ -284,7 +284,7 @@ export function createDefaultClubState(): ClubState {
       homeLogoRotationSpeed: 'normal',
       showCamoBackground: true,
       camoIntensity: 0.9,
-      showCountdown: true,
+      showCountdown: false,
       countdownTargetIso: getDefaultCountdownTargetIso(),
       countdownTimezone: 'Morocco/Casablanca',
     },
@@ -302,6 +302,29 @@ export function createDefaultClubState(): ClubState {
     orders: [],
     cart: [],
   };
+}
+
+const CUTOUT_BY_LEGACY_FILENAME: Record<string, string> = {
+  'product_camo_hoodie_1796081286664.jpg': '/src/assets/images/cutouts/product_camo_hoodie_1796081286664.webp',
+  'product_cargo_pants_1796081287385.jpg': '/src/assets/images/cutouts/product_cargo_pants_1796081287385.webp',
+  'product_box_tee_1796081286687.jpg': '/src/assets/images/cutouts/product_box_tee_1796081286687.webp',
+  'product_bomber_jacket_1796081287761.jpg': '/src/assets/images/cutouts/product_bomber_jacket_1796081287761.webp',
+  'product_tactical_cap_1796081288706.jpg': '/src/assets/images/cutouts/product_tactical_cap_1796081288706.webp',
+  'club_knit_beanie_1796083207693.jpg': '/src/assets/images/cutouts/club_knit_beanie_1796083207693.webp',
+  'club_leather_jacket_1796083207990.jpg': '/src/assets/images/cutouts/club_leather_jacket_1796083207990.webp',
+  'club_washed_sweatpants_1796083208585.jpg': '/src/assets/images/cutouts/club_washed_sweatpants_1796083208585.webp',
+  'club_zip_knit_1796083209499.jpg': '/src/assets/images/cutouts/club_zip_knit_1796083209499.webp',
+  'club_crossbody_bag_1796083209614.jpg': '/src/assets/images/cutouts/club_crossbody_bag_1796083209614.webp',
+  'club_track_pant_1796083209762.jpg': '/src/assets/images/cutouts/club_track_pant_1796083209762.webp',
+};
+
+export function resolveStorefrontProductImage(imageUrl: string): string {
+  if (!imageUrl) return '';
+  const match = imageUrl.match(/\/src\/assets\/images\/([^/?#]+)$/);
+  if (match && CUTOUT_BY_LEGACY_FILENAME[match[1]]) {
+    return CUTOUT_BY_LEGACY_FILENAME[match[1]];
+  }
+  return imageUrl;
 }
 
 export function getEffectivePrice(product: ClubProduct): number {

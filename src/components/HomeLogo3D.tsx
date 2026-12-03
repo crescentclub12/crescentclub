@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { DEFAULT_BRAND_LOGO_URL } from '../lib/clubData.ts';
+import { isReducedMotionPreferred } from '../lib/introSession.ts';
 import { useClub } from '../lib/authContext.tsx';
 import { useRouter } from '../lib/router.tsx';
 import { buildCrescentLogo3D } from '../three/CrescentLogo3D.ts';
@@ -213,28 +214,46 @@ export function HomeLogo3D({ className = '' }: HomeLogo3DProps) {
       frameId = window.setTimeout(poll, 5);
     }
 
+    const reducedMotion = isReducedMotionPreferred();
+    let isPageHidden = typeof document !== 'undefined' && document.hidden;
+
     const tick = () => {
-      if (disposed || !ctxGuard.isContextAlive()) return;
+      if (disposed || !ctxGuard.isContextAlive() || isPageHidden) return;
       const delta = Math.min(clock.getDelta(), 0.1);
-      if (animateRef.current) {
+      if (animateRef.current && !reducedMotion) {
         const rate =
           speedRef.current === 'slow' ? 0.3 : speedRef.current === 'editorial' ? 0.85 : 0.56;
         pivotGroup.rotation.y += delta * rate;
       }
       renderer.render(scene, camera);
       if (!ctxGuard.isContextAlive()) return;
+      if (reducedMotion) return;
       if (isSoftwareGl) {
         afterDraw(tick);
       } else {
         frameId = requestAnimationFrame(tick);
       }
     };
+
+    const handleVisibilityChange = () => {
+      isPageHidden = document.hidden;
+      if (disposed || !ctxGuard.isContextAlive()) return;
+      if (isPageHidden) {
+        cancelAnimationFrame(frameId);
+        clearTimeout(frameId);
+      } else {
+        clock.getDelta();
+        tick();
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibilityChange);
     tick();
 
     return () => {
       disposed = true;
       cancelAnimationFrame(frameId);
       clearTimeout(frameId);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
       window.removeEventListener('resize', handleResize);
       ctxGuard.detach();
       if (logoResult) logoResult.dispose();
