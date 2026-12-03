@@ -3,6 +3,28 @@ import * as THREE from 'three';
 let cachedSoftwareGl: boolean | null = null;
 
 /**
+ * Inspects an already-created Three.js WebGLRenderer context to detect software
+ * rasterizers (SwiftShader, llvmpipe, softpipe) without creating a redundant probe context.
+ */
+export function detectSoftwareWebGLFromRenderer(renderer: THREE.WebGLRenderer): boolean {
+  if (cachedSoftwareGl !== null) return cachedSoftwareGl;
+  try {
+    const gl = renderer.getContext();
+    if (!gl) {
+      cachedSoftwareGl = true;
+      return cachedSoftwareGl;
+    }
+    const ext = gl.getExtension('WEBGL_debug_renderer_info');
+    const param = ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER;
+    const gpu = String(gl.getParameter(param) || '');
+    cachedSoftwareGl = /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
+  } catch {
+    cachedSoftwareGl = false;
+  }
+  return cachedSoftwareGl;
+}
+
+/**
  * Probes once per browser session whether WebGL2 is running on a software rasterizer
  * (SwiftShader, llvmpipe, softpipe, etc.) without churning throwaway contexts on every mount.
  */

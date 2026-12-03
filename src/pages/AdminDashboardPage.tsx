@@ -1330,10 +1330,10 @@ export function AdminDashboardPage({ initialMode }: { initialMode?: 'login' | 'c
                 </div>
               </section>
 
-              {/* 3D & Crescent Camo Visual Controls */}
+              {/* 3D & Industrial Concrete Visual Controls */}
               <section className="bg-[#09090C]/92 border border-[#22222A] p-6 space-y-5">
                 <h2 className="font-editorial text-xl text-white">
-                  3D Boutique & Crescent Camo
+                  3D Boutique & Industrial Atmosphere
                 </h2>
 
                 <label className="flex items-center justify-between gap-4 py-2 border-b border-[#1D1D24] cursor-pointer">
@@ -1425,10 +1425,10 @@ export function AdminDashboardPage({ initialMode }: { initialMode?: 'login' | 'c
                 <label className="flex items-center justify-between gap-4 py-2 border-b border-[#1D1D24] cursor-pointer">
                   <div>
                     <p className="text-xs font-medium uppercase tracking-[0.14em]">
-                      Crescent Moon Camo Background
+                      Dark Industrial Concrete Background
                     </p>
                     <p className="text-[11px] text-[#8E8E99] mt-0.5">
-                      Apply the monochrome crescent-moon camo texture across all storefront pages.
+                      Apply the rough distressed black concrete texture across all storefront pages.
                     </p>
                   </div>
                   <input
@@ -1446,7 +1446,7 @@ export function AdminDashboardPage({ initialMode }: { initialMode?: 'login' | 'c
 
                 <div className="space-y-1.5">
                   <div className="flex justify-between text-[10px] uppercase tracking-[0.2em] text-[#888892]">
-                    <span>CAMO TEXTURE INTENSITY</span>
+                    <span>CONCRETE TEXTURE INTENSITY</span>
                     <span className="text-white tabular-nums">
                       {Math.round((draftSettings.camoIntensity ?? 0.9) * 100)}%
                     </span>

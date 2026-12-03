@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 
-export const CAMO_TEXTURE_ASSET_URL = '/assets/aistudio/image_93806046.png';
+export const CAMO_TEXTURE_ASSET_URL = '/assets/images/dark_industrial_concrete.jpg';
+export const INDUSTRIAL_CONCRETE_ASSET_URL = '/assets/images/dark_industrial_concrete.jpg';
 
 export interface CamoTextureSet {
   map: THREE.CanvasTexture;
@@ -17,104 +18,117 @@ function seededRandom(seed: number) {
   };
 }
 
-function drawHorizontalCamoBlob(
-  ctx: CanvasRenderingContext2D,
-  cx: number,
-  cy: number,
-  rx: number,
-  ry: number,
-  rot: number,
-  rand: () => number,
-  width: number,
-  height: number
-) {
-  const points = 16;
-  const radii: number[] = [];
-  for (let i = 0; i < points; i++) {
-    radii.push(0.56 + rand() * 0.76);
-  }
-
-  const drawAtOffset = (ox: number, oy: number) => {
-    ctx.beginPath();
-    for (let i = 0; i <= points; i++) {
-      const idx = i % points;
-      const nextIdx = (i + 1) % points;
-      const a0 = (idx / points) * Math.PI * 2 + rot;
-      const a1 = (nextIdx / points) * Math.PI * 2 + rot;
-
-      const x0 = cx + ox + Math.cos(a0) * rx * radii[idx];
-      const y0 = cy + oy + Math.sin(a0) * ry * radii[idx];
-      const x1 = cx + ox + Math.cos(a1) * rx * radii[nextIdx];
-      const y1 = cy + oy + Math.sin(a1) * ry * radii[nextIdx];
-
-      const mx = (x0 + x1) * 0.5;
-      const my = (y0 + y1) * 0.5;
-      if (i === 0) {
-        ctx.moveTo(mx, my);
-      } else {
-        ctx.quadraticCurveTo(x0, y0, mx, my);
-      }
-    }
-    ctx.closePath();
-    ctx.fill();
-  };
-
-  for (const ox of [-width, 0, width]) {
-    for (const oy of [-height, 0, height]) {
-      drawAtOffset(ox, oy);
-    }
-  }
-}
-
-function applyTwillMicroWeave(
-  colorData: Uint8ClampedArray,
-  roughData: Uint8ClampedArray,
-  bumpData: Uint8ClampedArray,
+/**
+ * Draws organic mineral weathering stains, aged micro-scratches, and concrete aggregate porosity.
+ * Completely free of any camouflage or military patterns.
+ */
+function drawDistressedIndustrialGrain(
+  cCtx: CanvasRenderingContext2D,
+  rCtx: CanvasRenderingContext2D,
+  bCtx: CanvasRenderingContext2D,
   size: number,
   seed: number
 ) {
-  const rand = seededRandom(seed ^ 0x9e3779b9);
-  for (let y = 0; y < size; y++) {
-    for (let x = 0; x < size; x++) {
-      const idx = (y * size + x) * 4;
-      // 2x2 diagonal tactical ripstop/twill weave + subtle warp/weft grain
-      const twillPhase = ((x + y) & 3) < 2 ? 1 : -1;
-      const ripstopGrid = x % 16 === 0 || y % 16 === 0 ? 1 : 0;
-      const grain = (rand() - 0.5) * 8;
+  const rand = seededRandom(seed);
 
-      const colorDelta = Math.round(twillPhase * 2.5 + ripstopGrid * 3 + grain * 0.4);
-      colorData[idx] = Math.max(0, Math.min(255, colorData[idx] + colorDelta));
-      colorData[idx + 1] = Math.max(0, Math.min(255, colorData[idx + 1] + colorDelta));
-      colorData[idx + 2] = Math.max(0, Math.min(255, colorData[idx + 2] + colorDelta));
+  // 1. Organic weathered cement clouds & subtle grey water/mineral stains
+  for (let i = 0; i < 40; i++) {
+    const x = rand() * size;
+    const y = rand() * size;
+    const rad = 28 + rand() * 95;
+    const isStain = rand() > 0.45;
 
-      const roughDelta = Math.round(-twillPhase * 5 - ripstopGrid * 6 + grain * 0.6);
-      const rVal = Math.max(85, Math.min(242, roughData[idx] + roughDelta));
-      roughData[idx] = rVal;
-      roughData[idx + 1] = rVal;
-      roughData[idx + 2] = rVal;
+    for (const ox of [-size, 0, size]) {
+      for (const oy of [-size, 0, size]) {
+        const cx = x + ox;
+        const cy = y + oy;
+        const g = cCtx.createRadialGradient(cx, cy, 2, cx, cy, rad);
+        if (isStain) {
+          // Subtle grey/charcoal weathering mark
+          g.addColorStop(0, 'rgba(44, 46, 54, 0.24)');
+          g.addColorStop(0.55, 'rgba(26, 27, 32, 0.16)');
+          g.addColorStop(1, 'rgba(9, 10, 13, 0)');
+        } else {
+          // Deep shadow/soot imperfection
+          g.addColorStop(0, 'rgba(4, 4, 6, 0.35)');
+          g.addColorStop(0.6, 'rgba(8, 8, 10, 0.18)');
+          g.addColorStop(1, 'rgba(9, 10, 13, 0)');
+        }
+        cCtx.fillStyle = g;
+        cCtx.fillRect(0, 0, size, size);
 
-      const bumpDelta = Math.round(twillPhase * 12 + ripstopGrid * 16 + grain * 0.9);
-      const bVal = Math.max(30, Math.min(245, bumpData[idx] + bumpDelta));
-      bumpData[idx] = bVal;
-      bumpData[idx + 1] = bVal;
-      bumpData[idx + 2] = bVal;
+        // Roughness variation
+        const rg = rCtx.createRadialGradient(cx, cy, 2, cx, cy, rad);
+        rg.addColorStop(0, isStain ? 'rgba(240, 240, 240, 0.25)' : 'rgba(170, 170, 170, 0.22)');
+        rg.addColorStop(1, 'rgba(215, 215, 215, 0)');
+        rCtx.fillStyle = rg;
+        rCtx.fillRect(0, 0, size, size);
+      }
     }
+  }
+
+  // 2. Micro-scratches, tool abrasions & fine hairline cracks
+  for (let s = 0; s < 50; s++) {
+    const startX = rand() * size;
+    const startY = rand() * size;
+    const len = 12 + rand() * 42;
+    const angle = rand() * Math.PI * 2;
+    const endX = startX + Math.cos(angle) * len;
+    const endY = startY + Math.sin(angle) * len;
+
+    for (const ox of [-size, 0, size]) {
+      for (const oy of [-size, 0, size]) {
+        // Highlight side of scratch
+        cCtx.strokeStyle = 'rgba(145, 150, 165, 0.14)';
+        cCtx.lineWidth = 0.8 + rand() * 0.7;
+        cCtx.beginPath();
+        cCtx.moveTo(startX + ox, startY + oy);
+        cCtx.lineTo(endX + ox, endY + oy);
+        cCtx.stroke();
+
+        // Bump shadow side
+        bCtx.strokeStyle = rand() > 0.5 ? 'rgba(30, 30, 30, 0.45)' : 'rgba(210, 210, 210, 0.35)';
+        bCtx.lineWidth = 1.0;
+        bCtx.beginPath();
+        bCtx.moveTo(startX + ox, startY + oy);
+        bCtx.lineTo(endX + ox, endY + oy);
+        bCtx.stroke();
+      }
+    }
+  }
+
+  // 3. Aggregate pitting & concrete porosity specks
+  for (let p = 0; p < 1400; p++) {
+    const px = rand() * size;
+    const py = rand() * size;
+    const prad = 0.4 + rand() * 1.3;
+    const isPore = rand() > 0.65;
+
+    cCtx.fillStyle = isPore ? 'rgba(3, 3, 5, 0.65)' : 'rgba(55, 58, 68, 0.22)';
+    cCtx.beginPath();
+    cCtx.arc(px, py, prad, 0, Math.PI * 2);
+    cCtx.fill();
+
+    bCtx.fillStyle = isPore ? 'rgba(40, 40, 40, 0.7)' : 'rgba(175, 175, 175, 0.25)';
+    bCtx.beginPath();
+    bCtx.arc(px, py, prad, 0, Math.PI * 2);
+    bCtx.fill();
   }
 }
 
 /**
- * Generates seamless Black/Charcoal/Grey Camouflage PBR textures powered by the
- * provided seamless camo asset (/assets/aistudio/image_93806046.png), with an
- * instant tactical-twill procedural fallback until the local PNG finishes decoding.
+ * Generates seamless Dark Dirty Black Industrial Concrete PBR textures with natural
+ * imperfections, distressed charcoal weathering, subtle grey stains, and micro-scratches.
+ * Replaces all legacy camouflage patterns across the showroom.
  */
 export function createBlackCamoTextures(
   renderer: THREE.WebGLRenderer,
   repeatX = 2,
   repeatY = 1,
-  seed = 9012
+  seed = 9012,
+  textureSize = 512
 ): CamoTextureSet {
-  const size = 512;
-  const rand = seededRandom(seed);
+  const size = textureSize;
 
   const colorCanvas = document.createElement('canvas');
   colorCanvas.width = size;
@@ -131,47 +145,16 @@ export function createBlackCamoTextures(
   bumpCanvas.height = size;
   const bCtx = bumpCanvas.getContext('2d')!;
 
-  // Immediate fallback matching the #080808 / #1f1f1f / #3e3e3e / #6b6b6b palette
-  cCtx.fillStyle = '#0a0a0c';
+  // Deep matte black base with subtle charcoal undertone
+  cCtx.fillStyle = '#090a0d';
   cCtx.fillRect(0, 0, size, size);
   rCtx.fillStyle = '#d8d8d8';
   rCtx.fillRect(0, 0, size, size);
-  bCtx.fillStyle = '#6c6c6c';
+  bCtx.fillStyle = '#7a7a7a';
   bCtx.fillRect(0, 0, size, size);
 
-  const layers = [
-    { count: 30, color: '#1e1f23', rough: '#b4b4b4', bump: '#8c8c8c', minR: 34, maxR: 80 },
-    { count: 24, color: '#3b3c42', rough: '#929292', bump: '#acacac', minR: 26, maxR: 64 },
-    { count: 18, color: '#61636b', rough: '#747474', bump: '#cacaca', minR: 18, maxR: 46 },
-    { count: 22, color: '#070709', rough: '#e6e6e6', bump: '#525252', minR: 14, maxR: 38 },
-  ];
-
-  for (const layer of layers) {
-    cCtx.fillStyle = layer.color;
-    rCtx.fillStyle = layer.rough;
-    bCtx.fillStyle = layer.bump;
-    for (let i = 0; i < layer.count; i++) {
-      const cx = rand() * size;
-      const cy = rand() * size;
-      const rx = layer.minR + rand() * (layer.maxR - layer.minR);
-      const ry = rx * (0.28 + rand() * 0.24);
-      const rot = (rand() - 0.5) * 0.45;
-      const blobSeed = Math.floor(rand() * 100000);
-
-      drawHorizontalCamoBlob(cCtx, cx, cy, rx, ry, rot, seededRandom(blobSeed), size, size);
-      drawHorizontalCamoBlob(rCtx, cx, cy, rx, ry, rot, seededRandom(blobSeed), size, size);
-      drawHorizontalCamoBlob(bCtx, cx, cy, rx, ry, rot, seededRandom(blobSeed), size, size);
-    }
-  }
-
-  // Enrich fallback with woven twill micro-relief
-  const fbColor = cCtx.getImageData(0, 0, size, size);
-  const fbRough = rCtx.getImageData(0, 0, size, size);
-  const fbBump = bCtx.getImageData(0, 0, size, size);
-  applyTwillMicroWeave(fbColor.data, fbRough.data, fbBump.data, size, seed);
-  cCtx.putImageData(fbColor, 0, 0);
-  rCtx.putImageData(fbRough, 0, 0);
-  bCtx.putImageData(fbBump, 0, 0);
+  // Generate distressed industrial concrete grain, scratches, stains, and micro-pores
+  drawDistressedIndustrialGrain(cCtx, rCtx, bCtx, size, seed);
 
   const maxAniso = Math.min(8, renderer.capabilities.getMaxAnisotropy());
   const configureTex = (tex: THREE.CanvasTexture, isColor: boolean) => {
@@ -189,12 +172,12 @@ export function createBlackCamoTextures(
   const bumpMap = configureTex(new THREE.CanvasTexture(bumpCanvas), false);
 
   let disposed = false;
-  const camoImg = new Image();
-  camoImg.onload = () => {
+  const concreteImg = new Image();
+  concreteImg.onload = () => {
     if (disposed) return;
 
     cCtx.clearRect(0, 0, size, size);
-    cCtx.drawImage(camoImg, 0, 0, size, size);
+    cCtx.drawImage(concreteImg, 0, 0, size, size);
 
     const srcData = cCtx.getImageData(0, 0, size, size);
     const roughData = rCtx.createImageData(size, size);
@@ -206,8 +189,8 @@ export function createBlackCamoTextures(
 
     for (let i = 0; i < sp.length; i += 4) {
       const lum = sp[i] * 0.299 + sp[i + 1] * 0.587 + sp[i + 2] * 0.114;
-      const roughVal = Math.max(92, Math.min(238, Math.round(230 - lum * 0.72)));
-      const bumpVal = Math.max(60, Math.min(220, Math.round(75 + lum * 0.85)));
+      const roughVal = Math.max(90, Math.min(245, Math.round(225 - lum * 0.55)));
+      const bumpVal = Math.max(50, Math.min(230, Math.round(70 + lum * 0.95)));
 
       rp[i] = roughVal;
       rp[i + 1] = roughVal;
@@ -220,9 +203,6 @@ export function createBlackCamoTextures(
       bp[i + 3] = 255;
     }
 
-    // Add woven twill & ripstop relief on top of image luminance
-    applyTwillMicroWeave(sp, rp, bp, size, seed + 17);
-
     cCtx.putImageData(srcData, 0, 0);
     rCtx.putImageData(roughData, 0, 0);
     bCtx.putImageData(bumpData, 0, 0);
@@ -231,7 +211,7 @@ export function createBlackCamoTextures(
     roughnessMap.needsUpdate = true;
     bumpMap.needsUpdate = true;
   };
-  camoImg.src = CAMO_TEXTURE_ASSET_URL;
+  concreteImg.src = INDUSTRIAL_CONCRETE_ASSET_URL;
 
   return {
     map,
@@ -328,9 +308,10 @@ export function createGarmentWeaveTextures(
 export function createBoutiqueFloorTextures(
   renderer: THREE.WebGLRenderer,
   repeatX = 4,
-  repeatY = 6
+  repeatY = 6,
+  textureSize = 768
 ): CamoTextureSet {
-  const size = 768;
+  const size = textureSize;
   const rand = seededRandom(4242);
 
   const colorCanvas = document.createElement('canvas');
@@ -555,9 +536,10 @@ export function createArchitecturalConcreteTextures(
   renderer: THREE.WebGLRenderer,
   repeatX = 3,
   repeatY = 2,
-  seed = 8081
+  seed = 8081,
+  textureSize = 512
 ): CamoTextureSet {
-  const size = 512;
+  const size = textureSize;
   const rand = seededRandom(seed);
 
   const colorCanvas = document.createElement('canvas');

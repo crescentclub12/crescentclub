@@ -112,7 +112,10 @@ export function DiscountShowcaseSection({
                 <img
                   src={displayImg}
                   alt={product.title}
+                  width={400}
+                  height={500}
                   loading="lazy"
+                  decoding="async"
                   onError={(e) => {
                     if (e.currentTarget.src !== product.imageUrl && product.imageUrl) {
                       e.currentTarget.src = product.imageUrl;
@@ -126,7 +129,10 @@ export function DiscountShowcaseSection({
                   <img
                     src={displayBackImg}
                     alt={`${product.title} back view`}
+                    width={400}
+                    height={500}
                     loading="lazy"
+                    decoding="async"
                     aria-hidden="true"
                     className="pointer-events-none absolute inset-x-2 top-3 bottom-6 z-10 m-auto max-h-[calc(100%-2.25rem)] w-[calc(100%-1rem)] object-contain drop-shadow-[0_18px_28px_rgba(0,0,0,0.82)] opacity-0 transition-all duration-500 ease-out group-hover:opacity-100 group-hover:scale-[1.04]"
                   />

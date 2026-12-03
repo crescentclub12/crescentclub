@@ -18,15 +18,15 @@ export function CrescentBackdrop({
         <>
           <div
             aria-hidden="true"
-            className="no-print pointer-events-none fixed inset-0 z-0 crescent-camo-pattern"
-            style={{ opacity: intensity * 0.72 }}
+            className="no-print pointer-events-none fixed inset-0 z-0 crescent-industrial-pattern crescent-camo-pattern"
+            style={{ opacity: intensity * 0.78 }}
           />
           <div
             aria-hidden="true"
             className="no-print pointer-events-none fixed inset-0 z-0"
             style={{
               background:
-                'radial-gradient(circle at 50% 35%, rgba(6,6,8,0.22) 0%, rgba(4,4,6,0.58) 100%)',
+                'radial-gradient(circle at 50% 30%, rgba(6,6,8,0.2) 0%, rgba(3,3,5,0.74) 100%)',
             }}
           />
         </>

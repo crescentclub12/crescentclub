@@ -13,6 +13,9 @@ export interface CrescentLogo3DOptions {
   finish?: 'chrome' | 'obsidian-silver';
   texW?: number;
   gridW?: number;
+  sliceCount?: number;
+  lightweight?: boolean;
+  shaderFast?: boolean;
 }
 
 function loadImage(url: string): Promise<HTMLImageElement> {
@@ -38,8 +41,11 @@ export async function buildCrescentLogo3D(
     targetWidth = 3.6,
     depth = 0.22,
     finish = 'chrome',
-    texW = 768,
-    gridW = 160,
+    texW = 512,
+    gridW = 112,
+    sliceCount = 2,
+    lightweight = false,
+    shaderFast = false,
   } = options;
 
   const img = await loadImage(logoUrl);
@@ -105,16 +111,13 @@ export async function buildCrescentLogo3D(
         if (y > maxY) maxY = y;
       }
 
-      // Metallic brushed sheen preserving tonal shading of the logo strokes
-      const tone = hasTransparency ? 206 + Math.round(lum * 45) : 232;
-      const brushGrain = Math.round(Math.sin(y * 1.4) * 5 + Math.cos(x * 0.35) * 3);
-      const highlight =
-        finish === 'chrome'
-          ? Math.min(255, Math.max(170, tone + 12 + brushGrain))
-          : Math.min(230, Math.max(155, tone - 20 + brushGrain));
+      // Brilliant stark white lettering with pristine micro-sheen
+      const tone = hasTransparency ? 245 + Math.round(lum * 10) : 255;
+      const brushGrain = Math.round(Math.sin(y * 1.4) * 2 + Math.cos(x * 0.35) * 2);
+      const highlight = Math.min(255, Math.max(220, tone + brushGrain));
       cData[idx] = highlight;
       cData[idx + 1] = highlight;
-      cData[idx + 2] = Math.min(255, highlight + 5);
+      cData[idx + 2] = highlight;
       cData[idx + 3] = 255;
 
       aData[idx] = mask;
@@ -155,45 +158,91 @@ export async function buildCrescentLogo3D(
     .getContext('2d')!
     .drawImage(alphaCanvas, minX, minY, cropW, cropH, 0, 0, texW, texH);
 
-  const maxAniso = Math.min(4, renderer.capabilities.getMaxAnisotropy());
+  const maxAniso = renderer.capabilities.getMaxAnisotropy();
 
   const colorMap = new THREE.CanvasTexture(finalColorCanvas);
   colorMap.colorSpace = THREE.SRGBColorSpace;
+  colorMap.generateMipmaps = true;
+  colorMap.minFilter = THREE.LinearMipmapLinearFilter;
+  colorMap.magFilter = THREE.LinearFilter;
   colorMap.anisotropy = maxAniso;
   colorMap.needsUpdate = true;
 
   const alphaMap = new THREE.CanvasTexture(finalAlphaCanvas);
   alphaMap.colorSpace = THREE.NoColorSpace;
+  alphaMap.generateMipmaps = true;
+  alphaMap.minFilter = THREE.LinearMipmapLinearFilter;
+  alphaMap.magFilter = THREE.LinearFilter;
   alphaMap.anisotropy = maxAniso;
   alphaMap.needsUpdate = true;
 
   const group = new THREE.Group();
   const disposables: Array<{ dispose: () => void }> = [colorMap, alphaMap];
 
-  const faceMaterial = new THREE.MeshPhysicalMaterial({
-    color: finish === 'chrome' ? 0xf5f7fa : 0xd9dde4,
-    map: colorMap,
-    alphaMap,
-    alphaTest: 0.28,
-    metalness: 0.95,
-    roughness: 0.14,
-    anisotropy: 0.45,
-    clearcoat: 0.78,
-    clearcoatRoughness: 0.11,
-    envMapIntensity: 1.55,
-    side: THREE.FrontSide,
-  });
+  const faceMaterial = shaderFast
+    ? new THREE.MeshPhongMaterial({
+        color: 0xffffff,
+        map: colorMap,
+        alphaMap,
+        alphaTest: 0.28,
+        specular: 0xffffff,
+        shininess: 95,
+        side: THREE.FrontSide,
+      })
+    : lightweight
+    ? new THREE.MeshStandardMaterial({
+        color: 0xffffff,
+        map: colorMap,
+        alphaMap,
+        alphaTest: 0.28,
+        metalness: 0.78,
+        roughness: 0.12,
+        envMapIntensity: 1.5,
+        side: THREE.FrontSide,
+      })
+    : new THREE.MeshPhysicalMaterial({
+        color: 0xffffff,
+        map: colorMap,
+        alphaMap,
+        alphaTest: 0.28,
+        metalness: 0.82,
+        roughness: 0.10,
+        anisotropy: 0.35,
+        clearcoat: 0.90,
+        clearcoatRoughness: 0.08,
+        envMapIntensity: 1.65,
+        side: THREE.FrontSide,
+      });
   disposables.push(faceMaterial);
 
-  const sideMaterial = new THREE.MeshPhysicalMaterial({
-    color: finish === 'chrome' ? 0x8d939e : 0x555a64,
-    metalness: 0.93,
-    roughness: 0.22,
-    clearcoat: 0.48,
-    envMapIntensity: 1.3,
-    side: THREE.DoubleSide,
-  });
+  const sideMaterial = shaderFast
+    ? new THREE.MeshPhongMaterial({
+        color: 0xffffff,
+        specular: 0xffffff,
+        shininess: 85,
+        side: THREE.DoubleSide,
+      })
+    : lightweight
+    ? new THREE.MeshStandardMaterial({
+        color: 0xffffff,
+        metalness: 0.70,
+        roughness: 0.12,
+        envMapIntensity: 1.5,
+        side: THREE.DoubleSide,
+      })
+    : new THREE.MeshPhysicalMaterial({
+        color: 0xffffff,
+        metalness: 0.72,
+        roughness: 0.10,
+        clearcoat: 0.8,
+        clearcoatRoughness: 0.08,
+        envMapIntensity: 1.6,
+        side: THREE.DoubleSide,
+      });
   disposables.push(sideMaterial);
+
+  // Yield briefly so UI hydration/paint stays responsive before meshing the extrusion wall
+  await new Promise<void>((resolve) => setTimeout(resolve, 0));
 
   // Front & back metallic planes at +/- depth/2
   const frontGeo = new THREE.PlaneGeometry(worldW, worldH);
@@ -291,15 +340,15 @@ export async function buildCrescentLogo3D(
     disposables.push(wallGeo);
 
     const wallMesh = new THREE.Mesh(wallGeo, sideMaterial);
-    wallMesh.castShadow = true;
-    wallMesh.receiveShadow = true;
+    wallMesh.castShadow = !lightweight;
+    wallMesh.receiveShadow = !lightweight;
     group.add(wallMesh);
   }
 
   // Interior depth slices so grazing oblique views look solid throughout the extrusion
-  const sliceCount = 4;
-  for (let i = 1; i < sliceCount; i++) {
-    const z = -halfD + (i / sliceCount) * depth;
+  const effectiveSlices = Math.max(1, sliceCount);
+  for (let i = 1; i < effectiveSlices; i++) {
+    const z = -halfD + (i / effectiveSlices) * depth;
     const slice = new THREE.Mesh(frontGeo, faceMaterial);
     slice.position.z = z;
     group.add(slice);

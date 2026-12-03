@@ -85,6 +85,7 @@ test('Boutique3D uses concrete + camo luxury architecture, camera-locked choreog
 test('Storefront & showcase maintain camo backdrop and frameless studio grid cards with ADD TO CART', () => {
   const storePage = readProjectFile('src/pages/StorePage.tsx');
   assert.match(storePage, /CrescentBackdrop/);
+  assert.match(storePage, /<HomeLogo3D enableSecretTap=\{false\} \/>/);
   assert.match(storePage, /grid-cols-2 sm:grid-cols-3/);
   assert.match(storePage, /ADD TO CART/);
   assert.match(storePage, /resolveStorefrontProductImage/);
@@ -107,6 +108,7 @@ test('HomeLogo3D rotates only the original 3D logo continuously around its Y axi
   assert.match(homeLogo, /camera\.position\.set\(0,\s*0\.25,\s*5\.4\)/);
   assert.match(homeLogo, /isMobileViewport \? 1\.5 : 2/);
   assert.match(homeLogo, /ResizeObserver/);
+  assert.match(homeLogo, /IntersectionObserver/);
   assert.match(homeLogo, /visibilitychange/);
   assert.match(homeLogo, /isReducedMotionPreferred/);
 
@@ -114,3 +116,37 @@ test('HomeLogo3D rotates only the original 3D logo continuously around its Y axi
     assert.equal(homeLogo.includes(forbidden), false, `HomeLogo3D must not contain ${forbidden}`);
   }
 });
+
+test('Performance optimization: route splitting, lazy Boutique3D, deferred SW/fonts, reserved CLS slots, lazy product images, and lightweight Three.js safeguards', () => {
+  const appTsx = readProjectFile('src/App.tsx');
+  for (const lazyRoute of ['StorePage', 'BoutiquePage', 'ClosedPage', 'AdminDashboardPage', 'OwnerAppPage']) {
+    assert.match(appTsx, new RegExp(`const ${lazyRoute} = lazy\\(`));
+  }
+
+  const boutiquePage = readProjectFile('src/pages/BoutiquePage.tsx');
+  assert.match(boutiquePage, /lazy\(\(\) =>/);
+  assert.match(boutiquePage, /Boutique3D/);
+
+  const viteCfg = readProjectFile('vite.config.ts');
+  assert.match(viteCfg, /injectRegister:\s*'script-defer'/);
+  assert.match(viteCfg, /manualChunks/);
+
+  const indexHtml = readProjectFile('index.html');
+  assert.match(indexHtml, /rel="preload"[\s\S]*as="style"[\s\S]*onload=/);
+
+  const homePage = readProjectFile('src/pages/HomePage.tsx');
+  assert.match(homePage, /min-h-\[268px\]/);
+  assert.match(homePage, /<HomeLogo3D \/>/);
+
+  const storePage = readProjectFile('src/pages/StorePage.tsx');
+  assert.match(storePage, /isAboveFold \? 'eager' : 'lazy'/);
+  assert.doesNotMatch(storePage, /from 'motion\/react'/);
+
+  const homeLogo = readProjectFile('src/components/HomeLogo3D.tsx');
+  assert.match(homeLogo, /detectSoftwareWebGLFromRenderer/);
+  assert.match(
+    homeLogo,
+    /pivotGroup\.rotation\.y = \(pivotGroup\.rotation\.y \+ delta \* rate\) % FULL_TURN/
+  );
+});
+

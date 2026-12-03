@@ -239,13 +239,11 @@ function buildGarmentRack(
     const shoulder = new THREE.Mesh(hangerShoulderGeo, hangerMat);
     itemGroup.add(shoulder);
 
-    const isCamo = i === 1 && camoTex !== null;
     const isLightFleece = garmentColors[i] > 0x909090;
     const fabricMat = new THREE.MeshPhysicalMaterial({
       color: garmentColors[i],
-      map: isCamo ? camoTex : null,
       bumpMap: weaveTextures.bumpMap,
-      bumpScale: isCamo ? 0.012 : 0.016,
+      bumpScale: 0.016,
       roughnessMap: weaveTextures.roughnessMap,
       roughness: isLightFleece ? 0.84 : 0.88,
       metalness: 0.02,
@@ -584,7 +582,12 @@ export function Boutique3D({ onEnterStore }: Boutique3DProps) {
   const floorSpillMatRef = useRef<THREE.Material | null>(null);
   const warmWashEmissiveMatRef = useRef<THREE.Material | null>(null);
 
-  const [reducedMotion] = useState(() => isReducedMotionPreferred());
+  const [reducedMotion] = useState(
+    () =>
+      isReducedMotionPreferred() ||
+      (typeof navigator !== 'undefined' &&
+        Boolean((navigator as Navigator & { connection?: { saveData?: boolean } }).connection?.saveData))
+  );
   const [stageCaption, setStageCaption] = useState('CRESCENT CLUB');
   const [webglUnavailable, setWebglUnavailable] = useState(false);
   const [sceneEntered, setSceneEntered] = useState(false);
@@ -708,12 +711,14 @@ export function Boutique3D({ onEnterStore }: Boutique3DProps) {
     const aspect = width / height;
     const camera = new THREE.PerspectiveCamera(aspect < 0.85 ? 54 : 44, aspect, 0.1, 65);
 
-    // Procedural PBR Textures (zero external 404s)
-    const wallConcrete = createArchitecturalConcreteTextures(renderer, 4, 2, 8111);
-    const facadeConcrete = createArchitecturalConcreteTextures(renderer, 3, 2, 8223);
-    const alcoveCamo = createBlackCamoTextures(renderer, 2, 2, 7731);
-    const plinthCamo = createBlackCamoTextures(renderer, 1.4, 0.8, 3319);
-    const floorTex = createBoutiqueFloorTextures(renderer, 5, 8);
+    // Procedural PBR Textures (zero external 404s, scaled for mobile VRAM)
+    const wallTexRes = isMobileViewport || isSoftwareGl ? 256 : 512;
+    const floorTexRes = isMobileViewport || isSoftwareGl ? 384 : 768;
+    const wallConcrete = createArchitecturalConcreteTextures(renderer, 4, 2, 8111, wallTexRes);
+    const facadeConcrete = createArchitecturalConcreteTextures(renderer, 3, 2, 8223, wallTexRes);
+    const alcoveCamo = createBlackCamoTextures(renderer, 2, 2, 7731, wallTexRes);
+    const plinthCamo = createBlackCamoTextures(renderer, 1.4, 0.8, 3319, wallTexRes);
+    const floorTex = createBoutiqueFloorTextures(renderer, 5, 8, floorTexRes);
     const garmentWeave = createGarmentWeaveTextures(renderer, 6, 8);
     const contactShadowTex = createContactShadowTexture();
     const floorSpillTex = createFloorLightSpillTexture();
@@ -1445,10 +1450,7 @@ export function Boutique3D({ onEnterStore }: Boutique3DProps) {
     const logoSpot = new THREE.SpotLight(0xfff1dc, 8, 22, Math.PI / 4, 0.48, 1.4);
     logoSpot.position.set(0, 4.75, -3.0);
     logoSpot.target.position.set(0, 2.9, -7.2);
-    logoSpot.castShadow = !isSoftwareGl;
-    logoSpot.shadow.mapSize.set(shadowMapDim, shadowMapDim);
-    logoSpot.shadow.bias = -0.0005;
-    logoSpot.shadow.normalBias = 0.02;
+    logoSpot.castShadow = false;
     scene.add(logoSpot);
     scene.add(logoSpot.target);
 
@@ -1493,12 +1495,14 @@ export function Boutique3D({ onEnterStore }: Boutique3DProps) {
     let vitrineCrestGroup: THREE.Group | null = null;
     let entranceLogoGroup: THREE.Group | null = null;
 
+    const lightweightLogo = isMobileViewport || isSoftwareGl;
+    const logoSliceCount = lightweightLogo ? 1 : 2;
     Promise.all([
-      buildCrescentLogo3D({ logoUrl, renderer, targetWidth: 2.55, depth: 0.14, finish: 'chrome', texW: 512, gridW: 112 }),
-      buildCrescentLogo3D({ logoUrl, renderer, targetWidth: 4.9, depth: 0.24, finish: 'chrome', texW: 640, gridW: 132 }),
-      buildCrescentLogo3D({ logoUrl, renderer, targetWidth: 1.45, depth: 0.08, finish: 'chrome', texW: 512, gridW: 96 }),
-      buildCrescentLogo3D({ logoUrl, renderer, targetWidth: 0.5, depth: 0.05, finish: 'chrome', texW: 384, gridW: 72 }),
-      buildCrescentLogo3D({ logoUrl, renderer, targetWidth: 2.0, depth: 0.1, finish: 'obsidian-silver', texW: 512, gridW: 108 }),
+      buildCrescentLogo3D({ logoUrl, renderer, targetWidth: 2.55, depth: 0.14, finish: 'chrome', texW: lightweightLogo ? 320 : 512, gridW: lightweightLogo ? 76 : 112, sliceCount: logoSliceCount, lightweight: lightweightLogo }),
+      buildCrescentLogo3D({ logoUrl, renderer, targetWidth: 4.9, depth: 0.24, finish: 'chrome', texW: lightweightLogo ? 384 : 640, gridW: lightweightLogo ? 88 : 132, sliceCount: logoSliceCount, lightweight: lightweightLogo }),
+      buildCrescentLogo3D({ logoUrl, renderer, targetWidth: 1.45, depth: 0.08, finish: 'chrome', texW: lightweightLogo ? 256 : 512, gridW: lightweightLogo ? 64 : 96, sliceCount: logoSliceCount, lightweight: lightweightLogo }),
+      buildCrescentLogo3D({ logoUrl, renderer, targetWidth: 0.5, depth: 0.05, finish: 'chrome', texW: 256, gridW: 64, sliceCount: 1, lightweight: lightweightLogo }),
+      buildCrescentLogo3D({ logoUrl, renderer, targetWidth: 2.0, depth: 0.1, finish: 'obsidian-silver', texW: lightweightLogo ? 320 : 512, gridW: lightweightLogo ? 72 : 108, sliceCount: logoSliceCount, lightweight: lightweightLogo }),
     ])
       .then(([entranceLogo, mainWallLogo, plinthLogo, vitrineLogo, sideWallLogo]) => {
         if (disposed || !ctxGuard.isContextAlive()) {
@@ -1931,11 +1935,14 @@ export function Boutique3D({ onEnterStore }: Boutique3DProps) {
   // Reduced-motion or WebGL-unavailable luxury entrance
   if (reducedMotion || webglUnavailable) {
     return (
-      <div className="relative min-h-[100dvh] w-full crescent-camo-pattern text-white flex flex-col justify-between p-6 sm:p-10">
+      <div className="relative min-h-[100dvh] w-full crescent-industrial-pattern crescent-camo-pattern text-white flex flex-col justify-between p-6 sm:p-10">
         <div className="flex items-center justify-between">
           <img
             src={logoUrl}
             alt={state.settings.brandName || 'CRESCENT CLUB®'}
+            width={160}
+            height={36}
+            decoding="async"
             className="h-9 w-auto object-contain brightness-0 invert"
           />
           <button
@@ -1952,6 +1959,10 @@ export function Boutique3D({ onEnterStore }: Boutique3DProps) {
           <img
             src={logoUrl}
             alt={state.settings.brandName || 'CRESCENT CLUB®'}
+            width={360}
+            height={96}
+            fetchPriority="high"
+            decoding="sync"
             className="h-20 sm:h-24 w-auto mx-auto object-contain brightness-0 invert"
           />
           <p className="text-[11px] uppercase tracking-[0.34em] text-[#B5B5C0]">
@@ -1985,6 +1996,9 @@ export function Boutique3D({ onEnterStore }: Boutique3DProps) {
         <img
           src={logoUrl}
           alt={state.settings.brandName || 'CRESCENT CLUB®'}
+          width={180}
+          height={40}
+          decoding="async"
           className="h-8 sm:h-10 w-auto object-contain brightness-0 invert opacity-90"
         />
       </header>

@@ -20,7 +20,7 @@ export function AnnouncementMarquee({
   const speedSeconds = Math.min(90, Math.max(5, Number(rawSpeed) || 22));
 
   if (!enabled || !text) {
-    return spacerWhenHidden ? <div className="h-2" /> : null;
+    return spacerWhenHidden ? <div className="min-h-[34px] w-full" aria-hidden="true" /> : null;
   }
 
   const repeatCount = 6;

@@ -75,10 +75,6 @@ import {
   renderResendTemplateHtml,
 } from './clubData.ts';
 import { getCountryByCode, validateInternationalPhone } from './countries.ts';
-import {
-  renderCustomerReceiptEmailHtml,
-  renderOwnerReceiptEmailHtml,
-} from './receiptBuilder.ts';
 import { useRouter } from './router.tsx';
 
 const CART_STORAGE_KEY = 'crescent_club_cart_v1';
@@ -1872,6 +1868,7 @@ export function ClubProvider({ children }: { children: React.ReactNode }) {
           custStatus = 'failed';
           custErr = 'Customer email missing on order.';
         } else {
+          const { renderCustomerReceiptEmailHtml } = await import('./receiptBuilder.ts');
           const html = renderCustomerReceiptEmailHtml(order, state.settings);
           const res = await sendResendEmail(
             {
@@ -1903,6 +1900,7 @@ export function ClubProvider({ children }: { children: React.ReactNode }) {
           ownStatus = 'failed';
           ownErr = 'Owner notification email not configured in Store Settings.';
         } else {
+          const { renderOwnerReceiptEmailHtml } = await import('./receiptBuilder.ts');
           const html = renderOwnerReceiptEmailHtml(order, state.settings);
           const res = await sendResendEmail(
             {

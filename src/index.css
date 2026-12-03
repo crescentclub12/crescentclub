@@ -29,12 +29,14 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* Black-and-Charcoal Streetwear Camouflage Identity Pattern */
-.crescent-camo-pattern {
+/* Dark, Dirty Black Industrial Concrete Streetwear Showroom Pattern */
+.crescent-camo-pattern,
+.crescent-industrial-pattern {
   background-color: #060608;
-  background-image: url('/assets/aistudio/image_93806046.png');
-  background-size: 460px 460px;
+  background-image: url('/assets/images/dark_industrial_concrete.jpg');
+  background-size: 512px 512px;
   background-repeat: repeat;
+  background-position: center;
 }
 
 ::-webkit-scrollbar {
@@ -97,3 +99,21 @@
   animation-play-state: paused;
 }
 
+@keyframes crescent-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.animate-crescent-fade-in {
+  animation: crescent-fade-in 0.45s ease-out both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-crescent-fade-in {
+    animation: none;
+  }
+}

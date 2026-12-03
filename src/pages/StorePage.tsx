@@ -1,5 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import { motion } from 'motion/react';
+import React, { Suspense, lazy, useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeft,
   ChevronLeft,
@@ -16,10 +15,17 @@ import {
 } from 'lucide-react';
 import { AnnouncementMarquee } from '../components/AnnouncementMarquee.tsx';
 import { BrandLogo } from '../components/BrandLogo.tsx';
-import { CheckoutModal, type CheckoutEntry } from '../components/CheckoutModal.tsx';
+import type { CheckoutEntry } from '../components/CheckoutModal.tsx';
 import { CrescentBackdrop } from '../components/CrescentBackdrop.tsx';
 import { DiscountShowcaseSection } from '../components/DiscountShowcaseSection.tsx';
 import { StoreFooterExtras } from '../components/StoreFooterExtras.tsx';
+
+const CheckoutModal = lazy(() =>
+  import('../components/CheckoutModal.tsx').then((m) => ({ default: m.CheckoutModal }))
+);
+const HomeLogo3D = lazy(() =>
+  import('../components/HomeLogo3D.tsx').then((m) => ({ default: m.HomeLogo3D }))
+);
 import {
   CRESCENT_COLLECTIONS,
   formatMoneyInRegion,
@@ -245,12 +251,7 @@ export function StorePage() {
 
   return (
     <CrescentBackdrop>
-      <motion.div
-        initial={{ opacity: 0 }}
-        animate={{ opacity: 1 }}
-        transition={{ duration: 0.65, ease: 'easeOut' }}
-        className="flex-1 flex flex-col"
-      >
+      <div className="flex-1 flex flex-col animate-crescent-fade-in">
       <AnnouncementMarquee />
 
       {/* Sticky Minimalist Header */}
@@ -428,8 +429,33 @@ export function StorePage() {
         )}
       </div>
 
-      {/* Studio Garment Grid over Crescent Camo Backdrop */}
+      {/* Studio Garment Grid over Crescent Backdrop */}
       <main className="flex-1 mx-auto w-full max-w-6xl px-4 sm:px-8 py-10 sm:py-16">
+        {/* Prominent 3D CRESCENT CLUB Rotating Logo Hero */}
+        <section
+          aria-label="Crescent Club 3D Emblem"
+          className="w-full mb-8 sm:mb-12 flex flex-col items-center text-center"
+        >
+          <Suspense
+            fallback={
+              <div
+                aria-hidden="true"
+                className="w-full max-w-[460px] h-[200px] sm:h-[245px] mx-auto"
+              />
+            }
+          >
+            <HomeLogo3D enableSecretTap={false} />
+          </Suspense>
+          <div className="mt-2 space-y-1">
+            <h1 className="text-xs sm:text-sm font-semibold uppercase tracking-[0.32em] text-white">
+              {settings.brandName || 'CRESCENT CLUB®'}
+            </h1>
+            <p className="text-[10px] sm:text-[11px] uppercase tracking-[0.24em] text-[#8E8E9A]">
+              {settings.brandTagline || 'NOT MADE TO BLEND.'}
+            </p>
+          </div>
+        </section>
+
         <DiscountShowcaseSection
           onSelectProduct={openProductDetail}
           onQuickAddProduct={handleQuickAddToCart}
@@ -455,7 +481,7 @@ export function StorePage() {
         ) : (
           <div className="space-y-12 sm:space-y-16">
             <div className="grid grid-cols-2 sm:grid-cols-3 gap-x-4 gap-y-12 sm:gap-x-10 sm:gap-y-16">
-              {filteredProducts.map((product) => {
+              {filteredProducts.map((product, index) => {
                 const isDiscounted =
                   product.onSale && product.salePrice > 0 && product.oldPrice > product.salePrice;
                 const displayPrice = getEffectivePrice(product);
@@ -463,6 +489,7 @@ export function StorePage() {
                 const displayBackImg = product.backImageUrl
                   ? resolveStorefrontProductImage(product.backImageUrl)
                   : '';
+                const isAboveFold = index < 2;
 
                 return (
                   <article
@@ -485,7 +512,11 @@ export function StorePage() {
                       <img
                         src={displayImg}
                         alt={product.title}
-                        loading="lazy"
+                        width={400}
+                        height={500}
+                        loading={isAboveFold ? 'eager' : 'lazy'}
+                        fetchPriority={isAboveFold ? 'high' : 'auto'}
+                        decoding="async"
                         onError={(e) => {
                           if (e.currentTarget.src !== product.imageUrl && product.imageUrl) {
                             e.currentTarget.src = product.imageUrl;
@@ -499,7 +530,10 @@ export function StorePage() {
                         <img
                           src={displayBackImg}
                           alt={`${product.title} back view`}
+                          width={400}
+                          height={500}
                           loading="lazy"
+                          decoding="async"
                           aria-hidden="true"
                           className="pointer-events-none absolute inset-x-2 top-3 bottom-6 z-10 m-auto max-h-[calc(100%-2.25rem)] w-[calc(100%-1rem)] object-contain drop-shadow-[0_18px_28px_rgba(0,0,0,0.82)] opacity-0 transition-all duration-500 ease-out group-hover:opacity-100 group-hover:scale-[1.04]"
                         />
@@ -1095,16 +1129,20 @@ export function StorePage() {
         </div>
       )}
 
-      <CheckoutModal
-        isOpen={Boolean(checkoutEntries && checkoutEntries.length > 0)}
-        entries={checkoutEntries || []}
-        clearCartAfter={checkoutClearCart}
-        onClose={() => {
-          setCheckoutEntries(null);
-          setCheckoutClearCart(false);
-        }}
-      />
-      </motion.div>
+      {checkoutEntries && checkoutEntries.length > 0 && (
+        <Suspense fallback={null}>
+          <CheckoutModal
+            isOpen
+            entries={checkoutEntries}
+            clearCartAfter={checkoutClearCart}
+            onClose={() => {
+              setCheckoutEntries(null);
+              setCheckoutClearCart(false);
+            }}
+          />
+        </Suspense>
+      )}
+      </div>
     </CrescentBackdrop>
   );
 }

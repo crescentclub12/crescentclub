@@ -53,6 +53,9 @@ export function BrandLogo({
         <img
           src={logoUrl}
           alt={state.settings.brandName || 'CRESCENT CLUB®'}
+          width={180}
+          height={40}
+          decoding="async"
           onError={() => setImgError(true)}
           draggable={false}
           className={`${heightClass} w-auto object-contain transition-opacity duration-200 ${

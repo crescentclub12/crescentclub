@@ -1,9 +1,22 @@
-import React, { useCallback, useEffect } from 'react';
-import { Boutique3D } from '../components/Boutique3D.tsx';
+import React, { Suspense, lazy, useCallback, useEffect } from 'react';
 import { CrescentBackdrop } from '../components/CrescentBackdrop.tsx';
 import { useClub } from '../lib/authContext.tsx';
 import { markBoutiqueIntroCompleted } from '../lib/introSession.ts';
 import { useRouter } from '../lib/router.tsx';
+
+const Boutique3D = lazy(() =>
+  import('../components/Boutique3D.tsx').then((m) => ({ default: m.Boutique3D }))
+);
+
+function BoutiqueLoadingShell() {
+  return (
+    <CrescentBackdrop className="min-h-[100dvh] text-white flex items-center justify-center">
+      <p className="text-xs uppercase tracking-[0.24em] text-[#888892]">
+        ENTERING BOUTIQUE...
+      </p>
+    </CrescentBackdrop>
+  );
+}
 
 export function BoutiquePage() {
   const {
@@ -39,18 +52,16 @@ export function BoutiquePage() {
   }, [navigate]);
 
   if (!ready) {
-    return (
-      <CrescentBackdrop className="min-h-screen text-white flex items-center justify-center">
-        <p className="text-xs uppercase tracking-[0.24em] text-[#888892]">
-          ENTERING BOUTIQUE...
-        </p>
-      </CrescentBackdrop>
-    );
+    return <BoutiqueLoadingShell />;
   }
 
   if (isClosed || !canAccessStore) {
     return null;
   }
 
-  return <Boutique3D onEnterStore={handleEnterStore} />;
+  return (
+    <Suspense fallback={<BoutiqueLoadingShell />}>
+      <Boutique3D onEnterStore={handleEnterStore} />
+    </Suspense>
+  );
 }

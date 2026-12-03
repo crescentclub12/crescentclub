@@ -1,14 +1,17 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { Suspense, lazy, useEffect, useRef, useState } from 'react';
 import { ArrowRight, Check, Lock, Mail, Phone } from 'lucide-react';
 import { AnnouncementMarquee } from '../components/AnnouncementMarquee.tsx';
 import { CrescentBackdrop } from '../components/CrescentBackdrop.tsx';
-import { HomeLogo3D } from '../components/HomeLogo3D.tsx';
 import { InternationalPhoneInput } from '../components/InternationalPhoneInput.tsx';
 import { StoreFooterExtras } from '../components/StoreFooterExtras.tsx';
-import { DEFAULT_BRAND_LOGO_URL, computeCountdown } from '../lib/clubData.ts';
+import { computeCountdown } from '../lib/clubData.ts';
 import { markBoutiqueIntroCompleted } from '../lib/introSession.ts';
 import { useClub } from '../lib/authContext.tsx';
 import { useRouter } from '../lib/router.tsx';
+
+const HomeLogo3D = lazy(() =>
+  import('../components/HomeLogo3D.tsx').then((m) => ({ default: m.HomeLogo3D }))
+);
 
 function pad2(value: number) {
   return String(Math.max(0, value)).padStart(2, '0');
@@ -54,6 +57,8 @@ export function HomePage() {
     };
   }, []);
 
+  const ready = authInitialized && clubStateLoaded;
+
   const smoothNavigate = (target: string, skipIntro = false) => {
     if (enteringTarget) return;
     if (skipIntro) {
@@ -64,8 +69,6 @@ export function HomePage() {
       navigate(target);
     }, 260);
   };
-
-  const ready = authInitialized && clubStateLoaded;
 
   useEffect(() => {
     setCountdown(computeCountdown(settings.countdownTargetIso, settings.countdownTimezone));
@@ -134,11 +137,20 @@ export function HomePage() {
     <CrescentBackdrop>
       <AnnouncementMarquee spacerWhenHidden />
 
-      <main className="flex-1 flex flex-col items-center justify-center px-5 py-10 sm:py-12">
+      <main className="flex-1 flex flex-col items-center justify-start px-5 pt-8 sm:pt-14 pb-12">
         <div className="w-full max-w-md flex flex-col items-center text-center space-y-7">
           {/* 3D CRESCENT Logo + Brand Identity */}
           <div className="w-full space-y-2 flex flex-col items-center">
-            <HomeLogo3D />
+            <Suspense
+              fallback={
+                <div
+                  aria-hidden="true"
+                  className="w-full max-w-[460px] h-[200px] sm:h-[245px] mx-auto"
+                />
+              }
+            >
+              <HomeLogo3D />
+            </Suspense>
             <div className="space-y-1.5">
               <h1 className="text-xs sm:text-sm font-semibold uppercase tracking-[0.34em] text-white">
                 {settings.brandName || 'CRESCENT CLUB®'}
@@ -184,11 +196,22 @@ export function HomePage() {
             </section>
           )}
 
-          {/* Single Unified Early Access Request System (when gate is active & store requires code) */}
+          {/* Single Unified Early Access Request System (reserved slot during hydration prevents CLS) */}
+          {!ready && settings.showEarlyAccessForm && !canAccessStore && !isStoreClosedForPublic && (
+            <section
+              aria-hidden="true"
+              className="w-full min-h-[268px] bg-[#09090C]/90 border border-[#222228] p-5 sm:p-6 flex flex-col justify-center items-center"
+            >
+              <p className="text-[10px] uppercase tracking-[0.24em] text-[#666670]">
+                LOADING DROP ACCESS...
+              </p>
+            </section>
+          )}
+
           {ready && settings.showEarlyAccessForm && !canAccessStore && !isStoreClosedForPublic && (
             <section
               aria-label="Early access registration"
-              className="w-full bg-[#09090C]/90 border border-[#222228] p-5 sm:p-6 space-y-4 text-left"
+              className="w-full min-h-[268px] bg-[#09090C]/90 border border-[#222228] p-5 sm:p-6 space-y-4 text-left"
             >
               <div className="space-y-1 text-center">
                 <h2 className="text-[11px] font-semibold uppercase tracking-[0.22em] text-white">
@@ -277,7 +300,7 @@ export function HomePage() {
           )}
 
           {/* Store Closed Notice OR Early Access Password Gate OR Direct Entry */}
-          <section className="w-full space-y-3 bg-[#09090C]/90 border border-[#222228] p-5">
+          <section className="w-full min-h-[108px] flex flex-col justify-center space-y-3 bg-[#09090C]/90 border border-[#222228] p-5">
             {!ready ? (
               <div className="py-3 text-center">
                 <p className="text-[10px] uppercase tracking-[0.24em] text-[#888892]">
