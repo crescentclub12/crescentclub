@@ -3538,6 +3538,75 @@ export function AdminDashboardPage({ initialMode }: { initialMode?: 'login' | 'c
                   </label>
                 </div>
 
+                <div className="bg-[#0B0B0E] border border-[#22222A] p-4 space-y-3">
+                  <label className="flex items-center gap-2 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={Boolean(editingProduct.isMystery)}
+                      onChange={(e) =>
+                        setEditingProduct({
+                          ...editingProduct,
+                          isMystery: e.target.checked,
+                          title:
+                            e.target.checked && (!editingProduct.title || editingProduct.title === '')
+                              ? 'MYSTERY PRODUCT'
+                              : editingProduct.title,
+                        })
+                      }
+                      className="h-4 w-4 accent-red-600"
+                    />
+                    <span className="text-xs uppercase tracking-[0.14em] font-semibold text-red-400">
+                      IS MYSTERY PRODUCT (LARGE RED "?" STAGE)
+                    </span>
+                  </label>
+                  {editingProduct.isMystery && (
+                    <div className="grid grid-cols-2 gap-3 pt-2">
+                      <div>
+                        <label className="block text-[10px] uppercase tracking-[0.2em] text-[#888892] mb-1">
+                          QUESTION MARK COLOR
+                        </label>
+                        <select
+                          value={editingProduct.mysteryConfig?.questionMarkColor || '#ef4444'}
+                          onChange={(e) =>
+                            setEditingProduct({
+                              ...editingProduct,
+                              mysteryConfig: {
+                                ...editingProduct.mysteryConfig,
+                                questionMarkColor: e.target.value,
+                              },
+                            })
+                          }
+                          className="w-full bg-black border border-[#26262E] px-3 py-2 text-xs text-white focus:border-white focus:outline-none"
+                        >
+                          <option value="#ef4444">BOLD RED (#ef4444)</option>
+                          <option value="#dc2626">DEEP CRIMSON (#dc2626)</option>
+                          <option value="#f97316">NEON AMBER (#f97316)</option>
+                          <option value="#ffffff">PURE WHITE (#ffffff)</option>
+                        </select>
+                      </div>
+                      <div>
+                        <label className="block text-[10px] uppercase tracking-[0.2em] text-[#888892] mb-1">
+                          BACKGROUND TONE
+                        </label>
+                        <input
+                          type="text"
+                          value={editingProduct.mysteryConfig?.mysteryBgColor || '#000000'}
+                          onChange={(e) =>
+                            setEditingProduct({
+                              ...editingProduct,
+                              mysteryConfig: {
+                                ...editingProduct.mysteryConfig,
+                                mysteryBgColor: e.target.value,
+                              },
+                            })
+                          }
+                          className="w-full bg-black border border-[#26262E] px-3 py-2 text-xs text-white focus:border-white focus:outline-none"
+                        />
+                      </div>
+                    </div>
+                  )}
+                </div>
+
                 {editingProduct.onSale && (
                   <div className="grid grid-cols-2 gap-4 bg-black border border-[#1E1E24] p-4">
                     <div className="space-y-1.5">

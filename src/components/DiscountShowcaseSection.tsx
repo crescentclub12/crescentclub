@@ -109,33 +109,51 @@ export function DiscountShowcaseSection({
                   className="pointer-events-none absolute inset-x-8 bottom-3 h-5 rounded-[100%] bg-[radial-gradient(ellipse_at_center,rgba(0,0,0,0.92)_0%,transparent_75%)]"
                 />
 
-                <img
-                  src={displayImg}
-                  alt={product.title}
-                  width={400}
-                  height={500}
-                  loading="lazy"
-                  decoding="async"
-                  onError={(e) => {
-                    if (e.currentTarget.src !== product.imageUrl && product.imageUrl) {
-                      e.currentTarget.src = product.imageUrl;
-                    }
-                  }}
-                  className={`relative z-10 max-h-full w-full object-contain drop-shadow-[0_18px_28px_rgba(0,0,0,0.82)] transition-all duration-500 ease-out group-hover:scale-[1.04] ${
-                    displayBackImg ? 'group-hover:opacity-0' : ''
-                  }`}
-                />
-                {displayBackImg && (
-                  <img
-                    src={displayBackImg}
-                    alt={`${product.title} back view`}
-                    width={400}
-                    height={500}
-                    loading="lazy"
-                    decoding="async"
-                    aria-hidden="true"
-                    className="pointer-events-none absolute inset-x-2 top-3 bottom-6 z-10 m-auto max-h-[calc(100%-2.25rem)] w-[calc(100%-1rem)] object-contain drop-shadow-[0_18px_28px_rgba(0,0,0,0.82)] opacity-0 transition-all duration-500 ease-out group-hover:opacity-100 group-hover:scale-[1.04]"
-                  />
+                {product.isMystery ? (
+                  <div className="relative z-10 w-full h-[88%] flex flex-col items-center justify-center bg-black border border-white/15 rounded-sm shadow-2xl">
+                    <span
+                      className="text-[64px] sm:text-[80px] font-extrabold drop-shadow-[0_0_24px_rgba(239,68,68,0.5)] select-none"
+                      style={{
+                        color: product.mysteryConfig?.questionMarkColor || '#ef4444',
+                      }}
+                    >
+                      ?
+                    </span>
+                    <span className="absolute bottom-3 text-[9px] uppercase tracking-[0.32em] text-[#A3A3AF] font-semibold">
+                      MYSTERY PIECE
+                    </span>
+                  </div>
+                ) : (
+                  <>
+                    <img
+                      src={displayImg}
+                      alt={product.title}
+                      width={400}
+                      height={500}
+                      loading="lazy"
+                      decoding="async"
+                      onError={(e) => {
+                        if (e.currentTarget.src !== product.imageUrl && product.imageUrl) {
+                          e.currentTarget.src = product.imageUrl;
+                        }
+                      }}
+                      className={`relative z-10 max-h-full w-full object-contain drop-shadow-[0_18px_28px_rgba(0,0,0,0.82)] transition-all duration-500 ease-out group-hover:scale-[1.04] ${
+                        displayBackImg ? 'group-hover:opacity-0' : ''
+                      }`}
+                    />
+                    {displayBackImg && (
+                      <img
+                        src={displayBackImg}
+                        alt={`${product.title} back view`}
+                        width={400}
+                        height={500}
+                        loading="lazy"
+                        decoding="async"
+                        aria-hidden="true"
+                        className="pointer-events-none absolute inset-x-2 top-3 bottom-6 z-10 m-auto max-h-[calc(100%-2.25rem)] w-[calc(100%-1rem)] object-contain drop-shadow-[0_18px_28px_rgba(0,0,0,0.82)] opacity-0 transition-all duration-500 ease-out group-hover:opacity-100 group-hover:scale-[1.04]"
+                      />
+                    )}
+                  </>
                 )}
               </div>
 

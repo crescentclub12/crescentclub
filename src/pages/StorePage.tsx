@@ -493,34 +493,52 @@ export function StorePage() {
                         className="pointer-events-none absolute inset-x-8 bottom-3 h-5 rounded-[100%] bg-[radial-gradient(ellipse_at_center,rgba(0,0,0,0.92)_0%,transparent_75%)]"
                       />
 
-                      <img
-                        src={displayImg}
-                        alt={product.title}
-                        width={400}
-                        height={500}
-                        loading={isAboveFold ? 'eager' : 'lazy'}
-                        fetchPriority={isAboveFold ? 'high' : 'auto'}
-                        decoding="async"
-                        onError={(e) => {
-                          if (e.currentTarget.src !== product.imageUrl && product.imageUrl) {
-                            e.currentTarget.src = product.imageUrl;
-                          }
-                        }}
-                        className={`relative z-10 max-h-full w-full object-contain drop-shadow-[0_18px_28px_rgba(0,0,0,0.82)] transition-all duration-500 ease-out group-hover:scale-[1.04] ${
-                          displayBackImg ? 'group-hover:opacity-0' : ''
-                        }`}
-                      />
-                      {displayBackImg && (
-                        <img
-                          src={displayBackImg}
-                          alt={`${product.title} back view`}
-                          width={400}
-                          height={500}
-                          loading="lazy"
-                          decoding="async"
-                          aria-hidden="true"
-                          className="pointer-events-none absolute inset-x-2 top-3 bottom-6 z-10 m-auto max-h-[calc(100%-2.25rem)] w-[calc(100%-1rem)] object-contain drop-shadow-[0_18px_28px_rgba(0,0,0,0.82)] opacity-0 transition-all duration-500 ease-out group-hover:opacity-100 group-hover:scale-[1.04]"
-                        />
+                      {product.isMystery ? (
+                        <div className="relative z-10 w-full h-[88%] flex flex-col items-center justify-center bg-black border border-white/15 rounded-sm shadow-2xl">
+                          <span
+                            className="text-[64px] sm:text-[80px] font-extrabold drop-shadow-[0_0_24px_rgba(239,68,68,0.5)] select-none"
+                            style={{
+                              color: product.mysteryConfig?.questionMarkColor || '#ef4444',
+                            }}
+                          >
+                            ?
+                          </span>
+                          <span className="absolute bottom-3 text-[9px] uppercase tracking-[0.32em] text-[#A3A3AF] font-semibold">
+                            MYSTERY PIECE
+                          </span>
+                        </div>
+                      ) : (
+                        <>
+                          <img
+                            src={displayImg}
+                            alt={product.title}
+                            width={400}
+                            height={500}
+                            loading={isAboveFold ? 'eager' : 'lazy'}
+                            fetchPriority={isAboveFold ? 'high' : 'auto'}
+                            decoding="async"
+                            onError={(e) => {
+                              if (e.currentTarget.src !== product.imageUrl && product.imageUrl) {
+                                e.currentTarget.src = product.imageUrl;
+                              }
+                            }}
+                            className={`relative z-10 max-h-full w-full object-contain drop-shadow-[0_18px_28px_rgba(0,0,0,0.82)] transition-all duration-500 ease-out group-hover:scale-[1.04] ${
+                              displayBackImg ? 'group-hover:opacity-0' : ''
+                            }`}
+                          />
+                          {displayBackImg && (
+                            <img
+                              src={displayBackImg}
+                              alt={`${product.title} back view`}
+                              width={400}
+                              height={500}
+                              loading="lazy"
+                              decoding="async"
+                              aria-hidden="true"
+                              className="pointer-events-none absolute inset-x-2 top-3 bottom-6 z-10 m-auto max-h-[calc(100%-2.25rem)] w-[calc(100%-1rem)] object-contain drop-shadow-[0_18px_28px_rgba(0,0,0,0.82)] opacity-0 transition-all duration-500 ease-out group-hover:opacity-100 group-hover:scale-[1.04]"
+                            />
+                          )}
+                        </>
                       )}
                     </div>
 
@@ -708,61 +726,80 @@ export function StorePage() {
 
             <div className="grid grid-cols-1 md:grid-cols-2">
               <div className="bg-black border-b md:border-b-0 md:border-r border-[#1E1E24] p-5 flex flex-col justify-between">
-                <div
-                  onClick={() => setImageZoomed((z) => !z)}
-                  className="relative aspect-square w-full overflow-hidden flex items-center justify-center cursor-zoom-in"
-                >
-                  <img
-                    src={resolveStorefrontProductImage(
-                      activeGallery[activeImageIdx] || activeProduct.imageUrl
+                {activeProduct.isMystery ? (
+                  <div className="relative aspect-square w-full bg-black border border-white/15 flex flex-col items-center justify-center p-6 text-center shadow-2xl">
+                    <span
+                      className="text-[96px] sm:text-[130px] font-extrabold drop-shadow-[0_0_35px_rgba(239,68,68,0.5)] select-none"
+                      style={{
+                        color: activeProduct.mysteryConfig?.questionMarkColor || '#ef4444',
+                      }}
+                    >
+                      ?
+                    </span>
+                    <span className="mt-4 text-xs uppercase tracking-[0.32em] text-white font-semibold">
+                      SECRET MYSTERY ARCHIVE PIECE
+                    </span>
+                    <p className="mt-2 text-[11px] text-[#A3A3AF] uppercase tracking-[0.16em] max-w-xs leading-relaxed">
+                      Exact contents are completely unknown before purchase. Final sale.
+                    </p>
+                  </div>
+                ) : (
+                  <div
+                    onClick={() => setImageZoomed((z) => !z)}
+                    className="relative aspect-square w-full overflow-hidden flex items-center justify-center cursor-zoom-in"
+                  >
+                    <img
+                      src={resolveStorefrontProductImage(
+                        activeGallery[activeImageIdx] || activeProduct.imageUrl
+                      )}
+                      alt={activeProduct.title}
+                      onError={(e) => {
+                        const raw = activeGallery[activeImageIdx] || activeProduct.imageUrl;
+                        if (raw && e.currentTarget.src !== raw) {
+                          e.currentTarget.src = raw;
+                        }
+                      }}
+                      className={`h-full w-full object-contain transition-transform duration-300 ${
+                        imageZoomed ? 'scale-150 cursor-zoom-out' : 'scale-100'
+                      }`}
+                    />
+                    {activeGallery.length > 1 && (
+                      <>
+                        <button
+                          type="button"
+                          aria-label="Previous product photo"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setActiveImageIdx((i) => (i - 1 + activeGallery.length) % activeGallery.length);
+                            setImageZoomed(false);
+                          }}
+                          className="absolute left-2 top-1/2 -translate-y-1/2 bg-black/80 border border-[#2C2C34] hover:border-white p-1.5 text-white cursor-pointer"
+                        >
+                          <ChevronLeft className="h-4 w-4" />
+                        </button>
+                        <button
+                          type="button"
+                          aria-label="Next product photo"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setActiveImageIdx((i) => (i + 1) % activeGallery.length);
+                            setImageZoomed(false);
+                          }}
+                          className="absolute right-2 top-1/2 -translate-y-1/2 bg-black/80 border border-[#2C2C34] hover:border-white p-1.5 text-white cursor-pointer"
+                        >
+                          <ChevronRight className="h-4 w-4" />
+                        </button>
+                        <span className="absolute left-2 top-2 bg-black/80 border border-[#26262C] px-2 py-0.5 text-[9px] uppercase tracking-[0.16em] text-[#D4D4DC] tabular-nums">
+                          {activeImageIdx + 1} / {activeGallery.length}
+                        </span>
+                      </>
                     )}
-                    alt={activeProduct.title}
-                    onError={(e) => {
-                      const raw = activeGallery[activeImageIdx] || activeProduct.imageUrl;
-                      if (raw && e.currentTarget.src !== raw) {
-                        e.currentTarget.src = raw;
-                      }
-                    }}
-                    className={`h-full w-full object-contain transition-transform duration-300 ${
-                      imageZoomed ? 'scale-150 cursor-zoom-out' : 'scale-100'
-                    }`}
-                  />
-                  {activeGallery.length > 1 && (
-                    <>
-                      <button
-                        type="button"
-                        aria-label="Previous product photo"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          setActiveImageIdx((i) => (i - 1 + activeGallery.length) % activeGallery.length);
-                          setImageZoomed(false);
-                        }}
-                        className="absolute left-2 top-1/2 -translate-y-1/2 bg-black/80 border border-[#2C2C34] hover:border-white p-1.5 text-white cursor-pointer"
-                      >
-                        <ChevronLeft className="h-4 w-4" />
-                      </button>
-                      <button
-                        type="button"
-                        aria-label="Next product photo"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          setActiveImageIdx((i) => (i + 1) % activeGallery.length);
-                          setImageZoomed(false);
-                        }}
-                        className="absolute right-2 top-1/2 -translate-y-1/2 bg-black/80 border border-[#2C2C34] hover:border-white p-1.5 text-white cursor-pointer"
-                      >
-                        <ChevronRight className="h-4 w-4" />
-                      </button>
-                      <span className="absolute left-2 top-2 bg-black/80 border border-[#26262C] px-2 py-0.5 text-[9px] uppercase tracking-[0.16em] text-[#D4D4DC] tabular-nums">
-                        {activeImageIdx + 1} / {activeGallery.length}
-                      </span>
-                    </>
-                  )}
-                  <span className="absolute right-2 bottom-2 inline-flex items-center gap-1 bg-black/80 border border-[#26262C] px-2 py-1 text-[9px] uppercase tracking-[0.16em] text-[#888892]">
-                    <ZoomIn className="h-3 w-3" />
-                    <span>{imageZoomed ? 'RESET' : 'ZOOM'}</span>
-                  </span>
-                </div>
+                    <span className="absolute right-2 bottom-2 inline-flex items-center gap-1 bg-black/80 border border-[#26262C] px-2 py-1 text-[9px] uppercase tracking-[0.16em] text-[#888892]">
+                      <ZoomIn className="h-3 w-3" />
+                      <span>{imageZoomed ? 'RESET' : 'ZOOM'}</span>
+                    </span>
+                  </div>
+                )}
 
                 {activeGallery.length > 1 && (
                   <div className="mt-4 flex gap-2 overflow-x-auto pb-1">

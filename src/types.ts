@@ -21,6 +21,12 @@ export interface ClubProduct {
   stock: number; // 0 = Sold out
   featured: boolean;
   active?: boolean;
+  isMystery?: boolean;
+  mysteryConfig?: {
+    questionMarkColor?: string;
+    questionMarkSize?: string;
+    mysteryBgColor?: string;
+  };
   createdAt: string;
 }
 
