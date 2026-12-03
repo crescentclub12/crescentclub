@@ -563,6 +563,8 @@ async function ensureD1Tables(db: D1Database): Promise<void> {
       featured INTEGER NOT NULL DEFAULT 0,
       active INTEGER NOT NULL DEFAULT 1,
       created_at TEXT NOT NULL,
+      is_mystery INTEGER NOT NULL DEFAULT 0,
+mystery_config_json TEXT NOT NULL DEFAULT '{}',
       updated_at TEXT NOT NULL
     )`,
 
@@ -738,12 +740,27 @@ async function ensureD1Tables(db: D1Database): Promise<void> {
   const prodColsRes = await db
     .prepare('PRAGMA table_info(products)')
     .all<{ name: string }>();
-  if (prodColsRes.success) {
-    const prodColNames = new Set((prodColsRes.results || []).map((c) => c.name));
-    if (!prodColNames.has('active')) {
-      await db.prepare('ALTER TABLE products ADD COLUMN active INTEGER NOT NULL DEFAULT 1').run();
-    }
+ if (prodColsRes.success) {
+  const prodColNames = new Set((prodColsRes.results || []).map((c) => c.name));
+
+  if (!prodColNames.has('active')) {
+    await db.prepare(
+      'ALTER TABLE products ADD COLUMN active INTEGER NOT NULL DEFAULT 1'
+    ).run();
   }
+
+  if (!prodColNames.has('is_mystery')) {
+    await db.prepare(
+      'ALTER TABLE products ADD COLUMN is_mystery INTEGER NOT NULL DEFAULT 0'
+    ).run();
+  }
+
+  if (!prodColNames.has('mystery_config_json')) {
+    await db.prepare(
+      `ALTER TABLE products ADD COLUMN mystery_config_json TEXT NOT NULL DEFAULT '{}'`
+    ).run();
+  }
+}
 
   // Check existing orders columns before applying upgrades.
   const colsRes = await db
