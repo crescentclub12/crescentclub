@@ -6,16 +6,12 @@
 import {
   sendWebPushNotification,
   type WebPushPayload,
-} from "../../server/webPush.ts";
+} from '../../server/webPush.ts';
 
 export interface D1PreparedStatement {
   bind(...values: unknown[]): D1PreparedStatement;
   first<T = Record<string, unknown>>(colName?: string): Promise<T | null>;
-  all<T = Record<string, unknown>>(): Promise<{
-    results?: T[];
-    success: boolean;
-    error?: string;
-  }>;
+  all<T = Record<string, unknown>>(): Promise<{ results?: T[]; success: boolean; error?: string }>;
   run<T = Record<string, unknown>>(): Promise<{
     success: boolean;
     error?: string;
@@ -26,7 +22,7 @@ export interface D1PreparedStatement {
 export interface D1Database {
   prepare(query: string): D1PreparedStatement;
   batch<T = Record<string, unknown>>(
-    statements: D1PreparedStatement[],
+    statements: D1PreparedStatement[]
   ): Promise<Array<{ results?: T[]; success: boolean }>>;
   exec(query: string): Promise<{ count: number; duration: number }>;
 }
@@ -54,17 +50,11 @@ export interface R2Bucket {
         contentDisposition?: string;
       };
       customMetadata?: Record<string, string>;
-    },
+    }
   ): Promise<unknown>;
   get(key: string): Promise<R2ObjectBody | null>;
   delete(key: string | string[]): Promise<void>;
-  head(
-    key: string,
-  ): Promise<{
-    size: number;
-    etag: string;
-    httpMetadata?: { contentType?: string };
-  } | null>;
+  head(key: string): Promise<{ size: number; etag: string; httpMetadata?: { contentType?: string } } | null>;
 }
 
 export interface Env {
@@ -106,18 +96,18 @@ export interface Env {
   ALLOWED_ORIGINS?: string;
 }
 
-type EdgeRole = "admin" | "owner" | "early_access";
+type EdgeRole = 'admin' | 'owner' | 'early_access';
 
-const ADMIN_COOKIE = "crescent_admin_token";
-const OWNER_COOKIE = "crescent_owner_token";
-const ACCESS_COOKIE = "crescent_access_token";
+const ADMIN_COOKIE = 'crescent_admin_token';
+const OWNER_COOKIE = 'crescent_owner_token';
+const ACCESS_COOKIE = 'crescent_access_token';
 const DEFAULT_NARDO_PAYMENT_LINK_API =
-  "https://mczqwqsvumfsneoknlep.supabase.co/functions/v1/create-payment-link-api";
+  'https://mczqwqsvumfsneoknlep.supabase.co/functions/v1/create-payment-link-api';
 
 const initializedDbs = new WeakSet<D1Database>();
 
 function getEdgeSecret(env: Env): string | null {
-  const configured = (env.SESSION_SECRET || "").trim();
+  const configured = (env.SESSION_SECRET || '').trim();
   return configured.length >= 32 ? configured : null;
 }
 
@@ -129,27 +119,24 @@ function getEnvNardoKey(env: Env): string {
     env.NARDOPAY_MERCHANT_KEY ||
     env.NARDO_PAY_SECRET_KEY ||
     env.NARDOPAY_SECRET_KEY ||
-    ""
+    ''
   ).trim();
 }
 
 function getEnvNardoWebhookSecret(env: Env): string {
   return (
-    (
-      env.NARDO_PAY_WEBHOOK_SECRET ||
-      env.NARDOPAY_WEBHOOK_SECRET ||
-      ""
-    ).trim() || getEnvNardoKey(env)
+    (env.NARDO_PAY_WEBHOOK_SECRET || env.NARDOPAY_WEBHOOK_SECRET || '').trim() ||
+    getEnvNardoKey(env)
   );
 }
 
 function getEnvNardoCheckoutUrl(env: Env): string {
-  return (env.NARDO_PAY_CHECKOUT_URL || env.NARDOPAY_CHECKOUT_URL || "").trim();
+  return (env.NARDO_PAY_CHECKOUT_URL || env.NARDOPAY_CHECKOUT_URL || '').trim();
 }
 
 function getEnvNardoApiEndpoint(env: Env): string {
   return (
-    (env.NARDO_PAY_API_ENDPOINT || env.NARDOPAY_API_ENDPOINT || "").trim() ||
+    (env.NARDO_PAY_API_ENDPOINT || env.NARDOPAY_API_ENDPOINT || '').trim() ||
     DEFAULT_NARDO_PAYMENT_LINK_API
   );
 }
@@ -165,7 +152,7 @@ function timingSafeEqualStr(a: string, b: string): boolean {
 
 function isValidEmail(email: unknown): email is string {
   return (
-    typeof email === "string" &&
+    typeof email === 'string' &&
     email.trim().length >= 5 &&
     email.trim().length <= 160 &&
     /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())
@@ -173,31 +160,31 @@ function isValidEmail(email: unknown): email is string {
 }
 
 function maskSecret(val: string): string {
-  if (!val) return "";
-  if (val.length <= 8) return "••••••••";
+  if (!val) return '';
+  if (val.length <= 8) return '••••••••';
   return `${val.slice(0, 5)}••••${val.slice(-4)}`;
 }
 
 async function signHmac(data: string, secret: string): Promise<string> {
   const enc = new TextEncoder();
   const key = await crypto.subtle.importKey(
-    "raw",
+    'raw',
     enc.encode(secret),
-    { name: "HMAC", hash: "SHA-256" },
+    { name: 'HMAC', hash: 'SHA-256' },
     false,
-    ["sign"],
+    ['sign']
   );
-  const sig = await crypto.subtle.sign("HMAC", key, enc.encode(data));
+  const sig = await crypto.subtle.sign('HMAC', key, enc.encode(data));
   return Array.from(new Uint8Array(sig))
-    .map((b) => b.toString(16).padStart(2, "0"))
-    .join("");
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
 }
 
 async function signToken(
   role: EdgeRole,
   email: string,
   secret: string,
-  ttlMs = 1000 * 60 * 60 * 24,
+  ttlMs = 1000 * 60 * 60 * 24
 ): Promise<string> {
   const now = Date.now();
   const payload = JSON.stringify({ role, email, iat: now, exp: now + ttlMs });
@@ -209,11 +196,11 @@ async function signToken(
 async function verifyToken(
   token: string,
   allowedRoles: EdgeRole[],
-  secret: string | null,
+  secret: string | null
 ): Promise<{ role: EdgeRole; email: string; iat: number; exp: number } | null> {
   if (!secret || !token) return null;
   try {
-    const [b64Payload, sig] = token.split(".");
+    const [b64Payload, sig] = token.split('.');
     if (!b64Payload || !sig) return null;
     const expectedSig = await signHmac(b64Payload, secret);
     if (!timingSafeEqualStr(sig, expectedSig)) return null;
@@ -227,14 +214,14 @@ async function verifyToken(
       !payload ||
       !payload.role ||
       !allowedRoles.includes(payload.role) ||
-      typeof payload.exp !== "number" ||
+      typeof payload.exp !== 'number' ||
       Date.now() > payload.exp
     ) {
       return null;
     }
     return {
       role: payload.role,
-      email: payload.email || "",
+      email: payload.email || '',
       iat: payload.iat || 0,
       exp: payload.exp,
     };
@@ -245,9 +232,9 @@ async function verifyToken(
 
 function getCookie(header: string | null, name: string): string | null {
   if (!header) return null;
-  const pairs = header.split(";");
+  const pairs = header.split(';');
   for (const pair of pairs) {
-    const idx = pair.indexOf("=");
+    const idx = pair.indexOf('=');
     if (idx === -1) continue;
     const k = pair.slice(0, idx).trim();
     if (k === name) {
@@ -262,63 +249,48 @@ function getCookie(header: string | null, name: string): string | null {
   return null;
 }
 
-function getRequestedRoleHeader(request: Request): "admin" | "owner" | null {
-  const raw = (request.headers.get("X-Crescent-Role") || "")
-    .trim()
-    .toLowerCase();
-  if (raw === "admin" || raw === "owner") return raw;
+function getRequestedRoleHeader(request: Request): 'admin' | 'owner' | null {
+  const raw = (request.headers.get('X-Crescent-Role') || '').trim().toLowerCase();
+  if (raw === 'admin' || raw === 'owner') return raw;
   return null;
 }
 
 async function extractAuth(
   request: Request,
   allowedRoles: EdgeRole[],
-  secret: string | null,
+  secret: string | null
 ): Promise<{ role: EdgeRole; email: string } | null> {
   if (!secret) return null;
   const requestedRole = getRequestedRoleHeader(request);
-  const authHeader = request.headers.get("Authorization") || "";
-  if (authHeader.startsWith("Bearer ")) {
-    const verified = await verifyToken(
-      authHeader.slice(7).trim(),
-      allowedRoles,
-      secret,
-    );
+  const authHeader = request.headers.get('Authorization') || '';
+  if (authHeader.startsWith('Bearer ')) {
+    const verified = await verifyToken(authHeader.slice(7).trim(), allowedRoles, secret);
     if (verified) {
-      if (
-        requestedRole &&
-        (verified.role === "admin" || verified.role === "owner") &&
-        verified.role !== requestedRole
-      ) {
+      if (requestedRole && (verified.role === 'admin' || verified.role === 'owner') && verified.role !== requestedRole) {
         return null;
       }
       return verified;
     }
   }
-  const cookieHeader = request.headers.get("Cookie");
+  const cookieHeader = request.headers.get('Cookie');
   const order: Array<{ role: EdgeRole; name: string }> = [
-    { role: "owner", name: OWNER_COOKIE },
-    { role: "admin", name: ADMIN_COOKIE },
-    { role: "early_access", name: ACCESS_COOKIE },
+    { role: 'owner', name: OWNER_COOKIE },
+    { role: 'admin', name: ADMIN_COOKIE },
+    { role: 'early_access', name: ACCESS_COOKIE },
   ];
   if (requestedRole) {
     if (allowedRoles.includes(requestedRole)) {
-      const targetCookie =
-        requestedRole === "owner" ? OWNER_COOKIE : ADMIN_COOKIE;
+      const targetCookie = requestedRole === 'owner' ? OWNER_COOKIE : ADMIN_COOKIE;
       const token = getCookie(cookieHeader, targetCookie);
       if (token) {
         const verified = await verifyToken(token, [requestedRole], secret);
         if (verified) return verified;
       }
     }
-    if (allowedRoles.includes("early_access")) {
+    if (allowedRoles.includes('early_access')) {
       const accessToken = getCookie(cookieHeader, ACCESS_COOKIE);
       if (accessToken) {
-        const verified = await verifyToken(
-          accessToken,
-          ["early_access"],
-          secret,
-        );
+        const verified = await verifyToken(accessToken, ['early_access'], secret);
         if (verified) return verified;
       }
     }
@@ -337,37 +309,26 @@ async function extractAuth(
 
 async function authenticateRole(
   request: Request,
-  allowedRoles: Array<"admin" | "owner">,
-  secret: string | null,
-): Promise<
-  { auth: { role: "admin" | "owner"; email: string } } | { error: Response }
-> {
+  allowedRoles: Array<'admin' | 'owner'>,
+  secret: string | null
+): Promise<{ auth: { role: 'admin' | 'owner'; email: string } } | { error: Response }> {
   if (!secret) {
     return {
-      error: jsonResponse(request, { error: "Authentication required." }, 401),
+      error: jsonResponse(request, { error: 'Authentication required.' }, 401),
     };
   }
   const requestedRole = getRequestedRoleHeader(request);
-  const authHeader = request.headers.get("Authorization") || "";
-  if (authHeader.startsWith("Bearer ")) {
-    const verified = await verifyToken(
-      authHeader.slice(7).trim(),
-      ["admin", "owner"],
-      secret,
-    );
+  const authHeader = request.headers.get('Authorization') || '';
+  if (authHeader.startsWith('Bearer ')) {
+    const verified = await verifyToken(authHeader.slice(7).trim(), ['admin', 'owner'], secret);
     if (verified) {
-      const role = verified.role as "admin" | "owner";
-      if (
-        !allowedRoles.includes(role) ||
-        (requestedRole && requestedRole !== role)
-      ) {
+      const role = verified.role as 'admin' | 'owner';
+      if (!allowedRoles.includes(role) || (requestedRole && requestedRole !== role)) {
         return {
           error: jsonResponse(
             request,
-            {
-              error: `Access denied. ${allowedRoles.join(" or ")} role required.`,
-            },
-            403,
+            { error: `Access denied. ${allowedRoles.join(' or ')} role required.` },
+            403
           ),
         };
       }
@@ -375,12 +336,9 @@ async function authenticateRole(
     }
   }
 
-  const cookieHeader = request.headers.get("Cookie");
+  const cookieHeader = request.headers.get('Cookie');
   if (requestedRole) {
-    const reqCookie = getCookie(
-      cookieHeader,
-      requestedRole === "owner" ? OWNER_COOKIE : ADMIN_COOKIE,
-    );
+    const reqCookie = getCookie(cookieHeader, requestedRole === 'owner' ? OWNER_COOKIE : ADMIN_COOKIE);
     if (reqCookie) {
       const verified = await verifyToken(reqCookie, [requestedRole], secret);
       if (verified) {
@@ -388,10 +346,8 @@ async function authenticateRole(
           return {
             error: jsonResponse(
               request,
-              {
-                error: `Access denied. ${allowedRoles.join(" or ")} role required.`,
-              },
-              403,
+              { error: `Access denied. ${allowedRoles.join(' or ')} role required.` },
+              403
             ),
           };
         }
@@ -400,10 +356,7 @@ async function authenticateRole(
     }
   } else {
     for (const role of allowedRoles) {
-      const cookieVal = getCookie(
-        cookieHeader,
-        role === "owner" ? OWNER_COOKIE : ADMIN_COOKIE,
-      );
+      const cookieVal = getCookie(cookieHeader, role === 'owner' ? OWNER_COOKIE : ADMIN_COOKIE);
       if (cookieVal) {
         const verified = await verifyToken(cookieVal, [role], secret);
         if (verified) {
@@ -411,23 +364,18 @@ async function authenticateRole(
         }
       }
     }
-    const allStaff: Array<"admin" | "owner"> = ["owner", "admin"];
+    const allStaff: Array<'admin' | 'owner'> = ['owner', 'admin'];
     for (const otherRole of allStaff) {
       if (allowedRoles.includes(otherRole)) continue;
-      const cookieVal = getCookie(
-        cookieHeader,
-        otherRole === "owner" ? OWNER_COOKIE : ADMIN_COOKIE,
-      );
+      const cookieVal = getCookie(cookieHeader, otherRole === 'owner' ? OWNER_COOKIE : ADMIN_COOKIE);
       if (cookieVal) {
         const verified = await verifyToken(cookieVal, [otherRole], secret);
         if (verified) {
           return {
             error: jsonResponse(
               request,
-              {
-                error: `Access denied. ${allowedRoles.join(" or ")} role required.`,
-              },
-              403,
+              { error: `Access denied. ${allowedRoles.join(' or ')} role required.` },
+              403
             ),
           };
         }
@@ -436,34 +384,22 @@ async function authenticateRole(
   }
 
   return {
-    error: jsonResponse(request, { error: "Authentication required." }, 401),
+    error: jsonResponse(request, { error: 'Authentication required.' }, 401),
   };
 }
 
-const OWNER_SETTING_KEYS = [
-  "storeOpen",
-  "closedMessage",
-  "ownerEmail",
-  "supportEmail",
-] as const;
+const OWNER_SETTING_KEYS = ['storeOpen', 'closedMessage', 'ownerEmail', 'supportEmail'] as const;
 
-function extractOwnerSettingsSlice(
-  settings: Record<string, unknown> | null | undefined,
-) {
+function extractOwnerSettingsSlice(settings: Record<string, unknown> | null | undefined) {
   return {
     storeOpen: settings ? settings.storeOpen !== false : true,
-    closedMessage:
-      typeof settings?.closedMessage === "string" ? settings.closedMessage : "",
-    ownerEmail:
-      typeof settings?.ownerEmail === "string" ? settings.ownerEmail : "",
-    supportEmail:
-      typeof settings?.supportEmail === "string" ? settings.supportEmail : "",
+    closedMessage: typeof settings?.closedMessage === 'string' ? settings.closedMessage : '',
+    ownerEmail: typeof settings?.ownerEmail === 'string' ? settings.ownerEmail : '',
+    supportEmail: typeof settings?.supportEmail === 'string' ? settings.supportEmail : '',
   };
 }
 
-function stripOwnerSettingsKeys(
-  settings: Record<string, unknown>,
-): Record<string, unknown> {
+function stripOwnerSettingsKeys(settings: Record<string, unknown>): Record<string, unknown> {
   const copy: Record<string, unknown> = { ...settings };
   for (const k of OWNER_SETTING_KEYS) {
     delete copy[k];
@@ -473,12 +409,9 @@ function stripOwnerSettingsKeys(
 
 function mergeAdminSettingsPreservingOwner(
   existingSettings: Record<string, unknown> | null | undefined,
-  incomingAdminSettings: Record<string, unknown>,
+  incomingAdminSettings: Record<string, unknown>
 ): Record<string, unknown> {
-  const prev =
-    existingSettings && typeof existingSettings === "object"
-      ? existingSettings
-      : {};
+  const prev = existingSettings && typeof existingSettings === 'object' ? existingSettings : {};
   const sanitized = stripOwnerSettingsKeys(incomingAdminSettings);
   const merged: Record<string, unknown> = {
     ...prev,
@@ -496,8 +429,8 @@ const allowedOriginsByRequest = new WeakMap<Request, Set<string>>();
 
 function parseAllowedOrigins(env: Env): Set<string> {
   const allowed = new Set<string>();
-  const raw = [env.SITE_URL || "", env.ALLOWED_ORIGINS || ""].join(",");
-  for (const part of raw.split(",")) {
+  const raw = [env.SITE_URL || '', env.ALLOWED_ORIGINS || ''].join(',');
+  for (const part of raw.split(',')) {
     const trimmed = part.trim();
     if (!trimmed) continue;
     try {
@@ -510,32 +443,32 @@ function parseAllowedOrigins(env: Env): Set<string> {
 }
 
 function buildSameOriginCorsHeaders(request: Request): Record<string, string> {
-  const origin = request.headers.get("Origin");
+  const origin = request.headers.get('Origin');
   const url = new URL(request.url);
   const allowedOrigins = allowedOriginsByRequest.get(request);
 
   if (origin && (origin === url.origin || allowedOrigins?.has(origin))) {
     return {
-      "Access-Control-Allow-Origin": origin,
-      "Access-Control-Allow-Credentials": "true",
-      Vary: "Origin",
+      'Access-Control-Allow-Origin': origin,
+      'Access-Control-Allow-Credentials': 'true',
+      Vary: 'Origin',
     };
   }
 
-  return { Vary: "Origin" };
+  return { Vary: 'Origin' };
 }
 
 function jsonResponse(
   request: Request,
   data: unknown,
   status = 200,
-  extraHeaders: Record<string, string> = {},
+  extraHeaders: Record<string, string> = {}
 ): Response {
   return new Response(JSON.stringify(data), {
     status,
     headers: {
-      "Content-Type": "application/json",
-      "Cache-Control": "no-store, no-cache, must-revalidate",
+      'Content-Type': 'application/json',
+      'Cache-Control': 'no-store, no-cache, must-revalidate',
       ...buildSameOriginCorsHeaders(request),
       ...extraHeaders,
     },
@@ -544,21 +477,12 @@ function jsonResponse(
 
 function isHttpsEdgeRequest(request: Request): boolean {
   const url = new URL(request.url);
-  const proto = (request.headers.get("x-forwarded-proto") || "").toLowerCase();
-  const origin = (request.headers.get("origin") || "").toLowerCase();
-  return (
-    url.protocol === "https:" ||
-    proto === "https" ||
-    origin.startsWith("https://")
-  );
+  const proto = (request.headers.get('x-forwarded-proto') || '').toLowerCase();
+  const origin = (request.headers.get('origin') || '').toLowerCase();
+  return url.protocol === 'https:' || proto === 'https' || origin.startsWith('https://');
 }
 
-function createCookieHeader(
-  request: Request,
-  name: string,
-  value: string,
-  maxAgeDays = 1,
-): string {
+function createCookieHeader(request: Request, name: string, value: string, maxAgeDays = 1): string {
   const maxAge = maxAgeDays * 24 * 60 * 60;
   const isHttps = isHttpsEdgeRequest(request);
   if (isHttps) {
@@ -577,41 +501,30 @@ function clearCookieHeader(request: Request, name: string): string {
 
 function verifyMutationHeader(request: Request, path: string): Response | null {
   const method = request.method.toUpperCase();
-  if (method === "GET" || method === "HEAD" || method === "OPTIONS")
-    return null;
-  if (path === "/api/club/nardo/webhook") return null;
-  const hasBearer = Boolean(
-    (request.headers.get("Authorization") || "").startsWith("Bearer "),
-  );
-  const hasCustom =
-    request.headers.get("X-Requested-With") === "crescent-client";
-  const hasCron = Boolean(request.headers.get("X-Cron-Secret"));
+  if (method === 'GET' || method === 'HEAD' || method === 'OPTIONS') return null;
+  if (path === '/api/club/nardo/webhook') return null;
+  const hasBearer = Boolean((request.headers.get('Authorization') || '').startsWith('Bearer '));
+  const hasCustom = request.headers.get('X-Requested-With') === 'crescent-client';
+  const hasCron = Boolean(request.headers.get('X-Cron-Secret'));
   if (!hasBearer && !hasCustom && !hasCron) {
-    return jsonResponse(
-      request,
-      { error: "Missing required request verification header." },
-      403,
-    );
+    return jsonResponse(request, { error: 'Missing required request verification header.' }, 403);
   }
   return null;
 }
 
 function forceCheckoutOnlyUrl(rawUrl: string): string {
   const parsed = new URL(rawUrl);
-  if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
-    throw new Error("Invalid NardoPay URL protocol.");
+  if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+    throw new Error('Invalid NardoPay URL protocol.');
   }
-  if (
-    parsed.hostname.toLowerCase().includes("nardopay.com") &&
-    !parsed.searchParams.has("pay")
-  ) {
-    parsed.searchParams.set("pay", "1");
+  if (parsed.hostname.toLowerCase().includes('nardopay.com') && !parsed.searchParams.has('pay')) {
+    parsed.searchParams.set('pay', '1');
   }
   return parsed.toString();
 }
 
 function safeJsonParse<T>(raw: unknown, fallback: T): T {
-  if (typeof raw !== "string" || !raw) return fallback;
+  if (typeof raw !== 'string' || !raw) return fallback;
   try {
     return JSON.parse(raw) as T;
   } catch {
@@ -818,88 +731,66 @@ mystery_config_json TEXT NOT NULL DEFAULT '{}',
 
     if (!result.success) {
       throw new Error(
-        `D1 table creation failed: ${result.error || "Unknown database error"}`,
+        `D1 table creation failed: ${result.error || 'Unknown database error'}`
       );
     }
   }
 
   // Inspect products table before applying additive columns
   const prodColsRes = await db
-    .prepare("PRAGMA table_info(products)")
+    .prepare('PRAGMA table_info(products)')
     .all<{ name: string }>();
 
   if (!prodColsRes.success) {
     throw new Error(
-      `Could not inspect products table: ${prodColsRes.error || "Unknown database error"}`,
+      `Could not inspect products table: ${prodColsRes.error || 'Unknown database error'}`
     );
   }
 
-  const prodColNames = new Set((prodColsRes.results || []).map((c) => c.name));
+  const prodColNames = new Set(
+    (prodColsRes.results || []).map((c) => c.name)
+  );
 
-  if (!prodColNames.has("active")) {
-    await db
-      .prepare(
-        "ALTER TABLE products ADD COLUMN active INTEGER NOT NULL DEFAULT 1",
-      )
-      .run();
+  if (!prodColNames.has('active')) {
+    await db.prepare(
+      'ALTER TABLE products ADD COLUMN active INTEGER NOT NULL DEFAULT 1'
+    ).run();
   }
 
-  if (!prodColNames.has("is_mystery")) {
-    await db
-      .prepare(
-        "ALTER TABLE products ADD COLUMN is_mystery INTEGER NOT NULL DEFAULT 0",
-      )
-      .run();
+  if (!prodColNames.has('is_mystery')) {
+    await db.prepare(
+      'ALTER TABLE products ADD COLUMN is_mystery INTEGER NOT NULL DEFAULT 0'
+    ).run();
   }
 
-  if (!prodColNames.has("mystery_config_json")) {
-    await db
-      .prepare(
-        `ALTER TABLE products ADD COLUMN mystery_config_json TEXT NOT NULL DEFAULT '{}'`,
-      )
-      .run();
+  if (!prodColNames.has('mystery_config_json')) {
+    await db.prepare(
+      `ALTER TABLE products ADD COLUMN mystery_config_json TEXT NOT NULL DEFAULT '{}'`
+    ).run();
   }
 
   // Check existing orders columns before applying upgrades.
   const colsRes = await db
-    .prepare("PRAGMA table_info(orders)")
+    .prepare('PRAGMA table_info(orders)')
     .all<{ name: string }>();
 
   if (!colsRes.success) {
     throw new Error(
-      `Could not inspect orders table: ${colsRes.error || "Unknown database error"}`,
+      `Could not inspect orders table: ${colsRes.error || 'Unknown database error'}`
     );
   }
 
   const colNames = new Set(
-    (colsRes.results || []).map((column) => column.name),
+    (colsRes.results || []).map((column) => column.name)
   );
 
   const additiveOrderCols: Array<{ name: string; sql: string }> = [
-    {
-      name: "inventory_deducted",
-      sql: "ALTER TABLE orders ADD COLUMN inventory_deducted INTEGER NOT NULL DEFAULT 0",
-    },
-    {
-      name: "updated_at",
-      sql: "ALTER TABLE orders ADD COLUMN updated_at TEXT",
-    },
-    {
-      name: "cancelled_at",
-      sql: "ALTER TABLE orders ADD COLUMN cancelled_at TEXT",
-    },
-    {
-      name: "cancelled_by",
-      sql: "ALTER TABLE orders ADD COLUMN cancelled_by TEXT",
-    },
-    {
-      name: "cancellation_reason",
-      sql: "ALTER TABLE orders ADD COLUMN cancellation_reason TEXT",
-    },
-    {
-      name: "inventory_restored",
-      sql: "ALTER TABLE orders ADD COLUMN inventory_restored INTEGER NOT NULL DEFAULT 0",
-    },
+    { name: 'inventory_deducted', sql: 'ALTER TABLE orders ADD COLUMN inventory_deducted INTEGER NOT NULL DEFAULT 0' },
+    { name: 'updated_at', sql: 'ALTER TABLE orders ADD COLUMN updated_at TEXT' },
+    { name: 'cancelled_at', sql: 'ALTER TABLE orders ADD COLUMN cancelled_at TEXT' },
+    { name: 'cancelled_by', sql: 'ALTER TABLE orders ADD COLUMN cancelled_by TEXT' },
+    { name: 'cancellation_reason', sql: 'ALTER TABLE orders ADD COLUMN cancellation_reason TEXT' },
+    { name: 'inventory_restored', sql: 'ALTER TABLE orders ADD COLUMN inventory_restored INTEGER NOT NULL DEFAULT 0' },
   ];
 
   for (const col of additiveOrderCols) {
@@ -907,60 +798,48 @@ mystery_config_json TEXT NOT NULL DEFAULT '{}',
       const result = await db.prepare(col.sql).run();
       if (!result.success) {
         throw new Error(
-          `Could not add ${col.name}: ${result.error || "Unknown database error"}`,
+          `Could not add ${col.name}: ${result.error || 'Unknown database error'}`
         );
       }
     }
   }
 
   const testOrdColsRes = await db
-    .prepare("PRAGMA table_info(test_orders)")
+    .prepare('PRAGMA table_info(test_orders)')
     .all<{ name: string }>();
   if (testOrdColsRes.success) {
-    const testOrdColNames = new Set(
-      (testOrdColsRes.results || []).map((c) => c.name),
-    );
-    if (!testOrdColNames.has("payload_json")) {
-      await db
-        .prepare("ALTER TABLE test_orders ADD COLUMN payload_json TEXT")
-        .run();
+    const testOrdColNames = new Set((testOrdColsRes.results || []).map((c) => c.name));
+    if (!testOrdColNames.has('payload_json')) {
+      await db.prepare('ALTER TABLE test_orders ADD COLUMN payload_json TEXT').run();
     }
   }
 
   initializedDbs.add(db);
 }
 
-async function getD1Setting<T>(
-  db: D1Database,
-  key: string,
-  fallback: T,
-): Promise<T> {
+async function getD1Setting<T>(db: D1Database, key: string, fallback: T): Promise<T> {
   const row = await db
-    .prepare("SELECT value_json FROM club_settings WHERE key = ?")
+    .prepare('SELECT value_json FROM club_settings WHERE key = ?')
     .bind(key)
     .first<{ value_json: string }>();
   if (!row?.value_json) return fallback;
   return safeJsonParse<T>(row.value_json, fallback);
 }
 
-async function setD1Setting(
-  db: D1Database,
-  key: string,
-  value: unknown,
-): Promise<void> {
+async function setD1Setting(db: D1Database, key: string, value: unknown): Promise<void> {
   const now = new Date().toISOString();
   await db
     .prepare(
       `INSERT INTO club_settings (key, value_json, updated_at)
        VALUES (?, ?, ?)
-       ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json, updated_at = excluded.updated_at`,
+       ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json, updated_at = excluded.updated_at`
     )
     .bind(key, JSON.stringify(value), now)
     .run();
 }
 
 async function markD1CatalogInitialized(db: D1Database): Promise<void> {
-  await setD1Setting(db, "catalog_meta", {
+  await setD1Setting(db, 'catalog_meta', {
     initialized: true,
     updatedAt: new Date().toISOString(),
   });
@@ -968,14 +847,14 @@ async function markD1CatalogInitialized(db: D1Database): Promise<void> {
 
 function d1RowToProduct(row: Record<string, unknown>) {
   const gallery = safeJsonParse<string[]>(row.gallery_json, []);
-  const sizes = safeJsonParse<string[]>(row.sizes_json, ["S", "M", "L", "XL"]);
-  const imageUrl = String(row.image_url || "") || gallery[0] || "";
+  const sizes = safeJsonParse<string[]>(row.sizes_json, ['S', 'M', 'L', 'XL']);
+  const imageUrl = String(row.image_url || '') || gallery[0] || '';
 
   return {
-    id: String(row.id || ""),
-    title: String(row.title || ""),
-    category: String(row.category || "SHELLS"),
-    description: String(row.description || ""),
+    id: String(row.id || ''),
+    title: String(row.title || ''),
+    category: String(row.category || 'SHELLS'),
+    description: String(row.description || ''),
     imageUrl,
     backImageUrl: row.back_image_url ? String(row.back_image_url) : undefined,
     gallery: gallery.length > 0 ? gallery : imageUrl ? [imageUrl] : [],
@@ -988,14 +867,11 @@ function d1RowToProduct(row: Record<string, unknown>) {
     featured: Boolean(row.featured),
     isMystery: Number(row.is_mystery) === 1,
     mysteryConfig: safeJsonParse<Record<string, unknown>>(
-      row.mystery_config_json,
-      {},
-    ),
-    active:
-      row.active === undefined || row.active === null
-        ? true
-        : Boolean(row.active),
-    createdAt: String(row.created_at || ""),
+  row.mystery_config_json,
+  {}
+),
+    active: row.active === undefined || row.active === null ? true : Boolean(row.active),
+    createdAt: String(row.created_at || ''),
   };
 }
 
@@ -1004,59 +880,43 @@ function d1RowToOrder(r: Record<string, unknown>) {
     id: String(r.id),
     orderNumber: String(r.order_number),
     customerName: String(r.customer_name),
-    customerEmail: r.customer_email ? String(r.customer_email) : "",
+    customerEmail: r.customer_email ? String(r.customer_email) : '',
     phone: String(r.phone),
     country: String(r.country),
     countryCode: String(r.country_code),
     dialCode: String(r.dial_code),
     city: String(r.city),
-    stateRegion: r.state_region ? String(r.state_region) : "",
-    postalCode: r.postal_code ? String(r.postal_code) : "",
+    stateRegion: r.state_region ? String(r.state_region) : '',
+    postalCode: r.postal_code ? String(r.postal_code) : '',
     address: String(r.address),
     items: safeJsonParse<Array<Record<string, unknown>>>(r.items_json, []),
     subtotal: Number(r.subtotal) || 0,
     shippingFee: Number(r.shipping_fee) || 0,
     discountAmount: Number(r.discount_amount) || 0,
     total: Number(r.total) || 0,
-    currency: String(r.currency || "MAD"),
+    currency: String(r.currency || 'MAD'),
     paymentMethod: String(r.payment_method),
     paymentStatus: String(r.payment_status),
-    paymentVerifiedAt: r.payment_verified_at
-      ? String(r.payment_verified_at)
-      : undefined,
-    paymentReference: r.payment_reference
-      ? String(r.payment_reference)
-      : undefined,
-    customerReceiptStatus: String(r.customer_receipt_status || "not_sent"),
-    customerReceiptError: r.customer_receipt_error
-      ? String(r.customer_receipt_error)
-      : undefined,
-    ownerReceiptStatus: String(r.owner_receipt_status || "not_sent"),
-    ownerReceiptError: r.owner_receipt_error
-      ? String(r.owner_receipt_error)
-      : undefined,
-    status: String(r.status || "pending"),
+    paymentVerifiedAt: r.payment_verified_at ? String(r.payment_verified_at) : undefined,
+    paymentReference: r.payment_reference ? String(r.payment_reference) : undefined,
+    customerReceiptStatus: String(r.customer_receipt_status || 'not_sent'),
+    customerReceiptError: r.customer_receipt_error ? String(r.customer_receipt_error) : undefined,
+    ownerReceiptStatus: String(r.owner_receipt_status || 'not_sent'),
+    ownerReceiptError: r.owner_receipt_error ? String(r.owner_receipt_error) : undefined,
+    status: String(r.status || 'pending'),
     inventoryDeducted: Boolean(r.inventory_deducted),
     inventoryRestored: Boolean(r.inventory_restored),
     cancelledAt: r.cancelled_at ? String(r.cancelled_at) : undefined,
     cancelledBy: r.cancelled_by ? String(r.cancelled_by) : undefined,
-    cancellationReason: r.cancellation_reason
-      ? String(r.cancellation_reason)
-      : undefined,
+    cancellationReason: r.cancellation_reason ? String(r.cancellation_reason) : undefined,
     updatedAt: r.updated_at ? String(r.updated_at) : undefined,
     createdAt: String(r.created_at),
   };
 }
 
 function d1RowToSchedule(r: Record<string, unknown>) {
-  const recipients = safeJsonParse<Array<Record<string, unknown>>>(
-    r.recipients_json,
-    [],
-  );
-  const selectedIds = safeJsonParse<string[]>(
-    r.selected_subscriber_ids_json,
-    [],
-  );
+  const recipients = safeJsonParse<Array<Record<string, unknown>>>(r.recipients_json, []);
+  const selectedIds = safeJsonParse<string[]>(r.selected_subscriber_ids_json, []);
   return {
     id: String(r.id),
     launchName: String(r.launch_name),
@@ -1066,14 +926,14 @@ function d1RowToSchedule(r: Record<string, unknown>) {
     timezone: String(r.timezone),
     scheduledAtIso: String(r.scheduled_at_iso),
     enabled: Boolean(r.enabled),
-    targetMode: String(r.target_mode || "all_approved"),
+    targetMode: String(r.target_mode || 'all_approved'),
     selectedSubscriberIds: selectedIds,
     emailSubject: String(r.email_subject),
     emailMessage: String(r.email_message),
     fromEmail: String(r.from_email),
     brandName: String(r.brand_name),
     brandTagline: String(r.brand_tagline),
-    status: String(r.status || "scheduled"),
+    status: String(r.status || 'scheduled'),
     selectedCount: Number(r.selected_count) || 0,
     sentCount: Number(r.sent_count) || 0,
     failedCount: Number(r.failed_count) || 0,
@@ -1087,7 +947,7 @@ function d1RowToSchedule(r: Record<string, unknown>) {
 
 function computeUnitPrice(
   product: ReturnType<typeof d1RowToProduct>,
-  settings: Record<string, unknown> | null,
+  settings: Record<string, unknown> | null
 ): number {
   if (product.onSale && product.salePrice > 0) {
     return Number(product.salePrice.toFixed(2));
@@ -1097,59 +957,51 @@ function computeUnitPrice(
     discountPercent?: number;
     appliedProductIds?: string[];
   } | null;
-  if (
-    ds?.enabled &&
-    Number(ds.discountPercent) > 0 &&
-    Number(ds.discountPercent) < 100
-  ) {
-    const applied = Array.isArray(ds.appliedProductIds)
-      ? ds.appliedProductIds
-      : [];
+  if (ds?.enabled && Number(ds.discountPercent) > 0 && Number(ds.discountPercent) < 100) {
+    const applied = Array.isArray(ds.appliedProductIds) ? ds.appliedProductIds : [];
     if (applied.length === 0 || applied.includes(product.id)) {
-      return Number(
-        (product.price * (1 - Number(ds.discountPercent) / 100)).toFixed(2),
-      );
+      return Number((product.price * (1 - Number(ds.discountPercent) / 100)).toFixed(2));
     }
   }
   return Number(product.price.toFixed(2));
 }
 
 function escapeHtml(str: string): string {
-  return String(str || "")
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;");
+  return String(str || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
 }
 
 function renderScheduleEmailHtml(
   template: string,
   code: string,
   brandName: string,
-  tagline: string,
+  tagline: string
 ): string {
-  const bodyText = (template || "Your Early Access Code is: {{code}}").replace(
+  const bodyText = (template || 'Your Early Access Code is: {{code}}').replace(
     /\{\{\s*code\s*\}\}/gi,
-    code,
+    code
   );
   const paragraphs = bodyText
-    .split("\n")
+    .split('\n')
     .map((line) => line.trim())
     .filter(Boolean)
     .map(
       (line) =>
-        `<p style="margin:0 0 12px;color:#d4d4d4;font-size:14px;line-height:1.6;">${escapeHtml(line)}</p>`,
+        `<p style="margin:0 0 12px;color:#d4d4d4;font-size:14px;line-height:1.6;">${escapeHtml(line)}</p>`
     )
-    .join("");
+    .join('');
 
   return `
   <div style="background:#000000;color:#ffffff;padding:40px 24px;font-family:Helvetica,Arial,sans-serif;">
     <div style="max-width:520px;margin:0 auto;border:1px solid #1f1f1f;background:#0d0d0d;padding:32px;">
       <div style="font-size:16px;letter-spacing:0.22em;text-transform:uppercase;color:#ffffff;font-weight:700;margin-bottom:6px;">
-        ${escapeHtml(brandName || "CRESCENT CLUB®")}
+        ${escapeHtml(brandName || 'CRESCENT CLUB®')}
       </div>
       <div style="font-size:11px;letter-spacing:0.18em;text-transform:uppercase;color:#888888;margin-bottom:28px;">
-        ${escapeHtml(tagline || "NOT MADE TO BLEND.")}
+        ${escapeHtml(tagline || 'NOT MADE TO BLEND.')}
       </div>
       ${paragraphs}
       <div style="margin-top:24px;padding:18px;border:1px solid #2b2b2b;background:#000000;text-align:center;">
@@ -1165,45 +1017,29 @@ function renderScheduleEmailHtml(
 }
 
 function mapTimezoneAliasEdge(tz: string): string {
-  const cleaned = (tz || "").trim();
-  if (!cleaned || cleaned.toLowerCase() === "morocco/casablanca")
-    return "Africa/Casablanca";
+  const cleaned = (tz || '').trim();
+  if (!cleaned || cleaned.toLowerCase() === 'morocco/casablanca') return 'Africa/Casablanca';
   try {
-    new Intl.DateTimeFormat("en-US", { timeZone: cleaned }).format(new Date());
+    new Intl.DateTimeFormat('en-US', { timeZone: cleaned }).format(new Date());
     return cleaned;
   } catch {
-    return "Africa/Casablanca";
+    return 'Africa/Casablanca';
   }
 }
 
 function getTzOffsetMsEdge(utcMs: number, timeZone: string): number {
   const probe = new Date(utcMs);
-  const utcParts = new Date(probe.toLocaleString("en-US", { timeZone: "UTC" }));
-  const tzParts = new Date(probe.toLocaleString("en-US", { timeZone }));
+  const utcParts = new Date(probe.toLocaleString('en-US', { timeZone: 'UTC' }));
+  const tzParts = new Date(probe.toLocaleString('en-US', { timeZone }));
   return utcParts.getTime() - tzParts.getTime();
 }
 
-function zonedDateTimeToIsoEdge(
-  dateStr: string,
-  timeStr: string,
-  timezone: string,
-): string {
-  const dm = /^(\d{4})-(\d{2})-(\d{2})$/.exec((dateStr || "").trim());
-  const tm = /^(\d{2}):(\d{2})$/.exec((timeStr || "").trim());
-  if (!dm || !tm)
-    throw new Error(
-      "Valid delivery date (YYYY-MM-DD) and time (HH:mm) are required.",
-    );
+function zonedDateTimeToIsoEdge(dateStr: string, timeStr: string, timezone: string): string {
+  const dm = /^(\d{4})-(\d{2})-(\d{2})$/.exec((dateStr || '').trim());
+  const tm = /^(\d{2}):(\d{2})$/.exec((timeStr || '').trim());
+  if (!dm || !tm) throw new Error('Valid delivery date (YYYY-MM-DD) and time (HH:mm) are required.');
   const tz = mapTimezoneAliasEdge(timezone);
-  const utcGuess = Date.UTC(
-    Number(dm[1]),
-    Number(dm[2]) - 1,
-    Number(dm[3]),
-    Number(tm[1]),
-    Number(tm[2]),
-    0,
-    0,
-  );
+  const utcGuess = Date.UTC(Number(dm[1]), Number(dm[2]) - 1, Number(dm[3]), Number(tm[1]), Number(tm[2]), 0, 0);
   const o1 = getTzOffsetMsEdge(utcGuess, tz);
   const cand = utcGuess + o1;
   const o2 = getTzOffsetMsEdge(cand, tz);
@@ -1214,65 +1050,56 @@ async function executeD1ScheduleDeliveries(
   db: D1Database,
   env: Env,
   scheduleId: string,
-  mode: "all_pending" | "retry_failed" | "resend_selected" | "send_all",
-  subscriberIds?: string[],
+  mode: 'all_pending' | 'retry_failed' | 'resend_selected' | 'send_all',
+  subscriberIds?: string[]
 ) {
   const row = await db
-    .prepare("SELECT * FROM delivery_schedules WHERE id = ?")
+    .prepare('SELECT * FROM delivery_schedules WHERE id = ?')
     .bind(scheduleId)
     .first<Record<string, unknown>>();
-  if (!row) throw new Error("Schedule not found.");
+  if (!row) throw new Error('Schedule not found.');
 
   const schedule = d1RowToSchedule(row);
   const selectedSet = new Set((subscriberIds || []).map((s) => s.trim()));
   const targets = new Set(
     schedule.recipients
       .filter((r) => {
-        const st = String(r.status || "pending");
-        if (mode === "send_all") return true;
-        if (mode === "all_pending") return st === "pending";
-        if (mode === "retry_failed") return st === "failed";
-        if (mode === "resend_selected")
-          return selectedSet.has(String(r.subscriberId || ""));
+        const st = String(r.status || 'pending');
+        if (mode === 'send_all') return true;
+        if (mode === 'all_pending') return st === 'pending';
+        if (mode === 'retry_failed') return st === 'failed';
+        if (mode === 'resend_selected') return selectedSet.has(String(r.subscriberId || ''));
         return false;
       })
-      .map((r) => String(r.subscriberId || "")),
+      .map((r) => String(r.subscriberId || ''))
   );
 
   if (targets.size === 0) return schedule;
 
-  const resendKey = (env.RESEND_API_KEY || "").trim();
+  const resendKey = (env.RESEND_API_KEY || '').trim();
   const sender =
-    (env.RESEND_FROM_EMAIL || "").trim() ||
+    (env.RESEND_FROM_EMAIL || '').trim() ||
     schedule.fromEmail ||
-    "CRESCENT CLUB® <onboarding@resend.dev>";
-  const subject = schedule.emailSubject.replace(
-    /\{\{\s*code\s*\}\}/gi,
-    schedule.passcode,
-  );
-  const plainText = schedule.emailMessage.replace(
-    /\{\{\s*code\s*\}\}/gi,
-    schedule.passcode,
-  );
+    'CRESCENT CLUB® <onboarding@resend.dev>';
+  const subject = schedule.emailSubject.replace(/\{\{\s*code\s*\}\}/gi, schedule.passcode);
+  const plainText = schedule.emailMessage.replace(/\{\{\s*code\s*\}\}/gi, schedule.passcode);
   const html = renderScheduleEmailHtml(
     schedule.emailMessage,
     schedule.passcode,
     schedule.brandName,
-    schedule.brandTagline,
+    schedule.brandTagline
   );
 
   const nowRun = new Date().toISOString();
   await db
-    .prepare(
-      "UPDATE delivery_schedules SET status = ?, last_run_at = ?, updated_at = ? WHERE id = ?",
-    )
-    .bind("sending", nowRun, nowRun, scheduleId)
+    .prepare('UPDATE delivery_schedules SET status = ?, last_run_at = ?, updated_at = ? WHERE id = ?')
+    .bind('sending', nowRun, nowRun, scheduleId)
     .run();
 
   const updatedRecipients: Array<Record<string, unknown>> = [];
   for (const recipient of schedule.recipients) {
-    const subId = String(recipient.subscriberId || "");
-    const email = String(recipient.email || "");
+    const subId = String(recipient.subscriberId || '');
+    const email = String(recipient.email || '');
     if (!targets.has(subId)) {
       updatedRecipients.push(recipient);
       continue;
@@ -1281,18 +1108,18 @@ async function executeD1ScheduleDeliveries(
       updatedRecipients.push({
         subscriberId: subId,
         email,
-        status: "failed",
+        status: 'failed',
         sentAt: new Date().toISOString(),
-        error: "RESEND_API_KEY is not configured in Cloudflare Secrets.",
+        error: 'RESEND_API_KEY is not configured in Cloudflare Secrets.',
       });
       continue;
     }
     try {
-      const rRes = await fetch("https://api.resend.com/emails", {
-        method: "POST",
+      const rRes = await fetch('https://api.resend.com/emails', {
+        method: 'POST',
         headers: {
           Authorization: `Bearer ${resendKey}`,
-          "Content-Type": "application/json",
+          'Content-Type': 'application/json',
         },
         body: JSON.stringify({
           from: sender,
@@ -1302,23 +1129,20 @@ async function executeD1ScheduleDeliveries(
           text: plainText,
         }),
       });
-      const rData = (await rRes.json().catch(() => ({}))) as {
-        id?: string;
-        message?: string;
-      };
+      const rData = (await rRes.json().catch(() => ({}))) as { id?: string; message?: string };
       if (rRes.ok) {
         updatedRecipients.push({
           subscriberId: subId,
           email,
-          status: "sent",
+          status: 'sent',
           sentAt: new Date().toISOString(),
-          messageId: rData.id || "OK",
+          messageId: rData.id || 'OK',
         });
       } else {
         updatedRecipients.push({
           subscriberId: subId,
           email,
-          status: "failed",
+          status: 'failed',
           sentAt: new Date().toISOString(),
           error: rData.message || `Resend returned ${rRes.status}`,
         });
@@ -1327,29 +1151,23 @@ async function executeD1ScheduleDeliveries(
       updatedRecipients.push({
         subscriberId: subId,
         email,
-        status: "failed",
+        status: 'failed',
         sentAt: new Date().toISOString(),
-        error: err instanceof Error ? err.message : "Resend request failed",
+        error: err instanceof Error ? err.message : 'Resend request failed',
       });
     }
   }
 
-  const sentCount = updatedRecipients.filter((r) => r.status === "sent").length;
-  const failedCount = updatedRecipients.filter(
-    (r) => r.status === "failed",
-  ).length;
-  const pendingCount = updatedRecipients.filter(
-    (r) => r.status === "pending",
-  ).length;
+  const sentCount = updatedRecipients.filter((r) => r.status === 'sent').length;
+  const failedCount = updatedRecipients.filter((r) => r.status === 'failed').length;
+  const pendingCount = updatedRecipients.filter((r) => r.status === 'pending').length;
   const finalStatus =
     failedCount > 0 || (pendingCount > 0 && sentCount > 0)
-      ? "partially_failed"
+      ? 'partially_failed'
       : pendingCount > 0
-        ? "scheduled"
-        : "completed";
-  const firstError = updatedRecipients.find(
-    (r) => r.status === "failed",
-  )?.error;
+      ? 'scheduled'
+      : 'completed';
+  const firstError = updatedRecipients.find((r) => r.status === 'failed')?.error;
   const finishedAt = new Date().toISOString();
 
   await db
@@ -1357,7 +1175,7 @@ async function executeD1ScheduleDeliveries(
       `UPDATE delivery_schedules
        SET status = ?, selected_count = ?, sent_count = ?, failed_count = ?,
            recipients_json = ?, last_run_at = ?, last_error = ?, updated_at = ?
-       WHERE id = ?`,
+       WHERE id = ?`
     )
     .bind(
       finalStatus,
@@ -1368,31 +1186,27 @@ async function executeD1ScheduleDeliveries(
       finishedAt,
       firstError ? String(firstError) : null,
       finishedAt,
-      scheduleId,
+      scheduleId
     )
     .run();
 
   const updatedRow = await db
-    .prepare("SELECT * FROM delivery_schedules WHERE id = ?")
+    .prepare('SELECT * FROM delivery_schedules WHERE id = ?')
     .bind(scheduleId)
     .first<Record<string, unknown>>();
   return updatedRow ? d1RowToSchedule(updatedRow) : schedule;
 }
 
 async function listD1SchedulerState(db: D1Database, env: Env) {
-  const cfg = await getD1Setting<{ globalEnabled?: boolean }>(
-    db,
-    "scheduler_settings",
-    {
-      globalEnabled: true,
-    },
-  );
+  const cfg = await getD1Setting<{ globalEnabled?: boolean }>(db, 'scheduler_settings', {
+    globalEnabled: true,
+  });
   const rows = await db
-    .prepare("SELECT * FROM delivery_schedules ORDER BY scheduled_at_iso ASC")
+    .prepare('SELECT * FROM delivery_schedules ORDER BY scheduled_at_iso ASC')
     .all<Record<string, unknown>>();
   return {
     globalEnabled: cfg.globalEnabled !== false,
-    resendConfigured: Boolean((env.RESEND_API_KEY || "").trim()),
+    resendConfigured: Boolean((env.RESEND_API_KEY || '').trim()),
     workerIntervalSeconds: 300,
     schedules: (rows.results || []).map(d1RowToSchedule),
   };
@@ -1400,97 +1214,88 @@ async function listD1SchedulerState(db: D1Database, env: Env) {
 
 function mapNotificationCategory(type: string): string {
   switch (type) {
-    case "order_new":
-    case "order_confirmed":
-      return "orders";
-    case "early_access_request":
-    case "early_access_approved":
-      return "early_access";
-    case "payment_verified":
-    case "payment_failed":
-      return "payments";
-    case "email_failed":
-    case "early_access_email_failed":
-      return "email_errors";
-    case "order_cancelled":
-      return "cancellations";
-    case "order_email_sent":
-    case "early_access_email_sent":
-      return "orders";
+    case 'order_new':
+    case 'order_confirmed':
+      return 'orders';
+    case 'early_access_request':
+    case 'early_access_approved':
+      return 'early_access';
+    case 'payment_verified':
+    case 'payment_failed':
+      return 'payments';
+    case 'email_failed':
+    case 'early_access_email_failed':
+      return 'email_errors';
+    case 'order_cancelled':
+      return 'cancellations';
+    case 'order_email_sent':
+    case 'early_access_email_sent':
+      return 'orders';
     default:
-      return "orders";
+      return 'orders';
   }
 }
 
 function defaultSectionForType(type: string): string {
   switch (type) {
-    case "order_new":
-    case "order_confirmed":
-    case "order_cancelled":
-    case "order_email_sent":
-    case "payment_verified":
-    case "payment_failed":
-      return "orders";
-    case "early_access_request":
-    case "early_access_approved":
-    case "early_access_email_sent":
-    case "early_access_email_failed":
-      return "early_access";
-    case "low_stock":
-      return "products";
-    case "email_failed":
-      return "orders";
+    case 'order_new':
+    case 'order_confirmed':
+    case 'order_cancelled':
+    case 'order_email_sent':
+    case 'payment_verified':
+    case 'payment_failed':
+      return 'orders';
+    case 'early_access_request':
+    case 'early_access_approved':
+    case 'early_access_email_sent':
+    case 'early_access_email_failed':
+      return 'early_access';
+    case 'low_stock':
+      return 'products';
+    case 'email_failed':
+      return 'orders';
     default:
-      return "overview";
+      return 'overview';
   }
 }
 
-function d1RowToNotification(
-  r: Record<string, unknown>,
-  role: "owner" | "admin",
-) {
-  const isRead =
-    role === "owner" ? Boolean(r.is_read_owner) : Boolean(r.is_read_admin);
+function d1RowToNotification(r: Record<string, unknown>, role: 'owner' | 'admin') {
+  const isRead = role === 'owner' ? Boolean(r.is_read_owner) : Boolean(r.is_read_admin);
   return {
     id: String(r.id),
     type: String(r.type),
-    category: String(
-      r.category || mapNotificationCategory(String(r.type || "")),
-    ),
+    category: String(r.category || mapNotificationCategory(String(r.type || ''))),
     title: String(r.title),
     description: String(r.description),
     createdAt: String(r.created_at),
     read: isRead,
     isTest: Boolean(r.is_test),
-    targetRole: String(r.target_role || "both"),
+    targetRole: String(r.target_role || 'both'),
     orderId: r.order_id ? String(r.order_id) : undefined,
     orderNumber: r.order_number ? String(r.order_number) : undefined,
     subscriberId: r.subscriber_id ? String(r.subscriber_id) : undefined,
     customerLabel: r.customer_label ? String(r.customer_label) : undefined,
-    targetSection: String(r.target_section || "overview"),
-    metadata: safeJsonParse<Record<string, unknown> | undefined>(
-      r.metadata_json,
-      undefined,
-    ),
+    targetSection: String(r.target_section || 'overview'),
+    metadata: safeJsonParse<Record<string, unknown> | undefined>(r.metadata_json, undefined),
   };
 }
 
 async function listD1NotificationsForRole(
   db: D1Database,
-  role: "owner" | "admin",
-  category?: string | null,
+  role: 'owner' | 'admin',
+  category?: string | null
 ) {
   const rows = await db
     .prepare(
       `SELECT * FROM notifications
        WHERE target_role IN ('both', ?)
        ORDER BY created_at DESC
-       LIMIT 150`,
+       LIMIT 150`
     )
     .bind(role)
     .all<Record<string, unknown>>();
   let mapped = (rows.results || []).map((r) => d1RowToNotification(r, role));
-  if (category && category !== "all") {
+  if (category && category !== 'all') {
     mapped = mapped.filter((n) => n.category === category);
   }
   return mapped;
@@ -1499,48 +1304,30 @@ async function listD1NotificationsForRole(
 async function dispatchWebPushToStaff(
   db: D1Database,
   env: Env,
-  targetRole: "both" | "owner" | "admin",
-  payload: WebPushPayload & {
-    badgeCountByRole?: { owner: number; admin: number };
-  },
-  specificSubscriptionId?: string,
-): Promise<{
-  sentCount: number;
-  failedCount: number;
-  removedCount: number;
-  errors: string[];
-}> {
-  const publicKey = (env.VAPID_PUBLIC_KEY || "").trim();
-  const privateKey = (env.VAPID_PRIVATE_KEY || "").trim();
+  targetRole: 'both' | 'owner' | 'admin',
+  payload: WebPushPayload & { badgeCountByRole?: { owner: number; admin: number } },
+  specificSubscriptionId?: string
+): Promise<{ sentCount: number; failedCount: number; removedCount: number; errors: string[] }> {
+  const publicKey = (env.VAPID_PUBLIC_KEY || '').trim();
+  const privateKey = (env.VAPID_PRIVATE_KEY || '').trim();
   if (!publicKey || !privateKey) {
-    return {
-      sentCount: 0,
-      failedCount: 0,
-      removedCount: 0,
-      errors: ["VAPID keys not configured."],
-    };
+    return { sentCount: 0, failedCount: 0, removedCount: 0, errors: ['VAPID keys not configured.'] };
   }
-  const subject = (
-    env.VAPID_SUBJECT || "mailto:crescentclub012@gmail.com"
-  ).trim();
+  const subject = (env.VAPID_SUBJECT || 'mailto:crescentclub012@gmail.com').trim();
 
   const subsRes = specificSubscriptionId
     ? await db
-        .prepare(
-          "SELECT * FROM push_subscriptions WHERE id = ? AND enabled = 1",
-        )
+        .prepare('SELECT * FROM push_subscriptions WHERE id = ? AND enabled = 1')
         .bind(specificSubscriptionId)
         .all<Record<string, unknown>>()
-    : targetRole === "both"
-      ? await db
-          .prepare("SELECT * FROM push_subscriptions WHERE enabled = 1")
-          .all<Record<string, unknown>>()
-      : await db
-          .prepare(
-            "SELECT * FROM push_subscriptions WHERE enabled = 1 AND role = ?",
-          )
-          .bind(targetRole)
-          .all<Record<string, unknown>>();
+    : targetRole === 'both'
+    ? await db
+        .prepare('SELECT * FROM push_subscriptions WHERE enabled = 1')
+        .all<Record<string, unknown>>()
+    : await db
+        .prepare('SELECT * FROM push_subscriptions WHERE enabled = 1 AND role = ?')
+        .bind(targetRole)
+        .all<Record<string, unknown>>();
 
   const rows = subsRes.results || [];
   let sentCount = 0;
@@ -1552,16 +1339,16 @@ async function dispatchWebPushToStaff(
   await Promise.allSettled(
     rows.map(async (sub) => {
       const subId = String(sub.id);
-      const subRole = String(sub.role) === "admin" ? "admin" : "owner";
-      const baseUrl = payload.url || "/owner";
+      const subRole = String(sub.role) === 'admin' ? 'admin' : 'owner';
+      const baseUrl = payload.url || '/owner';
       const scopedUrl =
-        subRole === "admin"
-          ? baseUrl.replace(/^\/owner\b/, "/admin")
-          : baseUrl.replace(/^\/admin\b/, "/owner");
+        subRole === 'admin'
+          ? baseUrl.replace(/^\/owner\b/, '/admin')
+          : baseUrl.replace(/^\/admin\b/, '/owner');
       const roleBadge =
-        subRole === "admin"
-          ? (payload.badgeCountByRole?.admin ?? payload.badgeCount)
-          : (payload.badgeCountByRole?.owner ?? payload.badgeCount);
+        subRole === 'admin'
+          ? payload.badgeCountByRole?.admin ?? payload.badgeCount
+          : payload.badgeCountByRole?.owner ?? payload.badgeCount;
       const res = await sendWebPushNotification(
         {
           endpoint: String(sub.endpoint),
@@ -1569,14 +1356,12 @@ async function dispatchWebPushToStaff(
           auth: String(sub.auth),
         },
         { ...payload, url: scopedUrl, badgeCount: roleBadge },
-        { publicKey, privateKey, subject },
+        { publicKey, privateKey, subject }
       );
       if (res.ok) {
         sentCount += 1;
         await db
-          .prepare(
-            "UPDATE push_subscriptions SET last_sent_at = ?, last_error = NULL, updated_at = ? WHERE id = ?",
-          )
+          .prepare('UPDATE push_subscriptions SET last_sent_at = ?, last_error = NULL, updated_at = ? WHERE id = ?')
           .bind(now, now, subId)
           .run();
       } else {
@@ -1585,19 +1370,17 @@ async function dispatchWebPushToStaff(
         if (res.expired) {
           removedCount += 1;
           await db
-            .prepare("DELETE FROM push_subscriptions WHERE id = ?")
+            .prepare('DELETE FROM push_subscriptions WHERE id = ?')
             .bind(subId)
             .run();
         } else {
           await db
-            .prepare(
-              "UPDATE push_subscriptions SET last_error = ?, updated_at = ? WHERE id = ?",
-            )
-            .bind(res.error || "Push failed", now, subId)
+            .prepare('UPDATE push_subscriptions SET last_error = ?, updated_at = ? WHERE id = ?')
+            .bind(res.error || 'Push failed', now, subId)
             .run();
         }
       }
-    }),
+    })
   );
 
   return { sentCount, failedCount, removedCount, errors };
@@ -1611,7 +1394,7 @@ async function createD1Notification(
     category?: string;
     title: string;
     description: string;
-    targetRole?: "both" | "owner" | "admin";
+    targetRole?: 'both' | 'owner' | 'admin';
     isTest?: boolean;
     orderId?: string;
     orderNumber?: string;
@@ -1622,14 +1405,13 @@ async function createD1Notification(
     dedupeKey?: string;
     pushUrl?: string;
   },
-  waitUntil?: (promise: Promise<unknown>) => void,
+  waitUntil?: (promise: Promise<unknown>) => void
 ) {
   const id = `notif-${Date.now()}-${Math.floor(100 + Math.random() * 899)}`;
   const now = new Date().toISOString();
-  const targetRole = input.targetRole || "both";
+  const targetRole = input.targetRole || 'both';
   const category = input.category || mapNotificationCategory(input.type);
-  const targetSection =
-    input.targetSection || defaultSectionForType(input.type);
+  const targetSection = input.targetSection || defaultSectionForType(input.type);
 
   const insertRes = await db
     .prepare(
@@ -1638,7 +1420,7 @@ async function createD1Notification(
         is_read_owner, is_read_admin, is_test, order_id, order_number,
         subscriber_id, customer_label, target_section, metadata_json, dedupe_key
       ) VALUES (?, ?, ?, ?, ?, ?, ?, 0, 0, ?, ?, ?, ?, ?, ?, ?, ?)
-      ON CONFLICT(dedupe_key) DO NOTHING`,
+      ON CONFLICT(dedupe_key) DO NOTHING`
     )
     .bind(
       id,
@@ -1655,7 +1437,7 @@ async function createD1Notification(
       input.customerLabel || null,
       targetSection,
       input.metadata ? JSON.stringify(input.metadata) : null,
-      input.dedupeKey || null,
+      input.dedupeKey || null
     )
     .run();
 
@@ -1665,20 +1447,18 @@ async function createD1Notification(
 
   const defaultQuery =
     input.orderId || input.orderNumber
-      ? `?tab=orders&order=${encodeURIComponent(input.orderNumber || input.orderId || "")}`
+      ? `?tab=orders&order=${encodeURIComponent(input.orderNumber || input.orderId || '')}`
       : `?tab=${encodeURIComponent(targetSection)}`;
-  const pushUrl =
-    input.pushUrl ||
-    `/${targetRole === "admin" ? "admin" : "owner"}${defaultQuery}`;
+  const pushUrl = input.pushUrl || `/${targetRole === 'admin' ? 'admin' : 'owner'}${defaultQuery}`;
 
   const ownerUnreadRow = await db
     .prepare(
-      "SELECT COUNT(*) as cnt FROM notifications WHERE is_read_owner = 0 AND (target_role = 'both' OR target_role = 'owner')",
+      "SELECT COUNT(*) as cnt FROM notifications WHERE is_read_owner = 0 AND (target_role = 'both' OR target_role = 'owner')"
     )
     .first<{ cnt: number }>();
   const adminUnreadRow = await db
     .prepare(
-      "SELECT COUNT(*) as cnt FROM notifications WHERE is_read_admin = 0 AND (target_role = 'both' OR target_role = 'admin')",
+      "SELECT COUNT(*) as cnt FROM notifications WHERE is_read_admin = 0 AND (target_role = 'both' OR target_role = 'admin')"
     )
     .first<{ cnt: number }>();
 
@@ -1693,7 +1473,7 @@ async function createD1Notification(
     notificationId: id,
     orderNumber: input.orderNumber,
     type: input.type,
-    badgeCount: targetRole === "admin" ? adminUnread : ownerUnread,
+    badgeCount: targetRole === 'admin' ? adminUnread : ownerUnread,
     badgeCountByRole: { owner: ownerUnread, admin: adminUnread },
   }).catch(() => {});
 
@@ -1722,7 +1502,7 @@ async function createD1Notification(
       target_section: targetSection,
       metadata_json: input.metadata ? JSON.stringify(input.metadata) : null,
     },
-    "admin",
+    'admin'
   );
 }
 
@@ -1736,14 +1516,14 @@ async function appendD1OrderHistory(
     actorEmail?: string;
     details: string;
     metadata?: Record<string, unknown>;
-  },
+  }
 ) {
   const id = `oh-${Date.now()}-${Math.floor(100 + Math.random() * 899)}`;
   await db
     .prepare(
       `INSERT INTO order_history (
         id, order_id, order_number, event_type, actor_role, actor_email, details, metadata_json, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
     )
     .bind(
       id,
@@ -1754,7 +1534,7 @@ async function appendD1OrderHistory(
       entry.actorEmail || null,
       entry.details,
       entry.metadata ? JSON.stringify(entry.metadata) : null,
-      new Date().toISOString(),
+      new Date().toISOString()
     )
     .run();
 }
@@ -1763,12 +1543,12 @@ async function cancelD1OrderAtomically(
   db: D1Database,
   env: Env,
   orderIdOrNumber: string,
-  actor: { role: "owner" | "admin"; email: string },
+  actor: { role: 'owner' | 'admin'; email: string },
   reason: string,
-  waitUntil?: (promise: Promise<unknown>) => void,
+  waitUntil?: (promise: Promise<unknown>) => void
 ) {
   const existingRow = await db
-    .prepare("SELECT * FROM orders WHERE id = ? OR order_number = ?")
+    .prepare('SELECT * FROM orders WHERE id = ? OR order_number = ?')
     .bind(orderIdOrNumber, orderIdOrNumber)
     .first<Record<string, unknown>>();
 
@@ -1778,7 +1558,7 @@ async function cancelD1OrderAtomically(
 
   const orderId = String(existingRow.id);
   const orderNumber = String(existingRow.order_number);
-  if (String(existingRow.status) === "cancelled") {
+  if (String(existingRow.status) === 'cancelled') {
     return {
       found: true as const,
       alreadyCancelled: true,
@@ -1798,7 +1578,7 @@ async function cancelD1OrderAtomically(
            cancelled_by = ?,
            cancellation_reason = ?,
            updated_at = ?
-       WHERE id = ?`,
+       WHERE id = ?`
     )
     .bind(now, actor.email || actor.role, cleanReason, now, orderId)
     .run();
@@ -1809,24 +1589,23 @@ async function cancelD1OrderAtomically(
     .prepare(
       `UPDATE orders
        SET inventory_restored = 1, updated_at = ?
-       WHERE id = ? AND inventory_deducted = 1 AND inventory_restored = 0`,
+       WHERE id = ? AND inventory_deducted = 1 AND inventory_restored = 0`
     )
     .bind(now, orderId)
     .run();
 
   if ((restoreClaim.meta?.changes || 0) === 1) {
     inventoryRestoredNow = true;
-    const items = safeJsonParse<
-      Array<{ productId?: string; id?: string; quantity?: number }>
-    >(existingRow.items_json, []);
+    const items = safeJsonParse<Array<{ productId?: string; id?: string; quantity?: number }>>(
+      existingRow.items_json,
+      []
+    );
     for (const item of items) {
-      const pid = String(item.productId || item.id || "").trim();
+      const pid = String(item.productId || item.id || '').trim();
       const qty = Math.max(0, Math.floor(Number(item.quantity) || 0));
       if (pid && qty > 0) {
         await db
-          .prepare(
-            "UPDATE products SET stock = stock + ?, updated_at = ? WHERE id = ?",
-          )
+          .prepare('UPDATE products SET stock = stock + ?, updated_at = ? WHERE id = ?')
           .bind(qty, now, pid)
           .run();
       }
@@ -1834,7 +1613,7 @@ async function cancelD1OrderAtomically(
     await appendD1OrderHistory(db, {
       orderId,
       orderNumber,
-      eventType: "inventory_restored",
+      eventType: 'inventory_restored',
       actorRole: actor.role,
       actorEmail: actor.email,
       details: `Restored stock automatically upon cancellation (${items.length} line item(s)).`,
@@ -1844,7 +1623,7 @@ async function cancelD1OrderAtomically(
   await appendD1OrderHistory(db, {
     orderId,
     orderNumber,
-    eventType: "order_cancelled",
+    eventType: 'order_cancelled',
     actorRole: actor.role,
     actorEmail: actor.email,
     details: cleanReason,
@@ -1858,23 +1637,23 @@ async function cancelD1OrderAtomically(
     db,
     env,
     {
-      type: "order_cancelled",
-      category: "cancellations",
+      type: 'order_cancelled',
+      category: 'cancellations',
       title: `Order Cancelled — ${orderNumber}`,
-      description: `${String(existingRow.customer_name || "Customer")} • ${cleanReason}${
-        inventoryRestoredNow ? " • Stock restored." : ""
+      description: `${String(existingRow.customer_name || 'Customer')} • ${cleanReason}${
+        inventoryRestoredNow ? ' • Stock restored.' : ''
       }`,
       orderId,
       orderNumber,
-      customerLabel: String(existingRow.customer_name || ""),
-      targetSection: "orders",
+      customerLabel: String(existingRow.customer_name || ''),
+      targetSection: 'orders',
       dedupeKey: `order_cancelled:${orderNumber}:${now.slice(0, 16)}`,
     },
-    waitUntil,
+    waitUntil
   );
 
   const updatedRow = await db
-    .prepare("SELECT * FROM orders WHERE id = ?")
+    .prepare('SELECT * FROM orders WHERE id = ?')
     .bind(orderId)
     .first<Record<string, unknown>>();
 
@@ -1895,18 +1674,16 @@ export async function onRequest(context: {
   const { request, env, waitUntil } = context;
   allowedOriginsByRequest.set(request, parseAllowedOrigins(env));
   const url = new URL(request.url);
-  const path = url.pathname.replace(/\/$/, "") || "/";
+  const path = url.pathname.replace(/\/$/, '') || '/';
   const method = request.method.toUpperCase();
 
-  if (method === "OPTIONS") {
+  if (method === 'OPTIONS') {
     return new Response(null, {
       status: 204,
       headers: {
         ...buildSameOriginCorsHeaders(request),
-        "Access-Control-Allow-Methods":
-          "GET, POST, PUT, PATCH, DELETE, OPTIONS",
-        "Access-Control-Allow-Headers":
-          "Content-Type, Authorization, X-Requested-With, X-Cron-Secret, X-Crescent-Role",
+        'Access-Control-Allow-Methods': 'GET, POST, PUT, PATCH, DELETE, OPTIONS',
+        'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Requested-With, X-Cron-Secret, X-Crescent-Role',
       },
     });
   }
@@ -1917,10 +1694,8 @@ export async function onRequest(context: {
     } catch (err) {
       return jsonResponse(
         request,
-        {
-          error: `Database initialization failed: ${err instanceof Error ? err.message : "D1 error"}`,
-        },
-        500,
+        { error: `Database initialization failed: ${err instanceof Error ? err.message : 'D1 error'}` },
+        500
       );
     }
   }
@@ -1928,51 +1703,43 @@ export async function onRequest(context: {
   // =========================================================================
   // 0. PUBLIC IMAGE SERVING FROM CLOUDFLARE R2
   // =========================================================================
-  if (path.startsWith("/api/uploads/") && method === "GET") {
-    const filename = path.replace("/api/uploads/", "").trim();
-    if (
-      !filename ||
-      filename.includes("..") ||
-      filename.includes("/") ||
-      filename.includes("\\")
-    ) {
-      return new Response("Invalid image filename.", { status: 400 });
+  if (path.startsWith('/api/uploads/') && method === 'GET') {
+    const filename = path.replace('/api/uploads/', '').trim();
+    if (!filename || filename.includes('..') || filename.includes('/') || filename.includes('\\')) {
+      return new Response('Invalid image filename.', { status: 400 });
     }
 
     if (env.IMAGES_BUCKET) {
       try {
         const object = await env.IMAGES_BUCKET.get(filename);
         if (!object) {
-          return new Response("Image not found in R2 storage.", {
-            status: 404,
-          });
+          return new Response('Image not found in R2 storage.', { status: 404 });
         }
-        let contentType = object.httpMetadata?.contentType || "image/webp";
-        if (filename.endsWith(".png")) contentType = "image/png";
-        else if (filename.endsWith(".jpg") || filename.endsWith(".jpeg"))
-          contentType = "image/jpeg";
-        else if (filename.endsWith(".webp")) contentType = "image/webp";
+        let contentType = object.httpMetadata?.contentType || 'image/webp';
+        if (filename.endsWith('.png')) contentType = 'image/png';
+        else if (filename.endsWith('.jpg') || filename.endsWith('.jpeg')) contentType = 'image/jpeg';
+        else if (filename.endsWith('.webp')) contentType = 'image/webp';
 
         return new Response(object.body, {
           status: 200,
           headers: {
-            "Content-Type": contentType,
-            "Cache-Control": "public, max-age=31536000, immutable",
+            'Content-Type': contentType,
+            'Cache-Control': 'public, max-age=31536000, immutable',
             ETag: object.etag,
             ...buildSameOriginCorsHeaders(request),
           },
         });
       } catch (err) {
         return new Response(
-          `Failed to retrieve image from R2: ${err instanceof Error ? err.message : "Unknown"}`,
-          { status: 500 },
+          `Failed to retrieve image from R2: ${err instanceof Error ? err.message : 'Unknown'}`,
+          { status: 500 }
         );
       }
     }
 
     return new Response(
-      "Cloudflare R2 bucket IMAGES_BUCKET is not bound in Pages project settings.",
-      { status: 503 },
+      'Cloudflare R2 bucket IMAGES_BUCKET is not bound in Pages project settings.',
+      { status: 503 }
     );
   }
 
@@ -1980,65 +1747,53 @@ export async function onRequest(context: {
   if (csrfFail) return csrfFail;
 
   const secret = getEdgeSecret(env);
-  const envAdminEmail = (env.ADMIN_EMAIL || "").trim().toLowerCase();
-  const envAdminPass = (env.ADMIN_PASSWORD || "").trim();
-  const envOwnerEmail = (env.OWNER_EMAIL || "").trim().toLowerCase();
-  const envOwnerPass = (env.OWNER_PASSWORD || "").trim();
+  const envAdminEmail = (env.ADMIN_EMAIL || '').trim().toLowerCase();
+  const envAdminPass = (env.ADMIN_PASSWORD || '').trim();
+  const envOwnerEmail = (env.OWNER_EMAIL || '').trim().toLowerCase();
+  const envOwnerPass = (env.OWNER_PASSWORD || '').trim();
 
   // =========================================================================
   // 1. PRODUCT IMAGE UPLOAD (CLOUDFLARE R2)
   // =========================================================================
-  if (path === "/api/club/admin/upload" && method === "POST") {
+  if (path === '/api/club/admin/upload' && method === 'POST') {
     if (!secret) {
       return jsonResponse(
         request,
-        {
-          error:
-            "SESSION_SECRET (>= 32 chars) must be configured in Cloudflare Pages Secrets.",
-        },
-        503,
+        { error: 'SESSION_SECRET (>= 32 chars) must be configured in Cloudflare Pages Secrets.' },
+        503
       );
     }
-    const adminCheck = await authenticateRole(request, ["admin"], secret);
-    if ("error" in adminCheck) return adminCheck.error;
+    const adminCheck = await authenticateRole(request, ['admin'], secret);
+    if ('error' in adminCheck) return adminCheck.error;
     const staffAuth = adminCheck.auth;
 
     const body = (await request.json().catch(() => ({}))) as {
       dataUrl?: string;
       prefix?: string;
     };
-    const dataUrl = typeof body.dataUrl === "string" ? body.dataUrl.trim() : "";
+    const dataUrl = typeof body.dataUrl === 'string' ? body.dataUrl.trim() : '';
     const prefix =
-      (typeof body.prefix === "string"
-        ? body.prefix.trim()
-        : "product"
-      ).replace(/[^a-zA-Z0-9_-]/g, "") || "product";
+      (typeof body.prefix === 'string' ? body.prefix.trim() : 'product').replace(
+        /[^a-zA-Z0-9_-]/g,
+        ''
+      ) || 'product';
 
-    if (!dataUrl.startsWith("data:image/")) {
-      return jsonResponse(
-        request,
-        { error: "Invalid image payload. Must be a valid image Data URL." },
-        400,
-      );
+    if (!dataUrl.startsWith('data:image/')) {
+      return jsonResponse(request, { error: 'Invalid image payload. Must be a valid image Data URL.' }, 400);
     }
 
-    const match = /^data:(image\/(png|jpeg|jpg|webp));base64,(.+)$/i.exec(
-      dataUrl,
-    );
+    const match = /^data:(image\/(png|jpeg|jpg|webp));base64,(.+)$/i.exec(dataUrl);
     if (!match) {
       return jsonResponse(
         request,
-        {
-          error:
-            "Unsupported image format. Allowed formats: PNG, JPG, JPEG, WebP.",
-        },
-        400,
+        { error: 'Unsupported image format. Allowed formats: PNG, JPG, JPEG, WebP.' },
+        400
       );
     }
 
     const mime = match[1].toLowerCase();
     const rawExt = match[2].toLowerCase();
-    const ext = rawExt === "jpeg" ? "jpg" : rawExt;
+    const ext = rawExt === 'jpeg' ? 'jpg' : rawExt;
     const base64Data = match[3];
 
     let binaryData: Uint8Array;
@@ -2049,25 +1804,17 @@ export async function onRequest(context: {
         binaryData[i] = binaryString.charCodeAt(i);
       }
     } catch {
-      return jsonResponse(
-        request,
-        { error: "Corrupted image base64 data." },
-        400,
-      );
+      return jsonResponse(request, { error: 'Corrupted image base64 data.' }, 400);
     }
 
     const MAX_BYTES = 10 * 1024 * 1024;
     if (binaryData.length > MAX_BYTES) {
-      return jsonResponse(
-        request,
-        { error: "Image exceeds maximum allowable size (10 MB)." },
-        400,
-      );
+      return jsonResponse(request, { error: 'Image exceeds maximum allowable size (10 MB).' }, 400);
     }
 
     const uniqueId = Array.from(crypto.getRandomValues(new Uint8Array(6)))
-      .map((b) => b.toString(16).padStart(2, "0"))
-      .join("");
+      .map((b) => b.toString(16).padStart(2, '0'))
+      .join('');
     const filename = `${prefix}-${Date.now()}-${uniqueId}.${ext}`;
 
     if (env.IMAGES_BUCKET) {
@@ -2075,7 +1822,7 @@ export async function onRequest(context: {
         await env.IMAGES_BUCKET.put(filename, binaryData, {
           httpMetadata: {
             contentType: mime,
-            cacheControl: "public, max-age=31536000, immutable",
+            cacheControl: 'public, max-age=31536000, immutable',
           },
           customMetadata: {
             uploader: staffAuth.email,
@@ -2088,17 +1835,17 @@ export async function onRequest(context: {
           filename,
           size: binaryData.length,
           mime,
-          provider: "cloudflare_r2",
+          provider: 'cloudflare_r2',
         });
       } catch (err) {
         return jsonResponse(
           request,
           {
             error: `Failed to store image in Cloudflare R2: ${
-              err instanceof Error ? err.message : "Storage error"
+              err instanceof Error ? err.message : 'Storage error'
             }`,
           },
-          500,
+          500
         );
       }
     }
@@ -2107,21 +1854,21 @@ export async function onRequest(context: {
       request,
       {
         error:
-          "Cloudflare R2 bucket IMAGES_BUCKET is not bound in Pages project settings.",
+          'Cloudflare R2 bucket IMAGES_BUCKET is not bound in Pages project settings.',
         needsBinding: true,
       },
-      503,
+      503
     );
   }
 
   // =========================================================================
   // 2. CENTRAL STOREFRONT STATE & SETTINGS (CLOUDFLARE D1)
   // =========================================================================
-  if (path === "/api/club/state" && method === "GET") {
+  if (path === '/api/club/state' && method === 'GET') {
     if (!env.DB) {
       return jsonResponse(request, {
         ok: true,
-        source: "edge_stateless",
+        source: 'edge_stateless',
         hasD1: false,
         initialized: false,
         locked: true,
@@ -2135,28 +1882,23 @@ export async function onRequest(context: {
     }
 
     try {
-      const staffAuth = await extractAuth(request, ["admin", "owner"], secret);
-      const accessAuth =
-        staffAuth || (await extractAuth(request, ["early_access"], secret));
+      const staffAuth = await extractAuth(request, ['admin', 'owner'], secret);
+      const accessAuth = staffAuth || (await extractAuth(request, ['early_access'], secret));
 
-      const settings = await getD1Setting<Record<string, unknown> | null>(
-        env.DB,
-        "general",
-        null,
-      );
+      const settings = await getD1Setting<Record<string, unknown> | null>(env.DB, 'general', null);
       const integrations = await getD1Setting<Record<string, unknown> | null>(
         env.DB,
-        "integrations",
-        null,
+        'integrations',
+        null
       );
       const catalogMeta = await getD1Setting<{ initialized?: boolean } | null>(
         env.DB,
-        "catalog_meta",
-        null,
+        'catalog_meta',
+        null
       );
 
       const productRows = await env.DB.prepare(
-        "SELECT * FROM products ORDER BY featured DESC, created_at DESC",
+        'SELECT * FROM products ORDER BY featured DESC, created_at DESC'
       ).all<Record<string, unknown>>();
       const allProducts = (productRows.results || []).map(d1RowToProduct);
       const visibleProducts = staffAuth
@@ -2166,7 +1908,7 @@ export async function onRequest(context: {
       let accessPasswords: Array<Record<string, unknown>> = [];
       if (staffAuth) {
         const passwordRows = await env.DB.prepare(
-          "SELECT id, code, label, active, expires_at, created_at, usage_count FROM access_passwords ORDER BY created_at DESC",
+          'SELECT id, code, label, active, expires_at, created_at, usage_count FROM access_passwords ORDER BY created_at DESC'
         ).all<Record<string, unknown>>();
         accessPasswords = (passwordRows.results || []).map((r) => ({
           id: String(r.id),
@@ -2180,20 +1922,15 @@ export async function onRequest(context: {
       }
 
       const storeOpen = settings ? settings.storeOpen !== false : true;
-      const lockStorefront = settings
-        ? settings.lockStorefront !== false
-        : true;
+      const lockStorefront = settings ? settings.lockStorefront !== false : true;
       const isGated = storeOpen === false || lockStorefront === true;
       const redactProducts = isGated && !accessAuth;
 
       return jsonResponse(request, {
         ok: true,
-        source: "cloudflare_d1",
+        source: 'cloudflare_d1',
         hasD1: true,
-        initialized:
-          Boolean(catalogMeta?.initialized) ||
-          allProducts.length > 0 ||
-          settings !== null,
+        initialized: Boolean(catalogMeta?.initialized) || allProducts.length > 0 || settings !== null,
         locked: lockStorefront,
         storeOpen,
         productsRedacted: redactProducts,
@@ -2208,56 +1945,41 @@ export async function onRequest(context: {
         {
           ok: false,
           hasD1: true,
-          error: err instanceof Error ? err.message : "D1 query failed",
+          error: err instanceof Error ? err.message : 'D1 query failed',
         },
-        500,
+        500
       );
     }
   }
 
-  if (path === "/api/club/admin/settings" && method === "PUT") {
-    const adminCheck = await authenticateRole(request, ["admin"], secret);
-    if ("error" in adminCheck) return adminCheck.error;
+  if (path === '/api/club/admin/settings' && method === 'PUT') {
+    const adminCheck = await authenticateRole(request, ['admin'], secret);
+    if ('error' in adminCheck) return adminCheck.error;
     if (!env.DB) {
-      return jsonResponse(
-        request,
-        { error: "Cloudflare D1 binding DB is not bound." },
-        503,
-      );
+      return jsonResponse(request, { error: 'Cloudflare D1 binding DB is not bound.' }, 503);
     }
     const body = (await request.json().catch(() => ({}))) as {
       settings?: Record<string, unknown>;
     };
     const settingsObj = body.settings || (body as Record<string, unknown>);
-    if (!settingsObj || typeof settingsObj !== "object") {
-      return jsonResponse(
-        request,
-        { error: "Valid settings object is required." },
-        400,
-      );
+    if (!settingsObj || typeof settingsObj !== 'object') {
+      return jsonResponse(request, { error: 'Valid settings object is required.' }, 400);
     }
-    const existingSettings = await getD1Setting<Record<string, unknown> | null>(
-      env.DB,
-      "general",
-      null,
-    );
-    const mergedSettings = mergeAdminSettingsPreservingOwner(
-      existingSettings,
-      settingsObj,
-    );
-    await setD1Setting(env.DB, "general", mergedSettings);
+    const existingSettings = await getD1Setting<Record<string, unknown> | null>(env.DB, 'general', null);
+    const mergedSettings = mergeAdminSettingsPreservingOwner(existingSettings, settingsObj);
+    await setD1Setting(env.DB, 'general', mergedSettings);
     await markD1CatalogInitialized(env.DB);
     return jsonResponse(request, { ok: true, settings: mergedSettings });
   }
 
-  if (path === "/api/club/admin/sync-state" && method === "POST") {
-    const adminCheck = await authenticateRole(request, ["admin"], secret);
-    if ("error" in adminCheck) return adminCheck.error;
+  if (path === '/api/club/admin/sync-state' && method === 'POST') {
+    const adminCheck = await authenticateRole(request, ['admin'], secret);
+    if ('error' in adminCheck) return adminCheck.error;
     if (!env.DB) {
       return jsonResponse(
         request,
-        { error: "Cloudflare D1 database binding DB is not bound." },
-        503,
+        { error: 'Cloudflare D1 database binding DB is not bound.' },
+        503
       );
     }
 
@@ -2270,19 +1992,13 @@ export async function onRequest(context: {
 
     const now = new Date().toISOString();
 
-    if (body.settings && typeof body.settings === "object") {
-      const existingSettings = await getD1Setting<Record<
-        string,
-        unknown
-      > | null>(env.DB, "general", null);
-      const mergedSettings = mergeAdminSettingsPreservingOwner(
-        existingSettings,
-        body.settings,
-      );
-      await setD1Setting(env.DB, "general", mergedSettings);
+    if (body.settings && typeof body.settings === 'object') {
+      const existingSettings = await getD1Setting<Record<string, unknown> | null>(env.DB, 'general', null);
+      const mergedSettings = mergeAdminSettingsPreservingOwner(existingSettings, body.settings);
+      await setD1Setting(env.DB, 'general', mergedSettings);
     }
-    if (body.integrations && typeof body.integrations === "object") {
-      await setD1Setting(env.DB, "integrations", body.integrations);
+    if (body.integrations && typeof body.integrations === 'object') {
+      await setD1Setting(env.DB, 'integrations', body.integrations);
     }
 
     let productCount = 0;
@@ -2291,12 +2007,10 @@ export async function onRequest(context: {
       for (const p of body.products) {
         if (!p.id || !p.title) continue;
         const gallery = Array.isArray(p.gallery)
-          ? p.gallery.filter(
-              (x): x is string => typeof x === "string" && Boolean(x.trim()),
-            )
+          ? p.gallery.filter((x): x is string => typeof x === 'string' && Boolean(x.trim()))
           : [];
-        const imgUrl = String(p.imageUrl || "").trim() || gallery[0] || "";
-        const sizes = Array.isArray(p.sizes) ? p.sizes : ["S", "M", "L", "XL"];
+        const imgUrl = String(p.imageUrl || '').trim() || gallery[0] || '';
+        const sizes = Array.isArray(p.sizes) ? p.sizes : ['S', 'M', 'L', 'XL'];
         stmts.push(
           env.DB.prepare(
             `INSERT INTO products (
@@ -2312,17 +2026,15 @@ ON CONFLICT(id) DO UPDATE SET
   active = excluded.active,
   is_mystery = excluded.is_mystery,
   mystery_config_json = excluded.mystery_config_json,
-  updated_at = excluded.updated_at`,
-          ).bind(
+  updated_at = excluded.updated_at`
+).bind(
             String(p.id),
             String(p.title).trim(),
-            String(p.category || "SHELLS"),
-            String(p.description || ""),
+            String(p.category || 'SHELLS'),
+            String(p.description || ''),
             imgUrl,
             p.backImageUrl ? String(p.backImageUrl) : null,
-            JSON.stringify(
-              gallery.length > 0 ? gallery : imgUrl ? [imgUrl] : [],
-            ),
+            JSON.stringify(gallery.length > 0 ? gallery : imgUrl ? [imgUrl] : []),
             Math.max(0, Number(p.price) || 0),
             p.onSale ? 1 : 0,
             Math.max(0, Number(p.oldPrice) || 0),
@@ -2332,14 +2044,14 @@ ON CONFLICT(id) DO UPDATE SET
             p.featured ? 1 : 0,
             p.active !== false ? 1 : 0,
             p.isMystery ? 1 : 0,
-            JSON.stringify(
-              p.mysteryConfig && typeof p.mysteryConfig === "object"
-                ? p.mysteryConfig
-                : {},
-            ),
+JSON.stringify(
+  p.mysteryConfig && typeof p.mysteryConfig === 'object'
+    ? p.mysteryConfig
+    : {}
+),
             String(p.createdAt || now),
-            now,
-          ),
+            now
+          )
         );
       }
       if (stmts.length > 0) {
@@ -2348,30 +2060,25 @@ ON CONFLICT(id) DO UPDATE SET
       }
     }
 
-    if (
-      Array.isArray(body.accessPasswords) &&
-      body.accessPasswords.length > 0
-    ) {
+    if (Array.isArray(body.accessPasswords) && body.accessPasswords.length > 0) {
       const pStmts: D1PreparedStatement[] = [];
       for (const pass of body.accessPasswords) {
-        const code = String(pass.code || "")
-          .trim()
-          .toUpperCase();
+        const code = String(pass.code || '').trim().toUpperCase();
         if (!code) continue;
         pStmts.push(
           env.DB.prepare(
             `INSERT INTO access_passwords (id, code, label, active, expires_at, created_at, usage_count)
              VALUES (?, ?, ?, ?, ?, ?, ?)
-             ON CONFLICT(code) DO UPDATE SET label = excluded.label, active = excluded.active, expires_at = excluded.expires_at`,
+             ON CONFLICT(code) DO UPDATE SET label = excluded.label, active = excluded.active, expires_at = excluded.expires_at`
           ).bind(
             String(pass.id || `pw-${Date.now()}`),
             code,
-            String(pass.label || "Early Access Pass"),
+            String(pass.label || 'Early Access Pass'),
             pass.active !== false ? 1 : 0,
             pass.expiresAt ? String(pass.expiresAt) : null,
             String(pass.createdAt || now),
-            Number(pass.usageCount) || 0,
-          ),
+            Number(pass.usageCount) || 0
+          )
         );
       }
       if (pStmts.length > 0) {
@@ -2382,7 +2089,7 @@ ON CONFLICT(id) DO UPDATE SET
     await markD1CatalogInitialized(env.DB);
     return jsonResponse(request, {
       ok: true,
-      message: "State successfully synchronized to Cloudflare D1.",
+      message: 'State successfully synchronized to Cloudflare D1.',
       syncedProductsCount: productCount,
       updatedAt: now,
     });
@@ -2391,18 +2098,11 @@ ON CONFLICT(id) DO UPDATE SET
   // =========================================================================
   // 3. PRODUCTS CATALOG MANAGEMENT (CLOUDFLARE D1)
   // =========================================================================
-  if (
-    path === "/api/club/admin/products" &&
-    (method === "PUT" || method === "POST")
-  ) {
-    const adminCheck = await authenticateRole(request, ["admin"], secret);
-    if ("error" in adminCheck) return adminCheck.error;
+  if (path === '/api/club/admin/products' && (method === 'PUT' || method === 'POST')) {
+    const adminCheck = await authenticateRole(request, ['admin'], secret);
+    if ('error' in adminCheck) return adminCheck.error;
     if (!env.DB) {
-      return jsonResponse(
-        request,
-        { error: "Cloudflare D1 binding DB is not bound." },
-        503,
-      );
+      return jsonResponse(request, { error: 'Cloudflare D1 binding DB is not bound.' }, 503);
     }
 
     const body = (await request.json().catch(() => ({}))) as {
@@ -2413,36 +2113,26 @@ ON CONFLICT(id) DO UPDATE SET
     const products = Array.isArray(body.products)
       ? body.products
       : body.product
-        ? [body.product]
-        : null;
+      ? [body.product]
+      : null;
 
     if (!products) {
-      return jsonResponse(
-        request,
-        { error: "Products payload is required." },
-        400,
-      );
+      return jsonResponse(request, { error: 'Products payload is required.' }, 400);
     }
 
     const now = new Date().toISOString();
     const stmts: D1PreparedStatement[] = [];
-    const lowStockList: Array<{ id: string; title: string; stock: number }> =
-      [];
+    const lowStockList: Array<{ id: string; title: string; stock: number }> = [];
 
     for (const p of products) {
-      const pid = String(p.id || "").trim();
-      const title = String(p.title || "").trim();
+      const pid = String(p.id || '').trim();
+      const title = String(p.title || '').trim();
       if (!pid || !title) continue;
       const gallery = Array.isArray(p.gallery)
-        ? p.gallery.filter(
-            (x): x is string => typeof x === "string" && Boolean(x.trim()),
-          )
+        ? p.gallery.filter((x): x is string => typeof x === 'string' && Boolean(x.trim()))
         : [];
-      const imgUrl = String(p.imageUrl || "").trim() || gallery[0] || "";
-      const sizes =
-        Array.isArray(p.sizes) && p.sizes.length > 0
-          ? p.sizes
-          : ["S", "M", "L", "XL"];
+      const imgUrl = String(p.imageUrl || '').trim() || gallery[0] || '';
+      const sizes = Array.isArray(p.sizes) && p.sizes.length > 0 ? p.sizes : ['S', 'M', 'L', 'XL'];
       const cleanStock = Math.max(0, Math.floor(Number(p.stock) || 0));
       const isActive = p.active !== false ? 1 : 0;
 
@@ -2450,9 +2140,9 @@ ON CONFLICT(id) DO UPDATE SET
         lowStockList.push({ id: pid, title, stock: cleanStock });
       }
 
-      stmts.push(
-        env.DB.prepare(
-          `INSERT INTO products (
+    stmts.push(
+  env.DB.prepare(
+    `INSERT INTO products (
       id, title, category, description, image_url, back_image_url, gallery_json,
       price, on_sale, old_price, sale_price, sizes_json, stock, featured, active,
       is_mystery, mystery_config_json, created_at, updated_at
@@ -2465,33 +2155,34 @@ ON CONFLICT(id) DO UPDATE SET
       active = excluded.active,
       is_mystery = excluded.is_mystery,
       mystery_config_json = excluded.mystery_config_json,
-      updated_at = excluded.updated_at`,
-        ).bind(
-          pid,
-          title,
-          String(p.category || "SHELLS"),
-          String(p.description || ""),
-          imgUrl,
-          p.backImageUrl ? String(p.backImageUrl) : null,
-          JSON.stringify(gallery.length > 0 ? gallery : imgUrl ? [imgUrl] : []),
-          Math.max(0, Number(p.price) || 0),
-          p.onSale ? 1 : 0,
-          Math.max(0, Number(p.oldPrice) || 0),
-          Math.max(0, Number(p.salePrice) || 0),
-          JSON.stringify(sizes),
-          cleanStock,
-          p.featured ? 1 : 0,
-          isActive,
-          p.isMystery ? 1 : 0,
-          JSON.stringify(
-            p.mysteryConfig && typeof p.mysteryConfig === "object"
-              ? p.mysteryConfig
-              : {},
-          ),
-          String(p.createdAt || now),
-          now,
-        ),
-      );
+      updated_at = excluded.updated_at`
+  ).bind(
+    pid,
+    title,
+    String(p.category || 'SHELLS'),
+    String(p.description || ''),
+    imgUrl,
+    p.backImageUrl ? String(p.backImageUrl) : null,
+    JSON.stringify(gallery.length > 0 ? gallery : imgUrl ? [imgUrl] : []),
+    Math.max(0, Number(p.price) || 0),
+    p.onSale ? 1 : 0,
+    Math.max(0, Number(p.oldPrice) || 0),
+    Math.max(0, Number(p.salePrice) || 0),
+    JSON.stringify(sizes),
+    cleanStock,
+    p.featured ? 1 : 0,
+    isActive,
+    p.isMystery ? 1 : 0,
+    JSON.stringify(
+      p.mysteryConfig && typeof p.mysteryConfig === 'object'
+        ? p.mysteryConfig
+        : {}
+    ),
+    String(p.createdAt || now),
+    now
+  )
+);
+
     }
 
     if (stmts.length > 0) {
@@ -2504,81 +2195,58 @@ ON CONFLICT(id) DO UPDATE SET
         env.DB,
         env,
         {
-          type: "low_stock",
-          category: "orders",
-          title:
-            ls.stock === 0
-              ? `Out of Stock — ${ls.title}`
-              : `Low Stock (${ls.stock} left) — ${ls.title}`,
+          type: 'low_stock',
+          category: 'orders',
+          title: ls.stock === 0 ? `Out of Stock — ${ls.title}` : `Low Stock (${ls.stock} left) — ${ls.title}`,
           description: `${ls.title} currently has ${ls.stock} unit(s) remaining in D1 inventory.`,
-          targetSection: "products",
+          targetSection: 'products',
           dedupeKey: `low_stock:${ls.id}:${ls.stock}`,
         },
-        waitUntil,
+        waitUntil
       );
     }
     return jsonResponse(request, { ok: true, savedCount: stmts.length });
   }
 
-  if (path.startsWith("/api/club/admin/products/") && method === "DELETE") {
-    const adminCheck = await authenticateRole(request, ["admin"], secret);
-    if ("error" in adminCheck) return adminCheck.error;
+  if (path.startsWith('/api/club/admin/products/') && method === 'DELETE') {
+    const adminCheck = await authenticateRole(request, ['admin'], secret);
+    if ('error' in adminCheck) return adminCheck.error;
     if (!env.DB) {
-      return jsonResponse(
-        request,
-        { error: "Cloudflare D1 binding DB is not bound." },
-        503,
-      );
+      return jsonResponse(request, { error: 'Cloudflare D1 binding DB is not bound.' }, 503);
     }
-    const productId = decodeURIComponent(
-      path.replace("/api/club/admin/products/", "").trim(),
-    );
+    const productId = decodeURIComponent(path.replace('/api/club/admin/products/', '').trim());
     if (!productId) {
-      return jsonResponse(request, { error: "Product ID is required." }, 400);
+      return jsonResponse(request, { error: 'Product ID is required.' }, 400);
     }
-    const existing = await env.DB.prepare(
-      "SELECT id FROM products WHERE id = ?",
-    )
+    const existing = await env.DB.prepare('SELECT id FROM products WHERE id = ?')
       .bind(productId)
       .first<{ id: string }>();
     if (!existing) {
-      return jsonResponse(request, { error: "Product not found." }, 404);
+      return jsonResponse(request, { error: 'Product not found.' }, 404);
     }
-    await env.DB.prepare("DELETE FROM products WHERE id = ?")
-      .bind(productId)
-      .run();
+    await env.DB.prepare('DELETE FROM products WHERE id = ?').bind(productId).run();
     await markD1CatalogInitialized(env.DB);
     return jsonResponse(request, { ok: true, deletedId: productId });
   }
 
-  if (path === "/api/club/admin/products" && method === "DELETE") {
-    const adminCheck = await authenticateRole(request, ["admin"], secret);
-    if ("error" in adminCheck) return adminCheck.error;
+  if (path === '/api/club/admin/products' && method === 'DELETE') {
+    const adminCheck = await authenticateRole(request, ['admin'], secret);
+    if ('error' in adminCheck) return adminCheck.error;
     if (!env.DB) {
-      return jsonResponse(
-        request,
-        { error: "Cloudflare D1 binding DB is not bound." },
-        503,
-      );
+      return jsonResponse(request, { error: 'Cloudflare D1 binding DB is not bound.' }, 503);
     }
     const body = (await request.json().catch(() => ({}))) as { id?: string };
-    const productId = String(
-      body.id || url.searchParams.get("id") || "",
-    ).trim();
+    const productId = String(body.id || url.searchParams.get('id') || '').trim();
     if (!productId) {
-      return jsonResponse(request, { error: "Product ID is required." }, 400);
+      return jsonResponse(request, { error: 'Product ID is required.' }, 400);
     }
-    const existing = await env.DB.prepare(
-      "SELECT id FROM products WHERE id = ?",
-    )
+    const existing = await env.DB.prepare('SELECT id FROM products WHERE id = ?')
       .bind(productId)
       .first<{ id: string }>();
     if (!existing) {
-      return jsonResponse(request, { error: "Product not found." }, 404);
+      return jsonResponse(request, { error: 'Product not found.' }, 404);
     }
-    await env.DB.prepare("DELETE FROM products WHERE id = ?")
-      .bind(productId)
-      .run();
+    await env.DB.prepare('DELETE FROM products WHERE id = ?').bind(productId).run();
     await markD1CatalogInitialized(env.DB);
     return jsonResponse(request, { ok: true, deletedId: productId });
   }
@@ -2586,78 +2254,53 @@ ON CONFLICT(id) DO UPDATE SET
   // =========================================================================
   // 4. ORDERS INGESTION, SERVER PRICING & MANAGEMENT (CLOUDFLARE D1)
   // =========================================================================
-  if (path === "/api/club/orders" && method === "POST") {
+  if (path === '/api/club/orders' && method === 'POST') {
     if (!env.DB) {
-      return jsonResponse(
-        request,
-        { error: "Cloudflare D1 binding DB is not bound." },
-        503,
-      );
+      return jsonResponse(request, { error: 'Cloudflare D1 binding DB is not bound.' }, 503);
     }
 
-    const body = (await request.json().catch(() => ({}))) as Record<
-      string,
-      unknown
-    >;
-    const customerName = String(body.customerName || "").trim();
-    const phone = String(body.phone || "").trim();
-    const address = String(body.address || "").trim();
-    const city = String(body.city || "").trim();
+    const body = (await request.json().catch(() => ({}))) as Record<string, unknown>;
+    const customerName = String(body.customerName || '').trim();
+    const phone = String(body.phone || '').trim();
+    const address = String(body.address || '').trim();
+    const city = String(body.city || '').trim();
     const rawItems = Array.isArray(body.items) ? body.items : [];
 
     if (!customerName || !phone || !address || !city) {
       return jsonResponse(
         request,
-        { error: "Customer name, phone, address, and city are required." },
-        400,
+        { error: 'Customer name, phone, address, and city are required.' },
+        400
       );
     }
     if (rawItems.length === 0) {
-      return jsonResponse(
-        request,
-        { error: "Order must contain at least one product item." },
-        400,
-      );
+      return jsonResponse(request, { error: 'Order must contain at least one product item.' }, 400);
     }
 
-    const settings = await getD1Setting<Record<string, unknown> | null>(
-      env.DB,
-      "general",
-      null,
-    );
+    const settings = await getD1Setting<Record<string, unknown> | null>(env.DB, 'general', null);
     const verifiedItems: Array<Record<string, unknown>> = [];
     let serverSubtotal = 0;
 
     for (const rawItem of rawItems as Array<Record<string, unknown>>) {
-      const productId = String(rawItem.productId || rawItem.id || "").trim();
+      const productId = String(rawItem.productId || rawItem.id || '').trim();
       const quantity = Math.floor(Number(rawItem.quantity) || 0);
-      const size = String(rawItem.size || "M").trim() || "M";
+      const size = String(rawItem.size || 'M').trim() || 'M';
       if (!productId || quantity < 1) {
-        return jsonResponse(
-          request,
-          { error: "Invalid order item or quantity." },
-          400,
-        );
+        return jsonResponse(request, { error: 'Invalid order item or quantity.' }, 400);
       }
 
-      const row = await env.DB.prepare("SELECT * FROM products WHERE id = ?")
+      const row = await env.DB.prepare('SELECT * FROM products WHERE id = ?')
         .bind(productId)
         .first<Record<string, unknown>>();
       if (!row) {
-        return jsonResponse(
-          request,
-          { error: `Product not found in catalog (${productId}).` },
-          400,
-        );
+        return jsonResponse(request, { error: `Product not found in catalog (${productId}).` }, 400);
       }
       const product = d1RowToProduct(row);
       if (product.stock < quantity) {
         return jsonResponse(
           request,
-          {
-            error: `Insufficient stock for ${product.title} (${product.stock} remaining).`,
-          },
-          400,
+          { error: `Insufficient stock for ${product.title} (${product.stock} remaining).` },
+          400
         );
       }
 
@@ -2677,18 +2320,12 @@ ON CONFLICT(id) DO UPDATE SET
     const shippingFee = 0; // Worldwide Free Shipping policy
     const discountAmount = 0;
     const total = serverSubtotal;
-    const currency = String(settings?.currency || body.currency || "MAD");
-    const paymentMethod =
-      body.paymentMethod === "nardo_pay" ? "nardo_pay" : "whatsapp";
-    const paymentStatus =
-      paymentMethod === "nardo_pay" ? "pending_verification" : "whatsapp_order";
+    const currency = String(settings?.currency || body.currency || 'MAD');
+    const paymentMethod = body.paymentMethod === 'nardo_pay' ? 'nardo_pay' : 'whatsapp';
+    const paymentStatus = paymentMethod === 'nardo_pay' ? 'pending_verification' : 'whatsapp_order';
 
-    const id = String(
-      body.id || `ord-${Date.now()}-${Math.floor(100 + Math.random() * 900)}`,
-    );
-    const orderNumber = String(
-      body.orderNumber || `CC-${Math.floor(100000 + Math.random() * 900000)}`,
-    );
+    const id = String(body.id || `ord-${Date.now()}-${Math.floor(100 + Math.random() * 900)}`);
+    const orderNumber = String(body.orderNumber || `CC-${Math.floor(100000 + Math.random() * 900000)}`);
     const now = new Date().toISOString();
 
     await env.DB.prepare(
@@ -2696,7 +2333,7 @@ ON CONFLICT(id) DO UPDATE SET
         id, order_number, customer_name, customer_email, phone, country, country_code, dial_code,
         city, state_region, postal_code, address, items_json, subtotal, shipping_fee, discount_amount,
         total, currency, payment_method, payment_status, status, inventory_deducted, updated_at, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)`,
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)`
     )
       .bind(
         id,
@@ -2704,9 +2341,9 @@ ON CONFLICT(id) DO UPDATE SET
         customerName,
         body.customerEmail ? String(body.customerEmail).trim() : null,
         phone,
-        String(body.country || "Morocco"),
-        String(body.countryCode || "MA"),
-        String(body.dialCode || "+212"),
+        String(body.country || 'Morocco'),
+        String(body.countryCode || 'MA'),
+        String(body.dialCode || '+212'),
         city,
         body.stateRegion ? String(body.stateRegion).trim() : null,
         body.postalCode ? String(body.postalCode).trim() : null,
@@ -2719,44 +2356,42 @@ ON CONFLICT(id) DO UPDATE SET
         currency,
         paymentMethod,
         paymentStatus,
-        "pending",
+        'pending',
         now,
-        now,
+        now
       )
       .run();
 
-    const savedRow = await env.DB.prepare("SELECT * FROM orders WHERE id = ?")
+    const savedRow = await env.DB.prepare('SELECT * FROM orders WHERE id = ?')
       .bind(id)
       .first<Record<string, unknown>>();
 
     await appendD1OrderHistory(env.DB, {
       orderId: id,
       orderNumber,
-      eventType: "order_created",
-      actorRole: "customer",
-      actorEmail: body.customerEmail
-        ? String(body.customerEmail).trim()
-        : undefined,
-      details: `${customerName} placed ${paymentMethod === "nardo_pay" ? "NardoPay" : "WhatsApp"} order for ${total} ${currency} (${verifiedItems.length} item(s)).`,
+      eventType: 'order_created',
+      actorRole: 'customer',
+      actorEmail: body.customerEmail ? String(body.customerEmail).trim() : undefined,
+      details: `${customerName} placed ${paymentMethod === 'nardo_pay' ? 'NardoPay' : 'WhatsApp'} order for ${total} ${currency} (${verifiedItems.length} item(s)).`,
     });
 
     await createD1Notification(
       env.DB,
       env,
       {
-        type: "order_new",
-        category: "orders",
+        type: 'order_new',
+        category: 'orders',
         title: `New Order — ${orderNumber}`,
         description: `${customerName} • ${total} ${currency} • ${
-          paymentMethod === "nardo_pay" ? "NardoPay Pending" : "WhatsApp Order"
+          paymentMethod === 'nardo_pay' ? 'NardoPay Pending' : 'WhatsApp Order'
         }`,
         orderId: id,
         orderNumber,
         customerLabel: customerName,
-        targetSection: "orders",
+        targetSection: 'orders',
         dedupeKey: `order_new:${orderNumber}`,
       },
-      waitUntil,
+      waitUntil
     );
 
     return jsonResponse(request, {
@@ -2767,43 +2402,33 @@ ON CONFLICT(id) DO UPDATE SET
     });
   }
 
-  if (path === "/api/club/admin/orders" && method === "GET") {
-    const staffAuth = await extractAuth(request, ["admin", "owner"], secret);
+  if (path === '/api/club/admin/orders' && method === 'GET') {
+    const staffAuth = await extractAuth(request, ['admin', 'owner'], secret);
     if (!staffAuth) {
-      return jsonResponse(request, { error: "Authentication required." }, 401);
+      return jsonResponse(request, { error: 'Authentication required.' }, 401);
     }
     if (!env.DB) {
       return jsonResponse(request, { orders: [] });
     }
 
-    const rows = await env.DB.prepare(
-      "SELECT * FROM orders ORDER BY created_at DESC",
-    ).all<Record<string, unknown>>();
-    return jsonResponse(request, {
-      orders: (rows.results || []).map(d1RowToOrder),
-    });
+    const rows = await env.DB.prepare('SELECT * FROM orders ORDER BY created_at DESC').all<
+      Record<string, unknown>
+    >();
+    return jsonResponse(request, { orders: (rows.results || []).map(d1RowToOrder) });
   }
 
-  if (
-    path.startsWith("/api/club/admin/orders/") &&
-    path.endsWith("/history") &&
-    method === "GET"
-  ) {
-    const staffAuth = await extractAuth(request, ["admin", "owner"], secret);
-    if (!staffAuth)
-      return jsonResponse(request, { error: "Authentication required." }, 401);
+  if (path.startsWith('/api/club/admin/orders/') && path.endsWith('/history') && method === 'GET') {
+    const staffAuth = await extractAuth(request, ['admin', 'owner'], secret);
+    if (!staffAuth) return jsonResponse(request, { error: 'Authentication required.' }, 401);
     if (!env.DB) return jsonResponse(request, { history: [] });
 
     const orderId = decodeURIComponent(
-      path
-        .replace("/api/club/admin/orders/", "")
-        .replace("/history", "")
-        .trim(),
+      path.replace('/api/club/admin/orders/', '').replace('/history', '').trim()
     );
     const rows = await env.DB.prepare(
       `SELECT * FROM order_history
        WHERE order_id = ? OR order_number = ?
-       ORDER BY created_at DESC`,
+       ORDER BY created_at DESC`
     )
       .bind(orderId, orderId)
       .all<Record<string, unknown>>();
@@ -2816,63 +2441,39 @@ ON CONFLICT(id) DO UPDATE SET
       actorRole: String(r.actor_role),
       actorEmail: r.actor_email ? String(r.actor_email) : undefined,
       details: String(r.details),
-      metadata: safeJsonParse<Record<string, unknown> | undefined>(
-        r.metadata_json,
-        undefined,
-      ),
+      metadata: safeJsonParse<Record<string, unknown> | undefined>(r.metadata_json, undefined),
       createdAt: String(r.created_at),
     }));
     return jsonResponse(request, { history });
   }
 
-  if (
-    path.startsWith("/api/club/admin/orders/") &&
-    path.endsWith("/confirm") &&
-    method === "POST"
-  ) {
-    const staffAuth = await extractAuth(request, ["admin", "owner"], secret);
-    if (!staffAuth)
-      return jsonResponse(request, { error: "Authentication required." }, 401);
-    if (!env.DB)
-      return jsonResponse(
-        request,
-        { error: "Cloudflare D1 binding DB is not bound." },
-        503,
-      );
+  if (path.startsWith('/api/club/admin/orders/') && path.endsWith('/confirm') && method === 'POST') {
+    const staffAuth = await extractAuth(request, ['admin', 'owner'], secret);
+    if (!staffAuth) return jsonResponse(request, { error: 'Authentication required.' }, 401);
+    if (!env.DB) return jsonResponse(request, { error: 'Cloudflare D1 binding DB is not bound.' }, 503);
 
     const orderId = decodeURIComponent(
-      path
-        .replace("/api/club/admin/orders/", "")
-        .replace("/confirm", "")
-        .trim(),
+      path.replace('/api/club/admin/orders/', '').replace('/confirm', '').trim()
     );
-    const existingRow = await env.DB.prepare(
-      "SELECT * FROM orders WHERE id = ? OR order_number = ?",
-    )
+    const existingRow = await env.DB.prepare('SELECT * FROM orders WHERE id = ? OR order_number = ?')
       .bind(orderId, orderId)
       .first<Record<string, unknown>>();
     if (!existingRow) {
-      return jsonResponse(request, { error: "Order not found." }, 404);
+      return jsonResponse(request, { error: 'Order not found.' }, 404);
     }
-    if (String(existingRow.status) === "cancelled") {
-      return jsonResponse(
-        request,
-        { error: "Cancelled orders cannot be confirmed." },
-        400,
-      );
+    if (String(existingRow.status) === 'cancelled') {
+      return jsonResponse(request, { error: 'Cancelled orders cannot be confirmed.' }, 400);
     }
 
     const now = new Date().toISOString();
-    await env.DB.prepare(
-      "UPDATE orders SET status = ?, updated_at = ? WHERE id = ?",
-    )
-      .bind("confirmed", now, String(existingRow.id))
+    await env.DB.prepare('UPDATE orders SET status = ?, updated_at = ? WHERE id = ?')
+      .bind('confirmed', now, String(existingRow.id))
       .run();
 
     await appendD1OrderHistory(env.DB, {
       orderId: String(existingRow.id),
       orderNumber: String(existingRow.order_number),
-      eventType: "order_confirmed",
+      eventType: 'order_confirmed',
       actorRole: staffAuth.role,
       actorEmail: staffAuth.email,
       details: `Order confirmed for fulfillment by ${staffAuth.email || staffAuth.role}.`,
@@ -2882,20 +2483,20 @@ ON CONFLICT(id) DO UPDATE SET
       env.DB,
       env,
       {
-        type: "order_confirmed",
-        category: "orders",
+        type: 'order_confirmed',
+        category: 'orders',
         title: `Order Confirmed — ${String(existingRow.order_number)}`,
-        description: `${String(existingRow.customer_name || "Customer")} • Confirmed by ${staffAuth.role}.`,
+        description: `${String(existingRow.customer_name || 'Customer')} • Confirmed by ${staffAuth.role}.`,
         orderId: String(existingRow.id),
         orderNumber: String(existingRow.order_number),
-        customerLabel: String(existingRow.customer_name || ""),
-        targetSection: "orders",
+        customerLabel: String(existingRow.customer_name || ''),
+        targetSection: 'orders',
         dedupeKey: `order_confirmed:${String(existingRow.order_number)}:${now.slice(0, 16)}`,
       },
-      waitUntil,
+      waitUntil
     );
 
-    const updatedRow = await env.DB.prepare("SELECT * FROM orders WHERE id = ?")
+    const updatedRow = await env.DB.prepare('SELECT * FROM orders WHERE id = ?')
       .bind(String(existingRow.id))
       .first<Record<string, unknown>>();
     return jsonResponse(request, {
@@ -2904,40 +2505,25 @@ ON CONFLICT(id) DO UPDATE SET
     });
   }
 
-  if (
-    path.startsWith("/api/club/admin/orders/") &&
-    path.endsWith("/cancel") &&
-    method === "POST"
-  ) {
-    const staffAuth = await extractAuth(request, ["admin", "owner"], secret);
-    if (!staffAuth)
-      return jsonResponse(request, { error: "Authentication required." }, 401);
-    if (!env.DB)
-      return jsonResponse(
-        request,
-        { error: "Cloudflare D1 binding DB is not bound." },
-        503,
-      );
+  if (path.startsWith('/api/club/admin/orders/') && path.endsWith('/cancel') && method === 'POST') {
+    const staffAuth = await extractAuth(request, ['admin', 'owner'], secret);
+    if (!staffAuth) return jsonResponse(request, { error: 'Authentication required.' }, 401);
+    if (!env.DB) return jsonResponse(request, { error: 'Cloudflare D1 binding DB is not bound.' }, 503);
 
     const orderId = decodeURIComponent(
-      path.replace("/api/club/admin/orders/", "").replace("/cancel", "").trim(),
+      path.replace('/api/club/admin/orders/', '').replace('/cancel', '').trim()
     );
-    const body = (await request.json().catch(() => ({}))) as {
-      reason?: string;
-    };
+    const body = (await request.json().catch(() => ({}))) as { reason?: string };
     const result = await cancelD1OrderAtomically(
       env.DB,
       env,
       orderId,
-      {
-        role: staffAuth.role === "owner" ? "owner" : "admin",
-        email: staffAuth.email,
-      },
-      String(body.reason || ""),
-      waitUntil,
+      { role: staffAuth.role === 'owner' ? 'owner' : 'admin', email: staffAuth.email },
+      String(body.reason || ''),
+      waitUntil
     );
     if (!result.found) {
-      return jsonResponse(request, { error: "Order not found." }, 404);
+      return jsonResponse(request, { error: 'Order not found.' }, 404);
     }
     return jsonResponse(request, {
       ok: true,
@@ -2947,56 +2533,40 @@ ON CONFLICT(id) DO UPDATE SET
     });
   }
 
-  if (path.startsWith("/api/club/admin/orders/") && method === "PATCH") {
-    const staffAuth = await extractAuth(request, ["admin", "owner"], secret);
+  if (path.startsWith('/api/club/admin/orders/') && method === 'PATCH') {
+    const staffAuth = await extractAuth(request, ['admin', 'owner'], secret);
     if (!staffAuth) {
-      return jsonResponse(request, { error: "Authentication required." }, 401);
+      return jsonResponse(request, { error: 'Authentication required.' }, 401);
     }
     if (!env.DB) {
-      return jsonResponse(
-        request,
-        { error: "Cloudflare D1 binding DB is not bound." },
-        503,
-      );
+      return jsonResponse(request, { error: 'Cloudflare D1 binding DB is not bound.' }, 503);
     }
-    const orderId = decodeURIComponent(
-      path.replace("/api/club/admin/orders/", "").trim(),
-    );
-    const body = (await request.json().catch(() => ({}))) as {
-      status?: string;
-      reason?: string;
-    };
+    const orderId = decodeURIComponent(path.replace('/api/club/admin/orders/', '').trim());
+    const body = (await request.json().catch(() => ({}))) as { status?: string; reason?: string };
     const allowed = new Set([
-      "pending",
-      "paid",
-      "confirmed",
-      "shipped",
-      "delivered",
-      "completed",
-      "cancelled",
+      'pending',
+      'paid',
+      'confirmed',
+      'shipped',
+      'delivered',
+      'completed',
+      'cancelled',
     ]);
     if (!body.status || !allowed.has(body.status)) {
-      return jsonResponse(
-        request,
-        { error: "Valid order status is required." },
-        400,
-      );
+      return jsonResponse(request, { error: 'Valid order status is required.' }, 400);
     }
 
-    if (body.status === "cancelled") {
+    if (body.status === 'cancelled') {
       const cancelRes = await cancelD1OrderAtomically(
         env.DB,
         env,
         orderId,
-        {
-          role: staffAuth.role === "owner" ? "owner" : "admin",
-          email: staffAuth.email,
-        },
-        String(body.reason || ""),
-        waitUntil,
+        { role: staffAuth.role === 'owner' ? 'owner' : 'admin', email: staffAuth.email },
+        String(body.reason || ''),
+        waitUntil
       );
       if (!cancelRes.found) {
-        return jsonResponse(request, { error: "Order not found." }, 404);
+        return jsonResponse(request, { error: 'Order not found.' }, 404);
       }
       return jsonResponse(request, {
         ok: true,
@@ -3006,40 +2576,35 @@ ON CONFLICT(id) DO UPDATE SET
     }
 
     const existing = await env.DB.prepare(
-      "SELECT id, order_number, status FROM orders WHERE id = ? OR order_number = ?",
+      'SELECT id, order_number, status FROM orders WHERE id = ? OR order_number = ?'
     )
       .bind(orderId, orderId)
       .first<{ id: string; order_number: string; status: string }>();
     if (!existing) {
-      return jsonResponse(request, { error: "Order not found." }, 404);
+      return jsonResponse(request, { error: 'Order not found.' }, 404);
     }
-    if (existing.status === "cancelled") {
+    if (existing.status === 'cancelled') {
       return jsonResponse(
         request,
-        {
-          error:
-            "Cancelled orders cannot be transitioned back to active fulfillment.",
-        },
-        400,
+        { error: 'Cancelled orders cannot be transitioned back to active fulfillment.' },
+        400
       );
     }
 
-    await env.DB.prepare(
-      "UPDATE orders SET status = ?, updated_at = ? WHERE id = ?",
-    )
+    await env.DB.prepare('UPDATE orders SET status = ?, updated_at = ? WHERE id = ?')
       .bind(body.status, new Date().toISOString(), existing.id)
       .run();
 
     await appendD1OrderHistory(env.DB, {
       orderId: existing.id,
       orderNumber: existing.order_number,
-      eventType: "status_updated",
+      eventType: 'status_updated',
       actorRole: staffAuth.role,
       actorEmail: staffAuth.email,
       details: `Order status changed from ${existing.status} to ${body.status}.`,
     });
 
-    const updatedRow = await env.DB.prepare("SELECT * FROM orders WHERE id = ?")
+    const updatedRow = await env.DB.prepare('SELECT * FROM orders WHERE id = ?')
       .bind(existing.id)
       .first<Record<string, unknown>>();
     return jsonResponse(request, {
@@ -3051,29 +2616,16 @@ ON CONFLICT(id) DO UPDATE SET
   // =========================================================================
   // 5. EARLY ACCESS REGISTRATION & SUBSCRIBERS (CLOUDFLARE D1)
   // =========================================================================
-  if (path === "/api/club/early-access/register" && method === "POST") {
+  if (path === '/api/club/early-access/register' && method === 'POST') {
     if (!env.DB) {
-      return jsonResponse(
-        request,
-        { error: "Cloudflare D1 binding DB is not bound." },
-        503,
-      );
+      return jsonResponse(request, { error: 'Cloudflare D1 binding DB is not bound.' }, 503);
     }
-    const body = (await request.json().catch(() => ({}))) as Record<
-      string,
-      unknown
-    >;
-    const contact = String(body.contact || "")
-      .trim()
-      .toLowerCase();
-    const type = body.type === "phone" ? "phone" : "email";
+    const body = (await request.json().catch(() => ({}))) as Record<string, unknown>;
+    const contact = String(body.contact || '').trim().toLowerCase();
+    const type = body.type === 'phone' ? 'phone' : 'email';
 
-    if (!contact || (type === "email" && !isValidEmail(contact))) {
-      return jsonResponse(
-        request,
-        { error: "Valid contact is required." },
-        400,
-      );
+    if (!contact || (type === 'email' && !isValidEmail(contact))) {
+      return jsonResponse(request, { error: 'Valid contact is required.' }, 400);
     }
 
     const id = String(body.id || `sub-${Date.now()}`);
@@ -3083,7 +2635,7 @@ ON CONFLICT(id) DO UPDATE SET
         id, contact, type, country_code, country_name, dial_code, status, created_at
       ) VALUES (?, ?, ?, ?, ?, ?, 'pending', ?)
       ON CONFLICT(contact) DO UPDATE SET
-        country_code = excluded.country_code, country_name = excluded.country_name, dial_code = excluded.dial_code`,
+        country_code = excluded.country_code, country_name = excluded.country_name, dial_code = excluded.dial_code`
     )
       .bind(
         id,
@@ -3092,7 +2644,7 @@ ON CONFLICT(id) DO UPDATE SET
         body.countryCode ? String(body.countryCode) : null,
         body.countryName ? String(body.countryName) : null,
         body.dialCode ? String(body.dialCode) : null,
-        now,
+        now
       )
       .run();
 
@@ -3100,66 +2652,58 @@ ON CONFLICT(id) DO UPDATE SET
       env.DB,
       env,
       {
-        type: "early_access_request",
-        category: "early_access",
-        title: "New Early Access Request",
+        type: 'early_access_request',
+        category: 'early_access',
+        title: 'New Early Access Request',
         description: `${contact} (${body.countryName ? String(body.countryName) : type.toUpperCase()}) requested Early Access.`,
         subscriberId: id,
         customerLabel: contact,
-        targetSection: "early_access",
+        targetSection: 'early_access',
         dedupeKey: `ea_req:${contact}:${now.slice(0, 13)}`,
       },
-      waitUntil,
+      waitUntil
     );
 
     return jsonResponse(request, { ok: true, id });
   }
 
-  if (path === "/api/club/admin/subscribers" && method === "GET") {
-    const staffAuth = await extractAuth(request, ["admin", "owner"], secret);
+  if (path === '/api/club/admin/subscribers' && method === 'GET') {
+    const staffAuth = await extractAuth(request, ['admin', 'owner'], secret);
     if (!staffAuth) {
-      return jsonResponse(request, { error: "Authentication required." }, 401);
+      return jsonResponse(request, { error: 'Authentication required.' }, 401);
     }
     if (!env.DB) {
       return jsonResponse(request, { subscribers: [] });
     }
 
-    const rows = await env.DB.prepare(
-      "SELECT * FROM subscribers ORDER BY created_at DESC",
-    ).all<Record<string, unknown>>();
+    const rows = await env.DB.prepare('SELECT * FROM subscribers ORDER BY created_at DESC').all<
+      Record<string, unknown>
+    >();
     const subscribers = (rows.results || []).map((r) => ({
       id: String(r.id),
       contact: String(r.contact),
-      type: String(r.type || "email"),
+      type: String(r.type || 'email'),
       countryCode: r.country_code ? String(r.country_code) : undefined,
       countryName: r.country_name ? String(r.country_name) : undefined,
       dialCode: r.dial_code ? String(r.dial_code) : undefined,
-      status: String(r.status || "pending"),
+      status: String(r.status || 'pending'),
       createdAt: String(r.created_at),
       codeSent: Boolean(r.code_sent),
       sentCode: r.sent_code ? String(r.sent_code) : undefined,
       lastSentAt: r.last_sent_at ? String(r.last_sent_at) : undefined,
-      emailStatus: String(r.email_status || "not_sent"),
+      emailStatus: String(r.email_status || 'not_sent'),
       resendMessage: r.resend_message ? String(r.resend_message) : undefined,
     }));
 
     return jsonResponse(request, { subscribers });
   }
 
-  if (path.startsWith("/api/club/admin/subscribers/") && method === "PATCH") {
-    const staffAuth = await extractAuth(request, ["admin", "owner"], secret);
-    if (!staffAuth)
-      return jsonResponse(request, { error: "Authentication required." }, 401);
-    if (!env.DB)
-      return jsonResponse(
-        request,
-        { error: "Cloudflare D1 binding DB is not bound." },
-        503,
-      );
+  if (path.startsWith('/api/club/admin/subscribers/') && method === 'PATCH') {
+    const staffAuth = await extractAuth(request, ['admin', 'owner'], secret);
+    if (!staffAuth) return jsonResponse(request, { error: 'Authentication required.' }, 401);
+    if (!env.DB) return jsonResponse(request, { error: 'Cloudflare D1 binding DB is not bound.' }, 503);
 
-    const subId = decodeURIComponent(
-      path.replace("/api/club/admin/subscribers/", "").trim(),
-    );
+    const subId = decodeURIComponent(path.replace('/api/club/admin/subscribers/', '').trim());
     const body = (await request.json().catch(() => ({}))) as {
       status?: string;
       codeSent?: boolean;
@@ -3167,43 +2711,33 @@ ON CONFLICT(id) DO UPDATE SET
       emailStatus?: string;
       resendMessage?: string;
     };
-    const existing = await env.DB.prepare(
-      "SELECT id, contact, status FROM subscribers WHERE id = ?",
-    )
+    const existing = await env.DB.prepare('SELECT id, contact, status FROM subscribers WHERE id = ?')
       .bind(subId)
       .first<{ id: string; contact: string; status: string }>();
-    if (!existing)
-      return jsonResponse(request, { error: "Subscriber not found." }, 404);
+    if (!existing) return jsonResponse(request, { error: 'Subscriber not found.' }, 404);
 
-    if (
-      body.status &&
-      ["pending", "approved", "rejected"].includes(body.status)
-    ) {
-      await env.DB.prepare("UPDATE subscribers SET status = ? WHERE id = ?")
+    if (body.status && ['pending', 'approved', 'rejected'].includes(body.status)) {
+      await env.DB.prepare('UPDATE subscribers SET status = ? WHERE id = ?')
         .bind(body.status, subId)
         .run();
-      if (body.status === "approved" && existing.status !== "approved") {
+      if (body.status === 'approved' && existing.status !== 'approved') {
         await createD1Notification(
           env.DB,
           env,
           {
-            type: "early_access_approved",
-            category: "early_access",
-            title: "Early Access Approved",
+            type: 'early_access_approved',
+            category: 'early_access',
+            title: 'Early Access Approved',
             description: `${existing.contact} approved by ${staffAuth.role}.`,
             subscriberId: subId,
             customerLabel: existing.contact,
-            targetSection: "early_access",
+            targetSection: 'early_access',
           },
-          waitUntil,
+          waitUntil
         );
       }
     }
-    if (
-      body.codeSent !== undefined ||
-      body.emailStatus !== undefined ||
-      body.sentCode !== undefined
-    ) {
+    if (body.codeSent !== undefined || body.emailStatus !== undefined || body.sentCode !== undefined) {
       await env.DB.prepare(
         `UPDATE subscribers
          SET code_sent = COALESCE(?, code_sent),
@@ -3211,7 +2745,7 @@ ON CONFLICT(id) DO UPDATE SET
              last_sent_at = COALESCE(?, last_sent_at),
              email_status = COALESCE(?, email_status),
              resend_message = COALESCE(?, resend_message)
-         WHERE id = ?`,
+         WHERE id = ?`
       )
         .bind(
           body.codeSent === undefined ? null : body.codeSent ? 1 : 0,
@@ -3219,75 +2753,65 @@ ON CONFLICT(id) DO UPDATE SET
           body.codeSent ? new Date().toISOString() : null,
           body.emailStatus ?? null,
           body.resendMessage ?? null,
-          subId,
+          subId
         )
         .run();
 
-      if (body.emailStatus === "sent") {
+      if (body.emailStatus === 'sent') {
         await createD1Notification(
           env.DB,
           env,
           {
-            type: "early_access_email_sent",
-            category: "early_access",
-            title: "Early Access Email Sent",
-            description: `Passcode ${body.sentCode || ""} delivered to ${existing.contact}.`,
+            type: 'early_access_email_sent',
+            category: 'early_access',
+            title: 'Early Access Email Sent',
+            description: `Passcode ${body.sentCode || ''} delivered to ${existing.contact}.`,
             subscriberId: subId,
             customerLabel: existing.contact,
-            targetSection: "early_access",
+            targetSection: 'early_access',
           },
-          waitUntil,
+          waitUntil
         );
-      } else if (body.emailStatus === "failed") {
+      } else if (body.emailStatus === 'failed') {
         await createD1Notification(
           env.DB,
           env,
           {
-            type: "early_access_email_failed",
-            category: "email_errors",
-            title: "Early Access Email Failed",
-            description: `Failed sending code to ${existing.contact}: ${body.resendMessage || "Resend error"}`,
+            type: 'early_access_email_failed',
+            category: 'email_errors',
+            title: 'Early Access Email Failed',
+            description: `Failed sending code to ${existing.contact}: ${body.resendMessage || 'Resend error'}`,
             subscriberId: subId,
             customerLabel: existing.contact,
-            targetSection: "early_access",
+            targetSection: 'early_access',
           },
-          waitUntil,
+          waitUntil
         );
       }
     }
     return jsonResponse(request, { ok: true, id: subId });
   }
 
-  if (path.startsWith("/api/club/admin/subscribers/") && method === "DELETE") {
-    const staffAuth = await extractAuth(request, ["admin", "owner"], secret);
-    if (!staffAuth)
-      return jsonResponse(request, { error: "Authentication required." }, 401);
-    if (!env.DB)
-      return jsonResponse(
-        request,
-        { error: "Cloudflare D1 binding DB is not bound." },
-        503,
-      );
+  if (path.startsWith('/api/club/admin/subscribers/') && method === 'DELETE') {
+    const staffAuth = await extractAuth(request, ['admin', 'owner'], secret);
+    if (!staffAuth) return jsonResponse(request, { error: 'Authentication required.' }, 401);
+    if (!env.DB) return jsonResponse(request, { error: 'Cloudflare D1 binding DB is not bound.' }, 503);
 
-    const subId = decodeURIComponent(
-      path.replace("/api/club/admin/subscribers/", "").trim(),
-    );
-    await env.DB.prepare("DELETE FROM subscribers WHERE id = ?")
-      .bind(subId)
-      .run();
+    const subId = decodeURIComponent(path.replace('/api/club/admin/subscribers/', '').trim());
+    await env.DB.prepare('DELETE FROM subscribers WHERE id = ?').bind(subId).run();
     return jsonResponse(request, { ok: true, deletedId: subId });
   }
 
   // =========================================================================
   // 6. EARLY ACCESS SCHEDULER CRUD (CLOUDFLARE D1)
   // =========================================================================
-  if (path === "/api/club/admin/schedules" && method === "GET") {
-    const adminCheck = await authenticateRole(request, ["admin"], secret);
-    if ("error" in adminCheck) return adminCheck.error;
+  if (path === '/api/club/admin/schedules' && method === 'GET') {
+    const adminCheck = await authenticateRole(request, ['admin'], secret);
+    if ('error' in adminCheck) return adminCheck.error;
     if (!env.DB) {
       return jsonResponse(request, {
         globalEnabled: true,
-        resendConfigured: Boolean((env.RESEND_API_KEY || "").trim()),
+        resendConfigured: Boolean((env.RESEND_API_KEY || '').trim()),
         workerIntervalSeconds: 300,
         schedules: [],
       });
@@ -3295,98 +2819,61 @@ ON CONFLICT(id) DO UPDATE SET
     return jsonResponse(request, await listD1SchedulerState(env.DB, env));
   }
 
-  if (path === "/api/club/admin/schedules/settings" && method === "PUT") {
-    const adminCheck = await authenticateRole(request, ["admin"], secret);
-    if ("error" in adminCheck) return adminCheck.error;
-    if (!env.DB)
-      return jsonResponse(
-        request,
-        { error: "Cloudflare D1 binding DB is not bound." },
-        503,
-      );
-    const body = (await request.json().catch(() => ({}))) as {
-      globalEnabled?: unknown;
-    };
-    if (typeof body.globalEnabled !== "boolean") {
-      return jsonResponse(
-        request,
-        { error: "globalEnabled boolean is required." },
-        400,
-      );
+  if (path === '/api/club/admin/schedules/settings' && method === 'PUT') {
+    const adminCheck = await authenticateRole(request, ['admin'], secret);
+    if ('error' in adminCheck) return adminCheck.error;
+    if (!env.DB) return jsonResponse(request, { error: 'Cloudflare D1 binding DB is not bound.' }, 503);
+    const body = (await request.json().catch(() => ({}))) as { globalEnabled?: unknown };
+    if (typeof body.globalEnabled !== 'boolean') {
+      return jsonResponse(request, { error: 'globalEnabled boolean is required.' }, 400);
     }
-    await setD1Setting(env.DB, "scheduler_settings", {
-      globalEnabled: body.globalEnabled,
-    });
+    await setD1Setting(env.DB, 'scheduler_settings', { globalEnabled: body.globalEnabled });
     return jsonResponse(request, await listD1SchedulerState(env.DB, env));
   }
 
-  if (
-    (path === "/api/club/admin/schedules" || path === "/api/club/schedule") &&
-    method === "POST"
-  ) {
-    const adminCheck = await authenticateRole(request, ["admin"], secret);
-    if ("error" in adminCheck) return adminCheck.error;
-    if (!env.DB)
-      return jsonResponse(
-        request,
-        { error: "Cloudflare D1 binding DB is not bound." },
-        503,
-      );
+  if ((path === '/api/club/admin/schedules' || path === '/api/club/schedule') && method === 'POST') {
+    const adminCheck = await authenticateRole(request, ['admin'], secret);
+    if ('error' in adminCheck) return adminCheck.error;
+    if (!env.DB) return jsonResponse(request, { error: 'Cloudflare D1 binding DB is not bound.' }, 503);
 
-    const body = (await request.json().catch(() => ({}))) as Record<
-      string,
-      unknown
-    >;
-    const passcode = String(body.passcode || "")
-      .trim()
-      .toUpperCase();
-    const scheduledDate = String(body.scheduledDate || "").trim();
-    const scheduledTime = String(body.scheduledTime || "").trim();
-    const timezone = String(body.timezone || "Africa/Casablanca").trim();
+    const body = (await request.json().catch(() => ({}))) as Record<string, unknown>;
+    const passcode = String(body.passcode || '').trim().toUpperCase();
+    const scheduledDate = String(body.scheduledDate || '').trim();
+    const scheduledTime = String(body.scheduledTime || '').trim();
+    const timezone = String(body.timezone || 'Africa/Casablanca').trim();
     const rawRecipients = Array.isArray(body.recipients) ? body.recipients : [];
 
     if (!passcode) {
-      return jsonResponse(
-        request,
-        { error: "Please select an Early Access passcode." },
-        400,
-      );
+      return jsonResponse(request, { error: 'Please select an Early Access passcode.' }, 400);
     }
     const cleanRecipients = rawRecipients
-      .filter((r): r is Record<string, unknown> =>
-        Boolean(r && typeof r === "object"),
-      )
+      .filter((r): r is Record<string, unknown> => Boolean(r && typeof r === 'object'))
       .map((r) => ({
-        subscriberId: String(r.subscriberId || "").trim(),
-        email: String(r.email || "").trim(),
-        status: "pending",
+        subscriberId: String(r.subscriberId || '').trim(),
+        email: String(r.email || '').trim(),
+        status: 'pending',
       }))
       .filter((r) => r.subscriberId && isValidEmail(r.email));
 
     if (cleanRecipients.length === 0) {
       return jsonResponse(
         request,
-        { error: "Select at least one approved customer with a valid email." },
-        400,
+        { error: 'Select at least one approved customer with a valid email.' },
+        400
       );
     }
 
     let scheduledAtIso: string;
     try {
       scheduledAtIso =
-        typeof body.scheduledAtIso === "string" && body.scheduledAtIso
+        typeof body.scheduledAtIso === 'string' && body.scheduledAtIso
           ? body.scheduledAtIso
           : zonedDateTimeToIsoEdge(scheduledDate, scheduledTime, timezone);
     } catch (err) {
       return jsonResponse(
         request,
-        {
-          error:
-            err instanceof Error
-              ? err.message
-              : "Invalid schedule date or time.",
-        },
-        400,
+        { error: err instanceof Error ? err.message : 'Invalid schedule date or time.' },
+        400
       );
     }
 
@@ -3399,7 +2886,7 @@ ON CONFLICT(id) DO UPDATE SET
         enabled, target_mode, selected_subscriber_ids_json, email_subject, email_message, from_email,
         brand_name, brand_tagline, status, selected_count, sent_count, failed_count, recipients_json,
         created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'scheduled', ?, 0, 0, ?, ?, ?)`,
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'scheduled', ?, 0, 0, ?, ?, ?)`
     )
       .bind(
         id,
@@ -3410,35 +2897,30 @@ ON CONFLICT(id) DO UPDATE SET
         timezone,
         scheduledAtIso,
         body.enabled !== false ? 1 : 0,
-        body.targetMode === "selected" ? "selected" : "all_approved",
+        body.targetMode === 'selected' ? 'selected' : 'all_approved',
         JSON.stringify(cleanRecipients.map((r) => r.subscriberId)),
-        String(
-          body.emailSubject ||
-            "CRESCENT CLUB® — Your Private Early Access Code",
-        ),
+        String(body.emailSubject || 'CRESCENT CLUB® — Your Private Early Access Code'),
         String(
           body.emailMessage ||
-            "Welcome to CRESCENT CLUB® — NOT MADE TO BLEND.\n\nYour private Early Access Passcode is: {{code}}",
+            'Welcome to CRESCENT CLUB® — NOT MADE TO BLEND.\n\nYour private Early Access Passcode is: {{code}}'
         ),
-        String(body.fromEmail || "CRESCENT CLUB® <onboarding@resend.dev>"),
-        String(body.brandName || "CRESCENT CLUB®"),
-        String(body.brandTagline || "NOT MADE TO BLEND."),
+        String(body.fromEmail || 'CRESCENT CLUB® <onboarding@resend.dev>'),
+        String(body.brandName || 'CRESCENT CLUB®'),
+        String(body.brandTagline || 'NOT MADE TO BLEND.'),
         cleanRecipients.length,
         JSON.stringify(cleanRecipients),
         now,
-        now,
+        now
       )
       .run();
 
-    let scheduleRow = await env.DB.prepare(
-      "SELECT * FROM delivery_schedules WHERE id = ?",
-    )
+    let scheduleRow = await env.DB.prepare('SELECT * FROM delivery_schedules WHERE id = ?')
       .bind(id)
       .first<Record<string, unknown>>();
     let schedule = scheduleRow ? d1RowToSchedule(scheduleRow) : null;
 
     if (body.sendImmediately === true) {
-      schedule = await executeD1ScheduleDeliveries(env.DB, env, id, "send_all");
+      schedule = await executeD1ScheduleDeliveries(env.DB, env, id, 'send_all');
     }
 
     return jsonResponse(request, {
@@ -3448,94 +2930,61 @@ ON CONFLICT(id) DO UPDATE SET
     });
   }
 
-  if (path.startsWith("/api/club/admin/schedules/") && method === "PUT") {
-    const adminCheck = await authenticateRole(request, ["admin"], secret);
-    if ("error" in adminCheck) return adminCheck.error;
-    if (!env.DB)
-      return jsonResponse(
-        request,
-        { error: "Cloudflare D1 binding DB is not bound." },
-        503,
-      );
+  if (path.startsWith('/api/club/admin/schedules/') && method === 'PUT') {
+    const adminCheck = await authenticateRole(request, ['admin'], secret);
+    if ('error' in adminCheck) return adminCheck.error;
+    if (!env.DB) return jsonResponse(request, { error: 'Cloudflare D1 binding DB is not bound.' }, 503);
 
-    const scheduleId = decodeURIComponent(
-      path.replace("/api/club/admin/schedules/", "").trim(),
-    );
-    const existingRow = await env.DB.prepare(
-      "SELECT * FROM delivery_schedules WHERE id = ?",
-    )
+    const scheduleId = decodeURIComponent(path.replace('/api/club/admin/schedules/', '').trim());
+    const existingRow = await env.DB.prepare('SELECT * FROM delivery_schedules WHERE id = ?')
       .bind(scheduleId)
       .first<Record<string, unknown>>();
-    if (!existingRow)
-      return jsonResponse(request, { error: "Schedule not found." }, 404);
+    if (!existingRow) return jsonResponse(request, { error: 'Schedule not found.' }, 404);
 
     const existing = d1RowToSchedule(existingRow);
-    const body = (await request.json().catch(() => ({}))) as Record<
-      string,
-      unknown
-    >;
-    const nextDate =
-      typeof body.scheduledDate === "string"
-        ? body.scheduledDate.trim()
-        : existing.scheduledDate;
-    const nextTime =
-      typeof body.scheduledTime === "string"
-        ? body.scheduledTime.trim()
-        : existing.scheduledTime;
-    const nextTz =
-      typeof body.timezone === "string"
-        ? body.timezone.trim()
-        : existing.timezone;
+    const body = (await request.json().catch(() => ({}))) as Record<string, unknown>;
+    const nextDate = typeof body.scheduledDate === 'string' ? body.scheduledDate.trim() : existing.scheduledDate;
+    const nextTime = typeof body.scheduledTime === 'string' ? body.scheduledTime.trim() : existing.scheduledTime;
+    const nextTz = typeof body.timezone === 'string' ? body.timezone.trim() : existing.timezone;
     let scheduledAtIso = existing.scheduledAtIso;
     try {
       scheduledAtIso = zonedDateTimeToIsoEdge(nextDate, nextTime, nextTz);
     } catch (err) {
       return jsonResponse(
         request,
-        {
-          error:
-            err instanceof Error
-              ? err.message
-              : "Invalid schedule date or time.",
-        },
-        400,
+        { error: err instanceof Error ? err.message : 'Invalid schedule date or time.' },
+        400
       );
     }
 
     const nextPasscode =
-      typeof body.passcode === "string" && body.passcode.trim()
+      typeof body.passcode === 'string' && body.passcode.trim()
         ? body.passcode.trim().toUpperCase()
         : existing.passcode;
 
     let nextRecipients = existing.recipients;
     if (Array.isArray(body.recipients)) {
-      const prevMap = new Map(
-        existing.recipients.map((r) => [String(r.subscriberId), r]),
-      );
+      const prevMap = new Map(existing.recipients.map((r) => [String(r.subscriberId), r]));
       nextRecipients = body.recipients
-        .filter((r): r is Record<string, unknown> =>
-          Boolean(r && typeof r === "object"),
-        )
+        .filter((r): r is Record<string, unknown> => Boolean(r && typeof r === 'object'))
         .map((r) => {
-          const sid = String(r.subscriberId || "").trim();
-          const email = String(r.email || "").trim();
+          const sid = String(r.subscriberId || '').trim();
+          const email = String(r.email || '').trim();
           const prev = prevMap.get(sid);
           if (prev && !body.resetDeliveryResults) return { ...prev, email };
-          return { subscriberId: sid, email, status: "pending" };
+          return { subscriberId: sid, email, status: 'pending' };
         })
         .filter((r) => r.subscriberId && isValidEmail(r.email));
     } else if (body.resetDeliveryResults) {
       nextRecipients = existing.recipients.map((r) => ({
         subscriberId: r.subscriberId,
         email: r.email,
-        status: "pending",
+        status: 'pending',
       }));
     }
 
-    const sentCount = nextRecipients.filter((r) => r.status === "sent").length;
-    const failedCount = nextRecipients.filter(
-      (r) => r.status === "failed",
-    ).length;
+    const sentCount = nextRecipients.filter((r) => r.status === 'sent').length;
+    const failedCount = nextRecipients.filter((r) => r.status === 'failed').length;
     const now = new Date().toISOString();
 
     await env.DB.prepare(
@@ -3544,10 +2993,10 @@ ON CONFLICT(id) DO UPDATE SET
            scheduled_at_iso = ?, enabled = ?, target_mode = ?, selected_subscriber_ids_json = ?,
            email_subject = ?, email_message = ?, from_email = ?, brand_name = ?, brand_tagline = ?,
            status = ?, selected_count = ?, sent_count = ?, failed_count = ?, recipients_json = ?, updated_at = ?
-       WHERE id = ?`,
+       WHERE id = ?`
     )
       .bind(
-        typeof body.launchName === "string" && body.launchName.trim()
+        typeof body.launchName === 'string' && body.launchName.trim()
           ? body.launchName.trim()
           : existing.launchName,
         nextPasscode,
@@ -3555,49 +3004,25 @@ ON CONFLICT(id) DO UPDATE SET
         nextTime,
         nextTz,
         scheduledAtIso,
-        typeof body.enabled === "boolean"
-          ? body.enabled
-            ? 1
-            : 0
-          : existing.enabled
-            ? 1
-            : 0,
-        body.targetMode === "selected"
-          ? "selected"
-          : body.targetMode === "all_approved"
-            ? "all_approved"
-            : existing.targetMode,
+        typeof body.enabled === 'boolean' ? (body.enabled ? 1 : 0) : existing.enabled ? 1 : 0,
+        body.targetMode === 'selected' ? 'selected' : body.targetMode === 'all_approved' ? 'all_approved' : existing.targetMode,
         JSON.stringify(nextRecipients.map((r) => r.subscriberId)),
-        typeof body.emailSubject === "string" && body.emailSubject.trim()
-          ? body.emailSubject.trim()
-          : existing.emailSubject,
-        typeof body.emailMessage === "string" && body.emailMessage.trim()
-          ? body.emailMessage.trim()
-          : existing.emailMessage,
-        typeof body.fromEmail === "string" && body.fromEmail.trim()
-          ? body.fromEmail.trim()
-          : existing.fromEmail,
-        typeof body.brandName === "string" && body.brandName.trim()
-          ? body.brandName.trim()
-          : existing.brandName,
-        typeof body.brandTagline === "string" && body.brandTagline.trim()
-          ? body.brandTagline.trim()
-          : existing.brandTagline,
-        body.resetDeliveryResults || existing.status === "cancelled"
-          ? "scheduled"
-          : existing.status,
+        typeof body.emailSubject === 'string' && body.emailSubject.trim() ? body.emailSubject.trim() : existing.emailSubject,
+        typeof body.emailMessage === 'string' && body.emailMessage.trim() ? body.emailMessage.trim() : existing.emailMessage,
+        typeof body.fromEmail === 'string' && body.fromEmail.trim() ? body.fromEmail.trim() : existing.fromEmail,
+        typeof body.brandName === 'string' && body.brandName.trim() ? body.brandName.trim() : existing.brandName,
+        typeof body.brandTagline === 'string' && body.brandTagline.trim() ? body.brandTagline.trim() : existing.brandTagline,
+        body.resetDeliveryResults || existing.status === 'cancelled' ? 'scheduled' : existing.status,
         nextRecipients.length,
         sentCount,
         failedCount,
         JSON.stringify(nextRecipients),
         now,
-        scheduleId,
+        scheduleId
       )
       .run();
 
-    const updated = await env.DB.prepare(
-      "SELECT * FROM delivery_schedules WHERE id = ?",
-    )
+    const updated = await env.DB.prepare('SELECT * FROM delivery_schedules WHERE id = ?')
       .bind(scheduleId)
       .first<Record<string, unknown>>();
     return jsonResponse(request, {
@@ -3607,31 +3032,15 @@ ON CONFLICT(id) DO UPDATE SET
     });
   }
 
-  if (
-    path.startsWith("/api/club/admin/schedules/") &&
-    path.endsWith("/cancel") &&
-    method === "POST"
-  ) {
-    const adminCheck = await authenticateRole(request, ["admin"], secret);
-    if ("error" in adminCheck) return adminCheck.error;
-    if (!env.DB)
-      return jsonResponse(
-        request,
-        { error: "Cloudflare D1 binding DB is not bound." },
-        503,
-      );
-    const scheduleId = path
-      .replace("/api/club/admin/schedules/", "")
-      .replace("/cancel", "")
-      .trim();
-    await env.DB.prepare(
-      "UPDATE delivery_schedules SET enabled = 0, status = ?, updated_at = ? WHERE id = ?",
-    )
-      .bind("cancelled", new Date().toISOString(), scheduleId)
+  if (path.startsWith('/api/club/admin/schedules/') && path.endsWith('/cancel') && method === 'POST') {
+    const adminCheck = await authenticateRole(request, ['admin'], secret);
+    if ('error' in adminCheck) return adminCheck.error;
+    if (!env.DB) return jsonResponse(request, { error: 'Cloudflare D1 binding DB is not bound.' }, 503);
+    const scheduleId = path.replace('/api/club/admin/schedules/', '').replace('/cancel', '').trim();
+    await env.DB.prepare('UPDATE delivery_schedules SET enabled = 0, status = ?, updated_at = ? WHERE id = ?')
+      .bind('cancelled', new Date().toISOString(), scheduleId)
       .run();
-    const updated = await env.DB.prepare(
-      "SELECT * FROM delivery_schedules WHERE id = ?",
-    )
+    const updated = await env.DB.prepare('SELECT * FROM delivery_schedules WHERE id = ?')
       .bind(scheduleId)
       .first<Record<string, unknown>>();
     return jsonResponse(request, {
@@ -3641,185 +3050,91 @@ ON CONFLICT(id) DO UPDATE SET
     });
   }
 
-  if (
-    path.startsWith("/api/club/admin/schedules/") &&
-    path.endsWith("/send-now") &&
-    method === "POST"
-  ) {
-    const adminCheck = await authenticateRole(request, ["admin"], secret);
-    if ("error" in adminCheck) return adminCheck.error;
-    if (!env.DB)
-      return jsonResponse(
-        request,
-        { error: "Cloudflare D1 binding DB is not bound." },
-        503,
-      );
-    const scheduleId = path
-      .replace("/api/club/admin/schedules/", "")
-      .replace("/send-now", "")
-      .trim();
-    const row = await env.DB.prepare(
-      "SELECT * FROM delivery_schedules WHERE id = ?",
-    )
+  if (path.startsWith('/api/club/admin/schedules/') && path.endsWith('/send-now') && method === 'POST') {
+    const adminCheck = await authenticateRole(request, ['admin'], secret);
+    if ('error' in adminCheck) return adminCheck.error;
+    if (!env.DB) return jsonResponse(request, { error: 'Cloudflare D1 binding DB is not bound.' }, 503);
+    const scheduleId = path.replace('/api/club/admin/schedules/', '').replace('/send-now', '').trim();
+    const row = await env.DB.prepare('SELECT * FROM delivery_schedules WHERE id = ?')
       .bind(scheduleId)
       .first<Record<string, unknown>>();
-    if (!row)
-      return jsonResponse(request, { error: "Schedule not found." }, 404);
+    if (!row) return jsonResponse(request, { error: 'Schedule not found.' }, 404);
     const cur = d1RowToSchedule(row);
-    const hasPending = cur.recipients.some((r) => r.status === "pending");
+    const hasPending = cur.recipients.some((r) => r.status === 'pending');
     const schedule = await executeD1ScheduleDeliveries(
       env.DB,
       env,
       scheduleId,
-      hasPending ? "all_pending" : "send_all",
+      hasPending ? 'all_pending' : 'send_all'
     );
-    return jsonResponse(request, {
-      ok: true,
-      schedule,
-      ...(await listD1SchedulerState(env.DB, env)),
-    });
+    return jsonResponse(request, { ok: true, schedule, ...(await listD1SchedulerState(env.DB, env)) });
   }
 
-  if (
-    path.startsWith("/api/club/admin/schedules/") &&
-    path.endsWith("/retry-failed") &&
-    method === "POST"
-  ) {
-    const adminCheck = await authenticateRole(request, ["admin"], secret);
-    if ("error" in adminCheck) return adminCheck.error;
-    if (!env.DB)
-      return jsonResponse(
-        request,
-        { error: "Cloudflare D1 binding DB is not bound." },
-        503,
-      );
-    const scheduleId = path
-      .replace("/api/club/admin/schedules/", "")
-      .replace("/retry-failed", "")
-      .trim();
-    const schedule = await executeD1ScheduleDeliveries(
-      env.DB,
-      env,
-      scheduleId,
-      "retry_failed",
-    );
-    return jsonResponse(request, {
-      ok: true,
-      schedule,
-      ...(await listD1SchedulerState(env.DB, env)),
-    });
+  if (path.startsWith('/api/club/admin/schedules/') && path.endsWith('/retry-failed') && method === 'POST') {
+    const adminCheck = await authenticateRole(request, ['admin'], secret);
+    if ('error' in adminCheck) return adminCheck.error;
+    if (!env.DB) return jsonResponse(request, { error: 'Cloudflare D1 binding DB is not bound.' }, 503);
+    const scheduleId = path.replace('/api/club/admin/schedules/', '').replace('/retry-failed', '').trim();
+    const schedule = await executeD1ScheduleDeliveries(env.DB, env, scheduleId, 'retry_failed');
+    return jsonResponse(request, { ok: true, schedule, ...(await listD1SchedulerState(env.DB, env)) });
   }
 
-  if (
-    path.startsWith("/api/club/admin/schedules/") &&
-    path.endsWith("/resend") &&
-    method === "POST"
-  ) {
-    const adminCheck = await authenticateRole(request, ["admin"], secret);
-    if ("error" in adminCheck) return adminCheck.error;
-    if (!env.DB)
-      return jsonResponse(
-        request,
-        { error: "Cloudflare D1 binding DB is not bound." },
-        503,
-      );
-    const scheduleId = path
-      .replace("/api/club/admin/schedules/", "")
-      .replace("/resend", "")
-      .trim();
-    const body = (await request.json().catch(() => ({}))) as {
-      subscriberIds?: unknown[];
-    };
+  if (path.startsWith('/api/club/admin/schedules/') && path.endsWith('/resend') && method === 'POST') {
+    const adminCheck = await authenticateRole(request, ['admin'], secret);
+    if ('error' in adminCheck) return adminCheck.error;
+    if (!env.DB) return jsonResponse(request, { error: 'Cloudflare D1 binding DB is not bound.' }, 503);
+    const scheduleId = path.replace('/api/club/admin/schedules/', '').replace('/resend', '').trim();
+    const body = (await request.json().catch(() => ({}))) as { subscriberIds?: unknown[] };
     if (!Array.isArray(body.subscriberIds) || body.subscriberIds.length === 0) {
-      return jsonResponse(
-        request,
-        { error: "Select at least one customer to resend." },
-        400,
-      );
+      return jsonResponse(request, { error: 'Select at least one customer to resend.' }, 400);
     }
     const schedule = await executeD1ScheduleDeliveries(
       env.DB,
       env,
       scheduleId,
-      "resend_selected",
-      body.subscriberIds.map((v) => String(v)),
+      'resend_selected',
+      body.subscriberIds.map((v) => String(v))
     );
-    return jsonResponse(request, {
-      ok: true,
-      schedule,
-      ...(await listD1SchedulerState(env.DB, env)),
-    });
+    return jsonResponse(request, { ok: true, schedule, ...(await listD1SchedulerState(env.DB, env)) });
   }
 
-  if (path.startsWith("/api/club/admin/schedules/") && method === "DELETE") {
-    const adminCheck = await authenticateRole(request, ["admin"], secret);
-    if ("error" in adminCheck) return adminCheck.error;
-    if (!env.DB)
-      return jsonResponse(
-        request,
-        { error: "Cloudflare D1 binding DB is not bound." },
-        503,
-      );
-    const scheduleId = decodeURIComponent(
-      path.replace("/api/club/admin/schedules/", "").trim(),
-    );
-    await env.DB.prepare("DELETE FROM delivery_schedules WHERE id = ?")
-      .bind(scheduleId)
-      .run();
-    return jsonResponse(request, {
-      ok: true,
-      ...(await listD1SchedulerState(env.DB, env)),
-    });
+  if (path.startsWith('/api/club/admin/schedules/') && method === 'DELETE') {
+    const adminCheck = await authenticateRole(request, ['admin'], secret);
+    if ('error' in adminCheck) return adminCheck.error;
+    if (!env.DB) return jsonResponse(request, { error: 'Cloudflare D1 binding DB is not bound.' }, 503);
+    const scheduleId = decodeURIComponent(path.replace('/api/club/admin/schedules/', '').trim());
+    await env.DB.prepare('DELETE FROM delivery_schedules WHERE id = ?').bind(scheduleId).run();
+    return jsonResponse(request, { ok: true, ...(await listD1SchedulerState(env.DB, env)) });
   }
 
-  if (path === "/api/club/scheduler/tick" && method === "POST") {
-    const staffAuth = await extractAuth(request, ["admin", "owner"], secret);
-    const envCronSecret = (env.CRON_SECRET || "").trim();
-    const bearer = (request.headers.get("Authorization") || "").startsWith(
-      "Bearer ",
-    )
-      ? (request.headers.get("Authorization") || "").slice(7).trim()
-      : "";
-    const headerSecret = (request.headers.get("X-Cron-Secret") || "").trim();
+  if (path === '/api/club/scheduler/tick' && method === 'POST') {
+    const staffAuth = await extractAuth(request, ['admin', 'owner'], secret);
+    const envCronSecret = (env.CRON_SECRET || '').trim();
+    const bearer = (request.headers.get('Authorization') || '').startsWith('Bearer ')
+      ? (request.headers.get('Authorization') || '').slice(7).trim()
+      : '';
+    const headerSecret = (request.headers.get('X-Cron-Secret') || '').trim();
     const provided = headerSecret || bearer;
     const cronAuthorized = Boolean(
-      envCronSecret && provided && timingSafeEqualStr(provided, envCronSecret),
+      envCronSecret && provided && timingSafeEqualStr(provided, envCronSecret)
     );
     if (!staffAuth && !cronAuthorized) {
-      return jsonResponse(
-        request,
-        { error: "Admin session or valid CRON_SECRET required." },
-        401,
-      );
+      return jsonResponse(request, { error: 'Admin session or valid CRON_SECRET required.' }, 401);
     }
-    if (!env.DB)
-      return jsonResponse(request, {
-        ok: true,
-        processedCount: 0,
-        globalEnabled: true,
-        schedules: [],
-      });
+    if (!env.DB) return jsonResponse(request, { ok: true, processedCount: 0, globalEnabled: true, schedules: [] });
 
     const state = await listD1SchedulerState(env.DB, env);
     let processedCount = 0;
     if (state.globalEnabled) {
       const nowMs = Date.now();
       for (const s of state.schedules) {
-        if (
-          s.enabled &&
-          s.status === "scheduled" &&
-          Date.parse(s.scheduledAtIso) <= nowMs
-        ) {
-          await executeD1ScheduleDeliveries(env.DB, env, s.id, "all_pending");
+        if (s.enabled && s.status === 'scheduled' && Date.parse(s.scheduledAtIso) <= nowMs) {
+          await executeD1ScheduleDeliveries(env.DB, env, s.id, 'all_pending');
           processedCount += 1;
         }
       }
     }
-    return jsonResponse(request, {
-      ok: true,
-      processedCount,
-      ...(await listD1SchedulerState(env.DB, env)),
-    });
+    return jsonResponse(request, { ok: true, processedCount, ...(await listD1SchedulerState(env.DB, env)) });
   }
 
   // =========================================================================
@@ -3837,51 +3152,38 @@ ON CONFLICT(id) DO UPDATE SET
       customerName: String(r.customer_name),
       customerEmail: String(r.customer_email),
       phone: String(r.phone),
-      country: String(extra.country || "Morocco"),
-      countryCode: String(extra.countryCode || "MA"),
-      dialCode: String(extra.dialCode || "+212"),
-      city: String(extra.city || ""),
-      stateRegion: String(extra.stateRegion || ""),
-      postalCode: String(extra.postalCode || ""),
-      address: String(extra.address || ""),
+      country: String(extra.country || 'Morocco'),
+      countryCode: String(extra.countryCode || 'MA'),
+      dialCode: String(extra.dialCode || '+212'),
+      city: String(extra.city || ''),
+      stateRegion: String(extra.stateRegion || ''),
+      postalCode: String(extra.postalCode || ''),
+      address: String(extra.address || ''),
       items: safeJsonParse(r.items_json, []),
       subtotal,
       shippingFee,
       total,
-      currency: String(r.currency || "MAD"),
-      status: String(extra.status || "pending"),
-      paymentMethod: r.payment_method === "whatsapp" ? "whatsapp" : "nardo_pay",
-      paymentStatus: String(r.payment_status || "pending_verification"),
+      currency: String(r.currency || 'MAD'),
+      status: String(extra.status || 'pending'),
+      paymentMethod: r.payment_method === 'whatsapp' ? 'whatsapp' : 'nardo_pay',
+      paymentStatus: String(r.payment_status || 'pending_verification'),
       notes: r.notes ? String(r.notes) : undefined,
       createdAt: String(r.created_at),
       isTest: true as const,
     };
   };
 
-  if (path === "/api/club/admin/test/emit" && method === "POST") {
-    const adminCheck = await authenticateRole(request, ["admin"], secret);
-    if ("error" in adminCheck) return adminCheck.error;
-    if (!env.DB)
-      return jsonResponse(
-        request,
-        { error: "Cloudflare D1 binding DB is not bound." },
-        503,
-      );
+  if (path === '/api/club/admin/test/emit' && method === 'POST') {
+    const adminCheck = await authenticateRole(request, ['admin'], secret);
+    if ('error' in adminCheck) return adminCheck.error;
+    if (!env.DB) return jsonResponse(request, { error: 'Cloudflare D1 binding DB is not bound.' }, 503);
 
-    const body = (await request.json().catch(() => ({}))) as Record<
-      string,
-      unknown
-    >;
-    const type = typeof body.type === "string" ? body.type.trim() : "";
-    const title = typeof body.title === "string" ? body.title.trim() : "";
-    const description =
-      typeof body.description === "string" ? body.description.trim() : "";
+    const body = (await request.json().catch(() => ({}))) as Record<string, unknown>;
+    const type = typeof body.type === 'string' ? body.type.trim() : '';
+    const title = typeof body.title === 'string' ? body.title.trim() : '';
+    const description = typeof body.description === 'string' ? body.description.trim() : '';
     if (!type || !title || !description) {
-      return jsonResponse(
-        request,
-        { error: "type, title, and description are required." },
-        400,
-      );
+      return jsonResponse(request, { error: 'type, title, and description are required.' }, 400);
     }
 
     const notification = await createD1Notification(
@@ -3892,152 +3194,106 @@ ON CONFLICT(id) DO UPDATE SET
         title,
         description,
         isTest: true,
-        orderId: typeof body.orderId === "string" ? body.orderId : undefined,
-        orderNumber:
-          typeof body.orderNumber === "string" ? body.orderNumber : undefined,
-        customerLabel:
-          typeof body.customerLabel === "string"
-            ? body.customerLabel
-            : undefined,
+        orderId: typeof body.orderId === 'string' ? body.orderId : undefined,
+        orderNumber: typeof body.orderNumber === 'string' ? body.orderNumber : undefined,
+        customerLabel: typeof body.customerLabel === 'string' ? body.customerLabel : undefined,
         metadata:
-          body.testOrderSnapshot && typeof body.testOrderSnapshot === "object"
+          body.testOrderSnapshot && typeof body.testOrderSnapshot === 'object'
             ? { testOrderSnapshot: body.testOrderSnapshot }
             : undefined,
       },
-      waitUntil,
+      waitUntil
     );
     return jsonResponse(request, { ok: true, notification });
   }
 
-  if (
-    (path === "/api/club/admin/test-orders" ||
-      path === "/api/club/test-orders") &&
-    method === "GET"
-  ) {
-    const adminCheck = await authenticateRole(request, ["admin"], secret);
-    if ("error" in adminCheck) return adminCheck.error;
+  if ((path === '/api/club/admin/test-orders' || path === '/api/club/test-orders') && method === 'GET') {
+    const adminCheck = await authenticateRole(request, ['admin'], secret);
+    if ('error' in adminCheck) return adminCheck.error;
     if (!env.DB) return jsonResponse(request, { testOrders: [] });
 
-    const rows = await env.DB.prepare(
-      "SELECT * FROM test_orders ORDER BY created_at DESC",
-    ).all<Record<string, unknown>>();
+    const rows = await env.DB.prepare('SELECT * FROM test_orders ORDER BY created_at DESC').all<
+      Record<string, unknown>
+    >();
     const testOrders = (rows.results || []).map(mapTestOrderRow);
     return jsonResponse(request, { testOrders });
   }
 
-  if (
-    (path === "/api/club/admin/test-orders" ||
-      path === "/api/club/test-orders") &&
-    method === "POST"
-  ) {
-    const adminCheck = await authenticateRole(request, ["admin"], secret);
-    if ("error" in adminCheck) return adminCheck.error;
-    if (!env.DB)
-      return jsonResponse(
-        request,
-        { error: "Cloudflare D1 binding DB is not bound." },
-        503,
-      );
+  if ((path === '/api/club/admin/test-orders' || path === '/api/club/test-orders') && method === 'POST') {
+    const adminCheck = await authenticateRole(request, ['admin'], secret);
+    if ('error' in adminCheck) return adminCheck.error;
+    if (!env.DB) return jsonResponse(request, { error: 'Cloudflare D1 binding DB is not bound.' }, 503);
 
-    const body = (await request.json().catch(() => ({}))) as Record<
-      string,
-      unknown
-    >;
+    const body = (await request.json().catch(() => ({}))) as Record<string, unknown>;
     const items = Array.isArray(body.items) ? body.items : [];
     if (items.length === 0) {
-      return jsonResponse(
-        request,
-        { error: "At least one item is required for a test order." },
-        400,
-      );
+      return jsonResponse(request, { error: 'At least one item is required for a test order.' }, 400);
     }
     const id = `test-ord-${Date.now()}`;
-    const orderNumber = String(
-      body.orderNumber || `TEST-CC-${Date.now().toString().slice(-4)}`,
-    );
+    const orderNumber = String(body.orderNumber || `TEST-CC-${Date.now().toString().slice(-4)}`);
     const now = new Date().toISOString();
     const subtotal = Number(body.subtotal) || 0;
     const shippingFee = Number(body.shippingFee) || 0;
     const total = Number(body.total) || subtotal + shippingFee;
-    const paymentMethod =
-      body.paymentMethod === "whatsapp" ? "whatsapp" : "nardo_pay";
-    const paymentStatus =
-      paymentMethod === "whatsapp" ? "whatsapp_order" : "pending_verification";
+    const paymentMethod = body.paymentMethod === 'whatsapp' ? 'whatsapp' : 'nardo_pay';
+    const paymentStatus = paymentMethod === 'whatsapp' ? 'whatsapp_order' : 'pending_verification';
     const extraPayload = {
-      country: String(body.country || "Morocco"),
-      countryCode: String(body.countryCode || "MA"),
-      dialCode: String(body.dialCode || "+212"),
-      city: String(body.city || "Casablanca"),
-      stateRegion: String(body.stateRegion || "Casablanca-Settat"),
-      postalCode: String(body.postalCode || "20000"),
-      address: String(body.address || "Test Street 101"),
+      country: String(body.country || 'Morocco'),
+      countryCode: String(body.countryCode || 'MA'),
+      dialCode: String(body.dialCode || '+212'),
+      city: String(body.city || 'Casablanca'),
+      stateRegion: String(body.stateRegion || 'Casablanca-Settat'),
+      postalCode: String(body.postalCode || '20000'),
+      address: String(body.address || 'Test Street 101'),
       subtotal,
       shippingFee,
-      status: "pending",
+      status: 'pending',
     };
 
     await env.DB.prepare(
       `INSERT INTO test_orders (
         id, order_number, customer_name, customer_email, phone, items_json, total, currency, payment_method, payment_status, notes, payload_json, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     )
       .bind(
         id,
         orderNumber,
-        String(body.customerName || "Test VIP Customer"),
-        String(body.customerEmail || ""),
-        String(body.phone || "+212600000000"),
+        String(body.customerName || 'Test VIP Customer'),
+        String(body.customerEmail || ''),
+        String(body.phone || '+212600000000'),
         JSON.stringify(items),
         total,
-        String(body.currency || "MAD"),
+        String(body.currency || 'MAD'),
         paymentMethod,
         paymentStatus,
-        String(body.notes || "System Test Center order simulation"),
+        String(body.notes || 'System Test Center order simulation'),
         JSON.stringify(extraPayload),
-        now,
+        now
       )
       .run();
 
-    const rows = await env.DB.prepare(
-      "SELECT * FROM test_orders ORDER BY created_at DESC",
-    ).all<Record<string, unknown>>();
+    const rows = await env.DB.prepare('SELECT * FROM test_orders ORDER BY created_at DESC').all<
+      Record<string, unknown>
+    >();
     const testOrders = (rows.results || []).map(mapTestOrderRow);
     const testOrder = testOrders.find((o) => o.id === id) || null;
-    return jsonResponse(request, {
-      ok: true,
-      id,
-      orderNumber,
-      testOrder,
-      testOrders,
-    });
+    return jsonResponse(request, { ok: true, id, orderNumber, testOrder, testOrders });
   }
 
-  if (path.startsWith("/api/club/admin/test-orders/") && method === "PATCH") {
-    const adminCheck = await authenticateRole(request, ["admin"], secret);
-    if ("error" in adminCheck) return adminCheck.error;
-    if (!env.DB)
-      return jsonResponse(
-        request,
-        { error: "Cloudflare D1 binding DB is not bound." },
-        503,
-      );
+  if (path.startsWith('/api/club/admin/test-orders/') && method === 'PATCH') {
+    const adminCheck = await authenticateRole(request, ['admin'], secret);
+    if ('error' in adminCheck) return adminCheck.error;
+    if (!env.DB) return jsonResponse(request, { error: 'Cloudflare D1 binding DB is not bound.' }, 503);
 
-    const id = decodeURIComponent(
-      path.replace("/api/club/admin/test-orders/", "").trim(),
-    );
-    const existing = await env.DB.prepare(
-      "SELECT * FROM test_orders WHERE id = ?",
-    )
+    const id = decodeURIComponent(path.replace('/api/club/admin/test-orders/', '').trim());
+    const existing = await env.DB.prepare('SELECT * FROM test_orders WHERE id = ?')
       .bind(id)
       .first<Record<string, unknown>>();
     if (!existing) {
-      return jsonResponse(request, { error: "Test order not found." }, 404);
+      return jsonResponse(request, { error: 'Test order not found.' }, 404);
     }
 
-    const patch = (await request.json().catch(() => ({}))) as Record<
-      string,
-      unknown
-    >;
+    const patch = (await request.json().catch(() => ({}))) as Record<string, unknown>;
     const currentMapped = mapTestOrderRow(existing);
     const merged = {
       ...currentMapped,
@@ -4047,22 +3303,7 @@ ON CONFLICT(id) DO UPDATE SET
       isTest: true as const,
     };
 
-    const {
-      id: _id,
-      orderNumber: _ord,
-      customerName,
-      customerEmail,
-      phone,
-      items,
-      total,
-      currency,
-      paymentMethod,
-      paymentStatus,
-      notes,
-      createdAt: _created,
-      isTest: _isTest,
-      ...extraFields
-    } = merged;
+    const { id: _id, orderNumber: _ord, customerName, customerEmail, phone, items, total, currency, paymentMethod, paymentStatus, notes, createdAt: _created, isTest: _isTest, ...extraFields } = merged;
     await env.DB.prepare(
       `UPDATE test_orders SET
         customer_name = ?,
@@ -4075,7 +3316,7 @@ ON CONFLICT(id) DO UPDATE SET
         payment_status = ?,
         notes = ?,
         payload_json = ?
-      WHERE id = ?`,
+      WHERE id = ?`
     )
       .bind(
         String(customerName || currentMapped.customerName),
@@ -4088,34 +3329,27 @@ ON CONFLICT(id) DO UPDATE SET
         String(paymentStatus || currentMapped.paymentStatus),
         notes ? String(notes) : null,
         JSON.stringify(extraFields),
-        id,
+        id
       )
       .run();
 
-    const rows = await env.DB.prepare(
-      "SELECT * FROM test_orders ORDER BY created_at DESC",
-    ).all<Record<string, unknown>>();
+    const rows = await env.DB.prepare('SELECT * FROM test_orders ORDER BY created_at DESC').all<
+      Record<string, unknown>
+    >();
     const testOrders = (rows.results || []).map(mapTestOrderRow);
     const testOrder = testOrders.find((o) => o.id === id) || null;
     return jsonResponse(request, { ok: true, testOrder, testOrders });
   }
 
-  if (path.startsWith("/api/club/admin/test-orders/") && method === "DELETE") {
-    const adminCheck = await authenticateRole(request, ["admin"], secret);
-    if ("error" in adminCheck) return adminCheck.error;
-    if (!env.DB)
-      return jsonResponse(
-        request,
-        { error: "Cloudflare D1 binding DB is not bound." },
-        503,
-      );
-    const id = decodeURIComponent(
-      path.replace("/api/club/admin/test-orders/", "").trim(),
-    );
-    await env.DB.prepare("DELETE FROM test_orders WHERE id = ?").bind(id).run();
-    const rows = await env.DB.prepare(
-      "SELECT * FROM test_orders ORDER BY created_at DESC",
-    ).all<Record<string, unknown>>();
+  if (path.startsWith('/api/club/admin/test-orders/') && method === 'DELETE') {
+    const adminCheck = await authenticateRole(request, ['admin'], secret);
+    if ('error' in adminCheck) return adminCheck.error;
+    if (!env.DB) return jsonResponse(request, { error: 'Cloudflare D1 binding DB is not bound.' }, 503);
+    const id = decodeURIComponent(path.replace('/api/club/admin/test-orders/', '').trim());
+    await env.DB.prepare('DELETE FROM test_orders WHERE id = ?').bind(id).run();
+    const rows = await env.DB.prepare('SELECT * FROM test_orders ORDER BY created_at DESC').all<
+      Record<string, unknown>
+    >();
     const testOrders = (rows.results || []).map(mapTestOrderRow);
     return jsonResponse(request, { ok: true, id, testOrders });
   }
@@ -4123,28 +3357,25 @@ ON CONFLICT(id) DO UPDATE SET
   // =========================================================================
   // 8. ADMIN AUTHENTICATION (STRICT FAIL-CLOSED)
   // =========================================================================
-  if (path === "/api/club/admin/status" && method === "GET") {
-    const adminAuth = await extractAuth(request, ["admin"], secret);
+  if (path === '/api/club/admin/status' && method === 'GET') {
+    const adminAuth = await extractAuth(request, ['admin'], secret);
     return jsonResponse(request, {
       hasPassword: Boolean(envAdminPass),
       hasEmail: Boolean(envAdminEmail),
-      adminEmailHint: adminAuth ? envAdminEmail || adminAuth.email : "",
+      adminEmailHint: adminAuth ? envAdminEmail || adminAuth.email : '',
       usingEnvPassword: Boolean(envAdminPass),
       hasSessionSecret: Boolean(secret),
       authenticated: Boolean(adminAuth),
-      authenticatedEmail: adminAuth?.email || "",
+      authenticatedEmail: adminAuth?.email || '',
     });
   }
 
-  if (path === "/api/club/admin/claim" && method === "POST") {
+  if (path === '/api/club/admin/claim' && method === 'POST') {
     if (!secret) {
       return jsonResponse(
         request,
-        {
-          error:
-            "SESSION_SECRET (>= 32 chars) must be configured in Cloudflare Pages Secrets.",
-        },
-        503,
+        { error: 'SESSION_SECRET (>= 32 chars) must be configured in Cloudflare Pages Secrets.' },
+        503
       );
     }
     if (!envAdminPass) {
@@ -4152,153 +3383,105 @@ ON CONFLICT(id) DO UPDATE SET
         request,
         {
           error:
-            "Admin credentials must be configured via ADMIN_PASSWORD in Cloudflare Pages Secrets.",
+            'Admin credentials must be configured via ADMIN_PASSWORD in Cloudflare Pages Secrets.',
           notConfigured: true,
         },
-        503,
+        503
       );
     }
 
-    const body = (await request.json().catch(() => ({}))) as Record<
-      string,
-      string
-    >;
-    const email = body.email || "";
-    const password = body.password || "";
+    const body = (await request.json().catch(() => ({}))) as Record<string, string>;
+    const email = body.email || '';
+    const password = body.password || '';
 
     if (
       !password ||
       !timingSafeEqualStr(password, envAdminPass) ||
-      (envAdminEmail &&
-        (!isValidEmail(email) ||
-          !timingSafeEqualStr(email.trim().toLowerCase(), envAdminEmail)))
+      (envAdminEmail && (!isValidEmail(email) || !timingSafeEqualStr(email.trim().toLowerCase(), envAdminEmail)))
     ) {
-      return jsonResponse(
-        request,
-        { error: "Incorrect Admin email or password." },
-        401,
-      );
+      return jsonResponse(request, { error: 'Incorrect Admin email or password.' }, 401);
     }
 
     const resolvedEmail =
       envAdminEmail ||
-      (isValidEmail(email)
-        ? email.trim().toLowerCase()
-        : "crescentclub012@gmail.com");
-    const token = await signToken("admin", resolvedEmail, secret);
+      (isValidEmail(email) ? email.trim().toLowerCase() : 'crescentclub012@gmail.com');
+    const token = await signToken('admin', resolvedEmail, secret);
     return jsonResponse(
       request,
-      {
-        ok: true,
-        token,
-        email: resolvedEmail,
-        message: "Signed in with configured Admin credentials.",
-      },
+      { ok: true, token, email: resolvedEmail, message: 'Signed in with configured Admin credentials.' },
       200,
-      { "Set-Cookie": createCookieHeader(request, ADMIN_COOKIE, token) },
+      { 'Set-Cookie': createCookieHeader(request, ADMIN_COOKIE, token) }
     );
   }
 
-  if (path === "/api/club/admin/login" && method === "POST") {
+  if (path === '/api/club/admin/login' && method === 'POST') {
     if (!secret) {
       return jsonResponse(
         request,
-        {
-          error:
-            "SESSION_SECRET (>= 32 chars) must be configured in Cloudflare Pages Secrets.",
-        },
-        503,
+        { error: 'SESSION_SECRET (>= 32 chars) must be configured in Cloudflare Pages Secrets.' },
+        503
       );
     }
     if (!envAdminPass) {
       return jsonResponse(
         request,
-        {
-          error:
-            "Admin password is not configured in Cloudflare environment secrets.",
-        },
-        503,
+        { error: 'Admin password is not configured in Cloudflare environment secrets.' },
+        503
       );
     }
 
-    const body = (await request.json().catch(() => ({}))) as Record<
-      string,
-      string
-    >;
-    const email = body.email || "";
-    const password = body.password || "";
+    const body = (await request.json().catch(() => ({}))) as Record<string, string>;
+    const email = body.email || '';
+    const password = body.password || '';
 
     if (!password) {
-      return jsonResponse(
-        request,
-        { error: "Admin password is required." },
-        400,
-      );
+      return jsonResponse(request, { error: 'Admin password is required.' }, 400);
     }
     if (!timingSafeEqualStr(password, envAdminPass)) {
-      return jsonResponse(
-        request,
-        { error: "Incorrect Admin email or password." },
-        401,
-      );
+      return jsonResponse(request, { error: 'Incorrect Admin email or password.' }, 401);
     }
     if (
       envAdminEmail &&
-      (!isValidEmail(email) ||
-        !timingSafeEqualStr(email.trim().toLowerCase(), envAdminEmail))
+      (!isValidEmail(email) || !timingSafeEqualStr(email.trim().toLowerCase(), envAdminEmail))
     ) {
-      return jsonResponse(
-        request,
-        { error: "Incorrect Admin email or password." },
-        401,
-      );
+      return jsonResponse(request, { error: 'Incorrect Admin email or password.' }, 401);
     }
 
     const resolvedEmail =
       envAdminEmail ||
-      (isValidEmail(email)
-        ? email.trim().toLowerCase()
-        : "crescentclub012@gmail.com");
-    const token = await signToken("admin", resolvedEmail, secret);
-    return jsonResponse(
-      request,
-      { ok: true, token, email: resolvedEmail },
-      200,
-      {
-        "Set-Cookie": createCookieHeader(request, ADMIN_COOKIE, token),
-      },
-    );
+      (isValidEmail(email) ? email.trim().toLowerCase() : 'crescentclub012@gmail.com');
+    const token = await signToken('admin', resolvedEmail, secret);
+    return jsonResponse(request, { ok: true, token, email: resolvedEmail }, 200, {
+      'Set-Cookie': createCookieHeader(request, ADMIN_COOKIE, token),
+    });
   }
 
-  if (path === "/api/club/admin/logout" && method === "POST") {
+  if (path === '/api/club/admin/logout' && method === 'POST') {
     return jsonResponse(request, { ok: true }, 200, {
-      "Set-Cookie": clearCookieHeader(request, ADMIN_COOKIE),
+      'Set-Cookie': clearCookieHeader(request, ADMIN_COOKIE),
     });
   }
 
   // =========================================================================
   // 9. OWNER AUTHENTICATION (STRICT FAIL-CLOSED)
   // =========================================================================
-  if (path === "/api/club/owner/status" && method === "GET") {
-    const ownerAuth = await extractAuth(request, ["owner"], secret);
+  if (path === '/api/club/owner/status' && method === 'GET') {
+    const ownerAuth = await extractAuth(request, ['owner'], secret);
     return jsonResponse(request, {
       hasCredentials: Boolean(envOwnerPass),
       usingEnvPassword: Boolean(envOwnerPass),
       hasSessionSecret: Boolean(secret),
       authenticated: Boolean(ownerAuth),
-      authenticatedEmail: ownerAuth?.email || "",
+      authenticatedEmail: ownerAuth?.email || '',
     });
   }
 
-  if (path === "/api/club/owner/claim" && method === "POST") {
+  if (path === '/api/club/owner/claim' && method === 'POST') {
     if (!secret) {
       return jsonResponse(
         request,
-        {
-          error:
-            "SESSION_SECRET (>= 32 chars) must be configured in Cloudflare Pages Secrets.",
-        },
-        503,
+        { error: 'SESSION_SECRET (>= 32 chars) must be configured in Cloudflare Pages Secrets.' },
+        503
       );
     }
     if (!envOwnerPass) {
@@ -4306,133 +3489,88 @@ ON CONFLICT(id) DO UPDATE SET
         request,
         {
           error:
-            "Owner credentials must be configured via OWNER_PASSWORD in Cloudflare Pages Secrets.",
+            'Owner credentials must be configured via OWNER_PASSWORD in Cloudflare Pages Secrets.',
           notConfigured: true,
         },
-        503,
+        503
       );
     }
 
-    const body = (await request.json().catch(() => ({}))) as Record<
-      string,
-      string
-    >;
-    const email = body.email || "";
-    const password = body.password || "";
+    const body = (await request.json().catch(() => ({}))) as Record<string, string>;
+    const email = body.email || '';
+    const password = body.password || '';
 
     if (
       !password ||
       !timingSafeEqualStr(password, envOwnerPass) ||
-      (envOwnerEmail &&
-        (!isValidEmail(email) ||
-          !timingSafeEqualStr(email.trim().toLowerCase(), envOwnerEmail)))
+      (envOwnerEmail && (!isValidEmail(email) || !timingSafeEqualStr(email.trim().toLowerCase(), envOwnerEmail)))
     ) {
-      return jsonResponse(
-        request,
-        { error: "Incorrect Owner email or password." },
-        401,
-      );
+      return jsonResponse(request, { error: 'Incorrect Owner email or password.' }, 401);
     }
 
     const resolvedEmail =
       envOwnerEmail ||
-      (isValidEmail(email)
-        ? email.trim().toLowerCase()
-        : "crescentclub012@gmail.com");
-    const token = await signToken("owner", resolvedEmail, secret);
+      (isValidEmail(email) ? email.trim().toLowerCase() : 'crescentclub012@gmail.com');
+    const token = await signToken('owner', resolvedEmail, secret);
     return jsonResponse(
       request,
-      {
-        ok: true,
-        token,
-        email: resolvedEmail,
-        message: "Signed in with configured Owner credentials.",
-      },
+      { ok: true, token, email: resolvedEmail, message: 'Signed in with configured Owner credentials.' },
       200,
-      { "Set-Cookie": createCookieHeader(request, OWNER_COOKIE, token) },
+      { 'Set-Cookie': createCookieHeader(request, OWNER_COOKIE, token) }
     );
   }
 
-  if (path === "/api/club/owner/login" && method === "POST") {
+  if (path === '/api/club/owner/login' && method === 'POST') {
     if (!secret) {
       return jsonResponse(
         request,
-        {
-          error:
-            "SESSION_SECRET (>= 32 chars) must be configured in Cloudflare Pages Secrets.",
-        },
-        503,
+        { error: 'SESSION_SECRET (>= 32 chars) must be configured in Cloudflare Pages Secrets.' },
+        503
       );
     }
     if (!envOwnerPass) {
       return jsonResponse(
         request,
-        {
-          error:
-            "Owner password is not configured in Cloudflare environment secrets.",
-        },
-        503,
+        { error: 'Owner password is not configured in Cloudflare environment secrets.' },
+        503
       );
     }
 
-    const body = (await request.json().catch(() => ({}))) as Record<
-      string,
-      string
-    >;
-    const email = body.email || "";
-    const password = body.password || "";
+    const body = (await request.json().catch(() => ({}))) as Record<string, string>;
+    const email = body.email || '';
+    const password = body.password || '';
 
     if (!password) {
-      return jsonResponse(
-        request,
-        { error: "Owner password is required." },
-        400,
-      );
+      return jsonResponse(request, { error: 'Owner password is required.' }, 400);
     }
     if (!timingSafeEqualStr(password, envOwnerPass)) {
-      return jsonResponse(
-        request,
-        { error: "Incorrect Owner email or password." },
-        401,
-      );
+      return jsonResponse(request, { error: 'Incorrect Owner email or password.' }, 401);
     }
     if (
       envOwnerEmail &&
-      (!isValidEmail(email) ||
-        !timingSafeEqualStr(email.trim().toLowerCase(), envOwnerEmail))
+      (!isValidEmail(email) || !timingSafeEqualStr(email.trim().toLowerCase(), envOwnerEmail))
     ) {
-      return jsonResponse(
-        request,
-        { error: "Incorrect Owner email or password." },
-        401,
-      );
+      return jsonResponse(request, { error: 'Incorrect Owner email or password.' }, 401);
     }
 
     const resolvedEmail =
       envOwnerEmail ||
-      (isValidEmail(email)
-        ? email.trim().toLowerCase()
-        : "crescentclub012@gmail.com");
-    const token = await signToken("owner", resolvedEmail, secret);
-    return jsonResponse(
-      request,
-      { ok: true, token, email: resolvedEmail },
-      200,
-      {
-        "Set-Cookie": createCookieHeader(request, OWNER_COOKIE, token),
-      },
-    );
-  }
-
-  if (path === "/api/club/owner/logout" && method === "POST") {
-    return jsonResponse(request, { ok: true }, 200, {
-      "Set-Cookie": clearCookieHeader(request, OWNER_COOKIE),
+      (isValidEmail(email) ? email.trim().toLowerCase() : 'crescentclub012@gmail.com');
+    const token = await signToken('owner', resolvedEmail, secret);
+    return jsonResponse(request, { ok: true, token, email: resolvedEmail }, 200, {
+      'Set-Cookie': createCookieHeader(request, OWNER_COOKIE, token),
     });
   }
 
-  if (path === "/api/club/owner/settings" && method === "GET") {
-    const ownerCheck = await authenticateRole(request, ["owner"], secret);
-    if ("error" in ownerCheck) return ownerCheck.error;
+  if (path === '/api/club/owner/logout' && method === 'POST') {
+    return jsonResponse(request, { ok: true }, 200, {
+      'Set-Cookie': clearCookieHeader(request, OWNER_COOKIE),
+    });
+  }
+
+  if (path === '/api/club/owner/settings' && method === 'GET') {
+    const ownerCheck = await authenticateRole(request, ['owner'], secret);
+    if ('error' in ownerCheck) return ownerCheck.error;
     if (!env.DB) {
       return jsonResponse(request, {
         ok: true,
@@ -4440,11 +3578,7 @@ ON CONFLICT(id) DO UPDATE SET
         settings: null,
       });
     }
-    const existingSettings = await getD1Setting<Record<string, unknown> | null>(
-      env.DB,
-      "general",
-      null,
-    );
+    const existingSettings = await getD1Setting<Record<string, unknown> | null>(env.DB, 'general', null);
     return jsonResponse(request, {
       ok: true,
       ownerSettings: extractOwnerSettingsSlice(existingSettings),
@@ -4452,52 +3586,39 @@ ON CONFLICT(id) DO UPDATE SET
     });
   }
 
-  if (path === "/api/club/owner/settings" && method === "PUT") {
-    const ownerCheck = await authenticateRole(request, ["owner"], secret);
-    if ("error" in ownerCheck) return ownerCheck.error;
+  if (path === '/api/club/owner/settings' && method === 'PUT') {
+    const ownerCheck = await authenticateRole(request, ['owner'], secret);
+    if ('error' in ownerCheck) return ownerCheck.error;
     if (!env.DB) {
-      return jsonResponse(
-        request,
-        { error: "Cloudflare D1 binding DB is not bound." },
-        503,
-      );
+      return jsonResponse(request, { error: 'Cloudflare D1 binding DB is not bound.' }, 503);
     }
-    const body = (await request.json().catch(() => ({}))) as Record<
-      string,
-      unknown
-    >;
+    const body = (await request.json().catch(() => ({}))) as Record<string, unknown>;
     const payload = (
-      body.ownerSettings && typeof body.ownerSettings === "object"
+      body.ownerSettings && typeof body.ownerSettings === 'object'
         ? body.ownerSettings
-        : body.settings && typeof body.settings === "object"
-          ? body.settings
-          : body
+        : body.settings && typeof body.settings === 'object'
+        ? body.settings
+        : body
     ) as Record<string, unknown>;
 
-    const existingSettings = await getD1Setting<Record<string, unknown> | null>(
-      env.DB,
-      "general",
-      null,
-    );
+    const existingSettings = await getD1Setting<Record<string, unknown> | null>(env.DB, 'general', null);
     const prevSettings: Record<string, unknown> =
-      existingSettings && typeof existingSettings === "object"
-        ? { ...existingSettings }
-        : {};
+      existingSettings && typeof existingSettings === 'object' ? { ...existingSettings } : {};
 
-    if (typeof payload.storeOpen === "boolean") {
+    if (typeof payload.storeOpen === 'boolean') {
       prevSettings.storeOpen = payload.storeOpen;
     }
-    if (typeof payload.closedMessage === "string") {
+    if (typeof payload.closedMessage === 'string') {
       prevSettings.closedMessage = payload.closedMessage;
     }
-    if (typeof payload.ownerEmail === "string") {
+    if (typeof payload.ownerEmail === 'string') {
       prevSettings.ownerEmail = payload.ownerEmail.trim();
     }
-    if (typeof payload.supportEmail === "string") {
+    if (typeof payload.supportEmail === 'string') {
       prevSettings.supportEmail = payload.supportEmail.trim();
     }
 
-    await setD1Setting(env.DB, "general", prevSettings);
+    await setD1Setting(env.DB, 'general', prevSettings);
     await markD1CatalogInitialized(env.DB);
     return jsonResponse(request, {
       ok: true,
@@ -4509,44 +3630,32 @@ ON CONFLICT(id) DO UPDATE SET
   // =========================================================================
   // 10. CUSTOMER EARLY ACCESS GATE & PASSCODES CRUD
   // =========================================================================
-  if (path === "/api/club/early-access/status" && method === "GET") {
-    const accessAuth = await extractAuth(
-      request,
-      ["early_access", "admin", "owner"],
-      secret,
-    );
+  if (path === '/api/club/early-access/status' && method === 'GET') {
+    const accessAuth = await extractAuth(request, ['early_access', 'admin', 'owner'], secret);
     return jsonResponse(request, {
       unlocked: Boolean(accessAuth),
-      role: accessAuth?.role || "",
+      role: accessAuth?.role || '',
     });
   }
 
-  if (path === "/api/club/early-access/verify" && method === "POST") {
+  if (path === '/api/club/early-access/verify' && method === 'POST') {
     if (!secret) {
       return jsonResponse(
         request,
-        {
-          error:
-            "SESSION_SECRET (>= 32 chars) must be configured in Cloudflare Pages Secrets.",
-        },
-        503,
+        { error: 'SESSION_SECRET (>= 32 chars) must be configured in Cloudflare Pages Secrets.' },
+        503
       );
     }
     const body = (await request.json().catch(() => ({}))) as { code?: string };
-    const entered =
-      typeof body.code === "string" ? body.code.trim().toUpperCase() : "";
+    const entered = typeof body.code === 'string' ? body.code.trim().toUpperCase() : '';
     if (!entered) {
-      return jsonResponse(
-        request,
-        { ok: false, error: "Enter your Early Access password." },
-        400,
-      );
+      return jsonResponse(request, { ok: false, error: 'Enter your Early Access password.' }, 400);
     }
 
     let matchedCode: string | null = null;
     if (env.DB) {
       const found = await env.DB.prepare(
-        "SELECT code, active, expires_at FROM access_passwords WHERE code = ?",
+        'SELECT code, active, expires_at FROM access_passwords WHERE code = ?'
       )
         .bind(entered)
         .first<{ code: string; active: number; expires_at: string | null }>();
@@ -4554,72 +3663,58 @@ ON CONFLICT(id) DO UPDATE SET
         if (!found.active) {
           return jsonResponse(
             request,
-            {
-              ok: false,
-              error: "This Early Access password is currently deactivated.",
-            },
-            403,
+            { ok: false, error: 'This Early Access password is currently deactivated.' },
+            403
           );
         }
         if (found.expires_at && Date.parse(found.expires_at) <= Date.now()) {
           return jsonResponse(
             request,
-            { ok: false, error: "This Early Access password has expired." },
-            403,
+            { ok: false, error: 'This Early Access password has expired.' },
+            403
           );
         }
         matchedCode = found.code;
-        await env.DB.prepare(
-          "UPDATE access_passwords SET usage_count = usage_count + 1 WHERE code = ?",
-        )
+        await env.DB.prepare('UPDATE access_passwords SET usage_count = usage_count + 1 WHERE code = ?')
           .bind(matchedCode)
           .run();
       }
     }
 
     if (!matchedCode) {
-      const configuredList = [
-        env.EARLY_ACCESS_CODES || "",
-        env.EARLY_ACCESS_CODE || "",
-      ]
-        .join(",")
-        .split(",")
+      const configuredList = [env.EARLY_ACCESS_CODES || '', env.EARLY_ACCESS_CODE || '']
+        .join(',')
+        .split(',')
         .map((s) => s.trim().toUpperCase())
         .filter(Boolean);
-      matchedCode =
-        configuredList.find((c) => timingSafeEqualStr(c, entered)) || null;
+      matchedCode = configuredList.find((c) => timingSafeEqualStr(c, entered)) || null;
     }
 
     if (!matchedCode) {
-      return jsonResponse(
-        request,
-        { ok: false, error: "Invalid Early Access password." },
-        401,
-      );
+      return jsonResponse(request, { ok: false, error: 'Invalid Early Access password.' }, 401);
     }
 
-    const token = await signToken("early_access", matchedCode, secret);
+    const token = await signToken('early_access', matchedCode, secret);
     return jsonResponse(request, { ok: true, token, code: matchedCode }, 200, {
-      "Set-Cookie": createCookieHeader(request, ACCESS_COOKIE, token),
+      'Set-Cookie': createCookieHeader(request, ACCESS_COOKIE, token),
     });
   }
 
-  if (path === "/api/club/early-access/lock" && method === "POST") {
+  if (path === '/api/club/early-access/lock' && method === 'POST') {
     return jsonResponse(request, { ok: true }, 200, {
-      "Set-Cookie": clearCookieHeader(request, ACCESS_COOKIE),
+      'Set-Cookie': clearCookieHeader(request, ACCESS_COOKIE),
     });
   }
 
   if (
-    (path === "/api/club/admin/access-passwords" ||
-      path === "/api/club/early-access/passwords") &&
-    method === "GET"
+    (path === '/api/club/admin/access-passwords' || path === '/api/club/early-access/passwords') &&
+    method === 'GET'
   ) {
-    const adminCheck = await authenticateRole(request, ["admin"], secret);
-    if ("error" in adminCheck) return adminCheck.error;
+    const adminCheck = await authenticateRole(request, ['admin'], secret);
+    if ('error' in adminCheck) return adminCheck.error;
     if (!env.DB) return jsonResponse(request, { passcodes: [] });
     const rows = await env.DB.prepare(
-      "SELECT id, code, label, active, expires_at, created_at, usage_count FROM access_passwords ORDER BY created_at DESC",
+      'SELECT id, code, label, active, expires_at, created_at, usage_count FROM access_passwords ORDER BY created_at DESC'
     ).all<Record<string, unknown>>();
     const passcodes = (rows.results || []).map((r) => ({
       id: String(r.id),
@@ -4634,18 +3729,12 @@ ON CONFLICT(id) DO UPDATE SET
   }
 
   if (
-    (path === "/api/club/admin/access-passwords" ||
-      path === "/api/club/early-access/passwords") &&
-    (method === "PUT" || method === "POST")
+    (path === '/api/club/admin/access-passwords' || path === '/api/club/early-access/passwords') &&
+    (method === 'PUT' || method === 'POST')
   ) {
-    const adminCheck = await authenticateRole(request, ["admin"], secret);
-    if ("error" in adminCheck) return adminCheck.error;
-    if (!env.DB)
-      return jsonResponse(
-        request,
-        { error: "Cloudflare D1 binding DB is not bound." },
-        503,
-      );
+    const adminCheck = await authenticateRole(request, ['admin'], secret);
+    if ('error' in adminCheck) return adminCheck.error;
+    if (!env.DB) return jsonResponse(request, { error: 'Cloudflare D1 binding DB is not bound.' }, 503);
 
     const body = (await request.json().catch(() => ({}))) as {
       passcodes?: Array<Record<string, unknown>>;
@@ -4653,26 +3742,24 @@ ON CONFLICT(id) DO UPDATE SET
     const passcodes = Array.isArray(body.passcodes) ? body.passcodes : [];
     const now = new Date().toISOString();
 
-    await env.DB.prepare("DELETE FROM access_passwords").run();
+    await env.DB.prepare('DELETE FROM access_passwords').run();
     const stmts: D1PreparedStatement[] = [];
     for (const p of passcodes) {
-      const cleanCode = String(p.code || "")
-        .trim()
-        .toUpperCase();
+      const cleanCode = String(p.code || '').trim().toUpperCase();
       if (cleanCode.length < 4) continue;
       stmts.push(
         env.DB.prepare(
           `INSERT INTO access_passwords (id, code, label, active, expires_at, created_at, usage_count)
-           VALUES (?, ?, ?, ?, ?, ?, ?)`,
+           VALUES (?, ?, ?, ?, ?, ?, ?)`
         ).bind(
           String(p.id || `pw-${Date.now()}-${stmts.length}`),
           cleanCode,
-          String(p.label || "Private Drop Pass").slice(0, 80),
+          String(p.label || 'Private Drop Pass').slice(0, 80),
           p.active !== false ? 1 : 0,
           p.expiresAt ? String(p.expiresAt) : null,
           String(p.createdAt || now),
-          Math.max(0, Number(p.usageCount) || 0),
-        ),
+          Math.max(0, Number(p.usageCount) || 0)
+        )
       );
     }
     if (stmts.length > 0) {
@@ -4681,35 +3768,23 @@ ON CONFLICT(id) DO UPDATE SET
     return jsonResponse(request, { ok: true, count: stmts.length });
   }
 
-  if (
-    path.startsWith("/api/club/admin/access-passwords/") &&
-    method === "DELETE"
-  ) {
-    const adminCheck = await authenticateRole(request, ["admin"], secret);
-    if ("error" in adminCheck) return adminCheck.error;
-    if (!env.DB)
-      return jsonResponse(
-        request,
-        { error: "Cloudflare D1 binding DB is not bound." },
-        503,
-      );
-    const pid = decodeURIComponent(
-      path.replace("/api/club/admin/access-passwords/", "").trim(),
-    );
-    await env.DB.prepare("DELETE FROM access_passwords WHERE id = ?")
-      .bind(pid)
-      .run();
+  if (path.startsWith('/api/club/admin/access-passwords/') && method === 'DELETE') {
+    const adminCheck = await authenticateRole(request, ['admin'], secret);
+    if ('error' in adminCheck) return adminCheck.error;
+    if (!env.DB) return jsonResponse(request, { error: 'Cloudflare D1 binding DB is not bound.' }, 503);
+    const pid = decodeURIComponent(path.replace('/api/club/admin/access-passwords/', '').trim());
+    await env.DB.prepare('DELETE FROM access_passwords WHERE id = ?').bind(pid).run();
     return jsonResponse(request, { ok: true, deletedId: pid });
   }
 
   // =========================================================================
   // 11. INTEGRATIONS, RESEND EMAILS & NARDOPAY VERIFICATION
   // =========================================================================
-  if (path === "/api/club/admin/integrations" && method === "GET") {
-    const adminCheck = await authenticateRole(request, ["admin"], secret);
-    if ("error" in adminCheck) return adminCheck.error;
+  if (path === '/api/club/admin/integrations' && method === 'GET') {
+    const adminCheck = await authenticateRole(request, ['admin'], secret);
+    if ('error' in adminCheck) return adminCheck.error;
 
-    const resendKey = (env.RESEND_API_KEY || "").trim();
+    const resendKey = (env.RESEND_API_KEY || '').trim();
     const nardoKey = getEnvNardoKey(env);
     const checkoutUrlEnv = getEnvNardoCheckoutUrl(env);
 
@@ -4727,43 +3802,31 @@ ON CONFLICT(id) DO UPDATE SET
       hasSessionSecret: Boolean(secret),
       hasAdminPassword: Boolean(envAdminPass),
       hasOwnerPassword: Boolean(envOwnerPass),
-      hasCronSecret: Boolean((env.CRON_SECRET || "").trim()),
-      hasVapidKeys: Boolean(
-        (env.VAPID_PUBLIC_KEY || "").trim() &&
-        (env.VAPID_PRIVATE_KEY || "").trim(),
-      ),
-      vapidPublicKey: (env.VAPID_PUBLIC_KEY || "").trim(),
+      hasCronSecret: Boolean((env.CRON_SECRET || '').trim()),
+      hasVapidKeys: Boolean((env.VAPID_PUBLIC_KEY || '').trim() && (env.VAPID_PRIVATE_KEY || '').trim()),
+      vapidPublicKey: (env.VAPID_PUBLIC_KEY || '').trim(),
       smsProviderConfigured: false,
     });
   }
 
-  if (path === "/api/club/admin/integrations" && method === "PUT") {
-    const adminCheck = await authenticateRole(request, ["admin"], secret);
-    if ("error" in adminCheck) return adminCheck.error;
-    if (!env.DB)
-      return jsonResponse(
-        request,
-        { error: "Cloudflare D1 binding DB is not bound." },
-        503,
-      );
+  if (path === '/api/club/admin/integrations' && method === 'PUT') {
+    const adminCheck = await authenticateRole(request, ['admin'], secret);
+    if ('error' in adminCheck) return adminCheck.error;
+    if (!env.DB) return jsonResponse(request, { error: 'Cloudflare D1 binding DB is not bound.' }, 503);
 
     const body = (await request.json().catch(() => ({}))) as {
       integrations?: Record<string, unknown>;
     };
-    if (body.integrations && typeof body.integrations === "object") {
-      await setD1Setting(env.DB, "integrations", body.integrations);
+    if (body.integrations && typeof body.integrations === 'object') {
+      await setD1Setting(env.DB, 'integrations', body.integrations);
     }
     return jsonResponse(request, { ok: true });
   }
 
-  if (path === "/api/club/resend/send" && method === "POST") {
-    const staffAuth = await extractAuth(request, ["admin", "owner"], secret);
+  if (path === '/api/club/resend/send' && method === 'POST') {
+    const staffAuth = await extractAuth(request, ['admin', 'owner'], secret);
     if (!staffAuth) {
-      return jsonResponse(
-        request,
-        { error: "Authentication required to dispatch emails." },
-        401,
-      );
+      return jsonResponse(request, { error: 'Authentication required to dispatch emails.' }, 401);
     }
 
     const body = (await request.json().catch(() => ({}))) as {
@@ -4774,91 +3837,73 @@ ON CONFLICT(id) DO UPDATE SET
       text?: string;
       orderId?: string;
       orderNumber?: string;
-      receiptTarget?: "customer" | "owner";
-      purpose?: "order_receipt" | "early_access" | "general";
+      receiptTarget?: 'customer' | 'owner';
+      purpose?: 'order_receipt' | 'early_access' | 'general';
     };
     if (!isValidEmail(body.to)) {
-      return jsonResponse(
-        request,
-        { sent: false, error: "Valid recipient email is required." },
-        400,
-      );
+      return jsonResponse(request, { sent: false, error: 'Valid recipient email is required.' }, 400);
     }
 
-    const resendKey = (env.RESEND_API_KEY || "").trim();
+    const resendKey = (env.RESEND_API_KEY || '').trim();
     if (!resendKey) {
       if (env.DB) {
-        const failMsg =
-          "RESEND_API_KEY is not configured in Cloudflare environment.";
+        const failMsg = 'RESEND_API_KEY is not configured in Cloudflare environment.';
         await createD1Notification(
           env.DB,
           env,
           {
-            type:
-              body.purpose === "early_access"
-                ? "early_access_email_failed"
-                : "email_failed",
-            category: "email_errors",
-            title: "Email Dispatch Not Sent (Missing Key)",
+            type: body.purpose === 'early_access' ? 'early_access_email_failed' : 'email_failed',
+            category: 'email_errors',
+            title: 'Email Dispatch Not Sent (Missing Key)',
             description: `To ${body.to}: ${failMsg}`,
             orderId: body.orderId,
             orderNumber: body.orderNumber,
-            targetSection:
-              body.purpose === "early_access" ? "early_access" : "orders",
+            targetSection: body.purpose === 'early_access' ? 'early_access' : 'orders',
           },
-          waitUntil,
+          waitUntil
         );
       }
       return jsonResponse(request, {
         sent: false,
-        reason: "RESEND_API_KEY is not configured in Cloudflare environment.",
+        reason: 'RESEND_API_KEY is not configured in Cloudflare environment.',
       });
     }
 
     try {
       const sender =
-        (typeof body.from === "string" && body.from.trim()) ||
-        (env.RESEND_FROM_EMAIL || "").trim() ||
-        "CRESCENT CLUB® <onboarding@resend.dev>";
-      const res = await fetch("https://api.resend.com/emails", {
-        method: "POST",
+        (typeof body.from === 'string' && body.from.trim()) ||
+        (env.RESEND_FROM_EMAIL || '').trim() ||
+        'CRESCENT CLUB® <onboarding@resend.dev>';
+      const res = await fetch('https://api.resend.com/emails', {
+        method: 'POST',
         headers: {
           Authorization: `Bearer ${resendKey}`,
-          "Content-Type": "application/json",
+          'Content-Type': 'application/json',
         },
         body: JSON.stringify({
           from: sender,
           to: [body.to.trim()],
-          subject: body.subject?.trim() || "CRESCENT CLUB® — Notification",
-          html: body.html || "<p>CRESCENT CLUB®</p>",
-          text: typeof body.text === "string" ? body.text : undefined,
+          subject: body.subject?.trim() || 'CRESCENT CLUB® — Notification',
+          html: body.html || '<p>CRESCENT CLUB®</p>',
+          text: typeof body.text === 'string' ? body.text : undefined,
         }),
       });
-      const resendData = (await res.json().catch(() => ({}))) as {
-        id?: string;
-        message?: string;
-      };
+      const resendData = (await res.json().catch(() => ({}))) as { id?: string; message?: string };
       if (!res.ok) {
         const errMsg = resendData.message || `Resend returned ${res.status}`;
         if (env.DB) {
-          if (
-            body.orderId &&
-            (body.receiptTarget === "customer" ||
-              body.receiptTarget === "owner")
-          ) {
+          if (body.orderId && (body.receiptTarget === 'customer' || body.receiptTarget === 'owner')) {
             const col =
-              body.receiptTarget === "owner"
-                ? "owner_receipt_status = ?, owner_receipt_error = ?"
-                : "customer_receipt_status = ?, customer_receipt_error = ?";
-            await env.DB.prepare(
-              `UPDATE orders SET ${col}, updated_at = ? WHERE id = ?`,
-            )
-              .bind("failed", errMsg, new Date().toISOString(), body.orderId)
+              body.receiptTarget === 'owner'
+                ? 'owner_receipt_status = ?, owner_receipt_error = ?'
+                : 'customer_receipt_status = ?, customer_receipt_error = ?';
+            await env.DB.prepare(`UPDATE orders SET ${col}, updated_at = ? WHERE id = ?`)
+              .bind('failed', errMsg, new Date().toISOString(), body.orderId)
               .run();
             await appendD1OrderHistory(env.DB, {
               orderId: body.orderId,
               orderNumber: body.orderNumber || body.orderId,
-              eventType: "email_failed",
+              eventType: 'email_failed',
               actorRole: staffAuth.role,
               actorEmail: staffAuth.email,
               details: `${body.receiptTarget} receipt email failed: ${errMsg}`,
@@ -4868,134 +3913,122 @@ ON CONFLICT(id) DO UPDATE SET
             env.DB,
             env,
             {
-              type:
-                body.purpose === "early_access"
-                  ? "early_access_email_failed"
-                  : "email_failed",
-              category: "email_errors",
+              type: body.purpose === 'early_access' ? 'early_access_email_failed' : 'email_failed',
+              category: 'email_errors',
               title: `Email Failed (${body.orderNumber || body.to})`,
               description: errMsg,
               orderId: body.orderId,
               orderNumber: body.orderNumber,
-              targetSection:
-                body.purpose === "early_access" ? "early_access" : "orders",
+              targetSection: body.purpose === 'early_access' ? 'early_access' : 'orders',
             },
-            waitUntil,
+            waitUntil
           );
         }
-        return jsonResponse(request, { sent: false, error: errMsg }, 502);
+        return jsonResponse(
+          request,
+          { sent: false, error: errMsg },
+          502
+        );
       }
 
       if (env.DB) {
-        if (
-          body.orderId &&
-          (body.receiptTarget === "customer" || body.receiptTarget === "owner")
-        ) {
+        if (body.orderId && (body.receiptTarget === 'customer' || body.receiptTarget === 'owner')) {
           const col =
-            body.receiptTarget === "owner"
-              ? "owner_receipt_status = ?, owner_receipt_error = NULL"
-              : "customer_receipt_status = ?, customer_receipt_error = NULL";
-          await env.DB.prepare(
-            `UPDATE orders SET ${col}, updated_at = ? WHERE id = ?`,
-          )
-            .bind("sent", new Date().toISOString(), body.orderId)
+            body.receiptTarget === 'owner'
+              ? 'owner_receipt_status = ?, owner_receipt_error = NULL'
+              : 'customer_receipt_status = ?, customer_receipt_error = NULL';
+          await env.DB.prepare(`UPDATE orders SET ${col}, updated_at = ? WHERE id = ?`)
+            .bind('sent', new Date().toISOString(), body.orderId)
             .run();
           await appendD1OrderHistory(env.DB, {
             orderId: body.orderId,
             orderNumber: body.orderNumber || body.orderId,
-            eventType: "email_sent",
+            eventType: 'email_sent',
             actorRole: staffAuth.role,
             actorEmail: staffAuth.email,
-            details: `${body.receiptTarget} receipt email sent to ${body.to.trim()} (${resendData.id || "OK"}).`,
+            details: `${body.receiptTarget} receipt email sent to ${body.to.trim()} (${resendData.id || 'OK'}).`,
           });
         }
-        if (body.purpose === "order_receipt" || body.orderId) {
+        if (body.purpose === 'order_receipt' || body.orderId) {
           await createD1Notification(
             env.DB,
             env,
             {
-              type: "order_email_sent",
-              category: "orders",
+              type: 'order_email_sent',
+              category: 'orders',
               title: `Order Email Sent — ${body.orderNumber || body.to.trim()}`,
               description: `Receipt delivered to ${body.to.trim()} via Resend.`,
               orderId: body.orderId,
               orderNumber: body.orderNumber,
-              targetSection: "orders",
+              targetSection: 'orders',
             },
-            waitUntil,
+            waitUntil
           );
         }
       }
-      return jsonResponse(request, { sent: true, id: resendData.id || "" });
+      return jsonResponse(request, { sent: true, id: resendData.id || '' });
     } catch (err) {
-      const errMsg =
-        err instanceof Error ? err.message : "Failed to reach Resend API.";
+      const errMsg = err instanceof Error ? err.message : 'Failed to reach Resend API.';
       if (env.DB) {
         await createD1Notification(
           env.DB,
           env,
           {
-            type:
-              body.purpose === "early_access"
-                ? "early_access_email_failed"
-                : "email_failed",
-            category: "email_errors",
-            title: "Email Dispatch Error",
+            type: body.purpose === 'early_access' ? 'early_access_email_failed' : 'email_failed',
+            category: 'email_errors',
+            title: 'Email Dispatch Error',
             description: `To ${body.to}: ${errMsg}`,
             orderId: body.orderId,
             orderNumber: body.orderNumber,
-            targetSection:
-              body.purpose === "early_access" ? "early_access" : "orders",
+            targetSection: body.purpose === 'early_access' ? 'early_access' : 'orders',
           },
-          waitUntil,
+          waitUntil
         );
       }
-      return jsonResponse(request, { sent: false, error: errMsg }, 502);
+      return jsonResponse(
+        request,
+        { sent: false, error: errMsg },
+        502
+      );
     }
   }
 
-  if (path === "/api/club/nardo/checkout" && method === "POST") {
-    const body = (await request.json().catch(() => ({}))) as Record<
-      string,
-      unknown
-    >;
+  if (path === '/api/club/nardo/checkout' && method === 'POST') {
+    const body = (await request.json().catch(() => ({}))) as Record<string, unknown>;
     const cleanOrderNo = String(body.orderNumber || `CC-${Date.now()}`).trim();
 
     let authoritativeAmount = Math.max(0, Number(body.amount) || 0);
-    let authoritativeCurrency = String(body.currency || "MAD");
+    let authoritativeCurrency = String(body.currency || 'MAD');
     if (env.DB && cleanOrderNo) {
       const existingOrder = await env.DB.prepare(
-        "SELECT total, currency FROM orders WHERE order_number = ?",
+        'SELECT total, currency FROM orders WHERE order_number = ?'
       )
         .bind(cleanOrderNo)
         .first<{ total: number; currency: string }>();
       if (existingOrder) {
-        authoritativeAmount =
-          Number(existingOrder.total) || authoritativeAmount;
-        authoritativeCurrency = String(
-          existingOrder.currency || authoritativeCurrency,
-        );
+        authoritativeAmount = Number(existingOrder.total) || authoritativeAmount;
+        authoritativeCurrency = String(existingOrder.currency || authoritativeCurrency);
       }
     }
 
     const nardoKey = getEnvNardoKey(env);
     const apiEndpoint = getEnvNardoApiEndpoint(env);
     const fallbackUrl =
-      (typeof body.checkoutUrl === "string" ? body.checkoutUrl.trim() : "") ||
+      (typeof body.checkoutUrl === 'string' ? body.checkoutUrl.trim() : '') ||
       getEnvNardoCheckoutUrl(env);
 
     if (nardoKey) {
       try {
         const nardoRes = await fetch(apiEndpoint, {
-          method: "POST",
+          method: 'POST',
           headers: {
             Authorization: `Bearer ${nardoKey}`,
-            "Content-Type": "application/json",
+            'Content-Type': 'application/json',
           },
           body: JSON.stringify({
-            link_type: "payment",
+            link_type: 'payment',
             product_name: `CRESCENT CLUB® ${cleanOrderNo}`,
-            amount_mode: "fixed",
+            amount_mode: 'fixed',
             amount: authoritativeAmount,
             currency: authoritativeCurrency,
             description: `CRESCENT CLUB® Order ${cleanOrderNo}`,
@@ -5009,9 +4042,9 @@ ON CONFLICT(id) DO UPDATE SET
         if (nardoRes.ok && data.url) {
           return jsonResponse(request, {
             configured: true,
-            mode: "api_payment_link",
-            linkId: data.link_id || "",
-            linkCode: data.link_code || "",
+            mode: 'api_payment_link',
+            linkId: data.link_id || '',
+            linkCode: data.link_code || '',
             redirectUrl: forceCheckoutOnlyUrl(data.url),
           });
         }
@@ -5021,79 +4054,57 @@ ON CONFLICT(id) DO UPDATE SET
     }
 
     if (!fallbackUrl) {
-      return jsonResponse(request, { configured: false, redirectUrl: "" });
+      return jsonResponse(request, { configured: false, redirectUrl: '' });
     }
     try {
       const parsed = new URL(forceCheckoutOnlyUrl(fallbackUrl));
-      parsed.searchParams.set("reference", cleanOrderNo);
-      parsed.searchParams.set("amount", String(authoritativeAmount));
-      parsed.searchParams.set("currency", authoritativeCurrency);
+      parsed.searchParams.set('reference', cleanOrderNo);
+      parsed.searchParams.set('amount', String(authoritativeAmount));
+      parsed.searchParams.set('currency', authoritativeCurrency);
       return jsonResponse(request, {
         configured: true,
-        mode: "direct_url",
+        mode: 'direct_url',
         redirectUrl: parsed.toString(),
       });
     } catch {
       return jsonResponse(
         request,
-        {
-          configured: false,
-          redirectUrl: "",
-          error: "Invalid NardoPay checkout URL.",
-        },
-        400,
+        { configured: false, redirectUrl: '', error: 'Invalid NardoPay checkout URL.' },
+        400
       );
     }
   }
 
-  if (
-    (path === "/api/club/nardo/verify" || path === "/api/club/nardo/webhook") &&
-    method === "POST"
-  ) {
+  if ((path === '/api/club/nardo/verify' || path === '/api/club/nardo/webhook') && method === 'POST') {
     const rawBody = await request.text();
     const body = safeJsonParse<Record<string, unknown>>(rawBody, {});
-    const orderNumber = String(
-      body.orderNumber || body.order_number || body.reference || "",
-    ).trim();
+    const orderNumber = String(body.orderNumber || body.order_number || body.reference || '').trim();
     if (!orderNumber) {
-      return jsonResponse(
-        request,
-        { verified: false, error: "Order number is required." },
-        400,
-      );
+      return jsonResponse(request, { verified: false, error: 'Order number is required.' }, 400);
     }
 
-    const staffAuth = await extractAuth(request, ["admin", "owner"], secret);
+    const staffAuth = await extractAuth(request, ['admin', 'owner'], secret);
     const nardoSecret = getEnvNardoWebhookSecret(env);
     const headerSig = (
-      request.headers.get("X-NardoPay-Signature") ||
-      request.headers.get("X-Webhook-Signature") ||
-      ""
+      request.headers.get('X-NardoPay-Signature') ||
+      request.headers.get('X-Webhook-Signature') ||
+      ''
     ).trim();
-    const providedSig = String(body.signature || headerSig || "").trim();
+    const providedSig = String(body.signature || headerSig || '').trim();
 
     let webhookVerified = false;
     if (nardoSecret && providedSig) {
-      const payloadStr = `${orderNumber}:${body.amount ?? ""}:${body.currency ?? ""}:${body.transactionRef ?? ""}`;
+      const payloadStr = `${orderNumber}:${body.amount ?? ''}:${body.currency ?? ''}:${body.transactionRef ?? ''}`;
       const expectedPayloadSig = await signHmac(payloadStr, nardoSecret);
       const expectedRawSig = await signHmac(rawBody, nardoSecret);
       webhookVerified =
-        timingSafeEqualStr(
-          providedSig.toLowerCase(),
-          expectedPayloadSig.toLowerCase(),
-        ) ||
-        timingSafeEqualStr(
-          providedSig.toLowerCase(),
-          expectedRawSig.toLowerCase(),
-        );
+        timingSafeEqualStr(providedSig.toLowerCase(), expectedPayloadSig.toLowerCase()) ||
+        timingSafeEqualStr(providedSig.toLowerCase(), expectedRawSig.toLowerCase());
       if (!webhookVerified) {
         return jsonResponse(
           request,
-          {
-            verified: false,
-            error: "Invalid NardoPay verification signature.",
-          },
-          403,
+          { verified: false, error: 'Invalid NardoPay verification signature.' },
+          403
         );
       }
     }
@@ -5104,80 +4115,62 @@ ON CONFLICT(id) DO UPDATE SET
         {
           verified: false,
           error:
-            "Payment has not been verified by NardoPay webhook yet. Verify via signed NardoPay webhook or Admin/Owner dashboard.",
+            'Payment has not been verified by NardoPay webhook yet. Verify via signed NardoPay webhook or Admin/Owner dashboard.',
         },
-        403,
+        403
       );
     }
 
-    const ref = String(
-      body.transactionRef || body.transaction_id || `VERIFIED-${orderNumber}`,
-    );
+    const ref = String(body.transactionRef || body.transaction_id || `VERIFIED-${orderNumber}`);
     const verifiedAt = new Date().toISOString();
     let inventoryDeductedNow = false;
-    let verificationMode = webhookVerified
-      ? "provider_webhook_hmac"
-      : "provider_api_verified";
+    let verificationMode = webhookVerified ? 'provider_webhook_hmac' : 'provider_api_verified';
 
     if (env.DB) {
-      const orderRow = await env.DB.prepare(
-        "SELECT * FROM orders WHERE order_number = ?",
-      )
+      const orderRow = await env.DB.prepare('SELECT * FROM orders WHERE order_number = ?')
         .bind(orderNumber)
         .first<Record<string, unknown>>();
       if (!orderRow) {
-        return jsonResponse(
-          request,
-          { verified: false, error: "Order not found." },
-          404,
-        );
+        return jsonResponse(request, { verified: false, error: 'Order not found.' }, 404);
       }
 
-      const webhookStatus = String(body.status || "").toLowerCase();
-      if (
-        webhookVerified &&
-        (webhookStatus === "failed" || webhookStatus === "cancelled")
-      ) {
-        await env.DB.prepare(
-          "UPDATE orders SET payment_status = ?, updated_at = ? WHERE id = ?",
-        )
-          .bind("failed", verifiedAt, String(orderRow.id))
+      const webhookStatus = String(body.status || '').toLowerCase();
+      if (webhookVerified && (webhookStatus === 'failed' || webhookStatus === 'cancelled')) {
+        await env.DB.prepare('UPDATE orders SET payment_status = ?, updated_at = ? WHERE id = ?')
+          .bind('failed', verifiedAt, String(orderRow.id))
           .run();
         await appendD1OrderHistory(env.DB, {
           orderId: String(orderRow.id),
           orderNumber,
-          eventType: "payment_failed",
-          actorRole: "nardopay_webhook",
+          eventType: 'payment_failed',
+          actorRole: 'nardopay_webhook',
           details: `NardoPay reported payment ${webhookStatus}.`,
         });
         await createD1Notification(
           env.DB,
           env,
           {
-            type: "payment_failed",
-            category: "payments",
+            type: 'payment_failed',
+            category: 'payments',
             title: `Payment Failed — ${orderNumber}`,
-            description: `${String(orderRow.customer_name || "Customer")} • NardoPay status: ${webhookStatus}.`,
+            description: `${String(orderRow.customer_name || 'Customer')} • NardoPay status: ${webhookStatus}.`,
             orderId: String(orderRow.id),
             orderNumber,
-            targetSection: "orders",
+            targetSection: 'orders',
           },
-          waitUntil,
+          waitUntil
         );
         return jsonResponse(request, {
           verified: false,
-          status: "failed",
+          status: 'failed',
           orderNumber,
         });
       }
 
-      if (
-        !webhookVerified &&
-        String(orderRow.payment_status) === "verified_paid"
-      ) {
+      if (!webhookVerified && String(orderRow.payment_status) === 'verified_paid') {
         return jsonResponse(request, {
           verified: true,
-          verificationMode: "provider_webhook_hmac",
+          verificationMode: 'provider_webhook_hmac',
           reference: String(orderRow.payment_reference || ref),
           verifiedAt: String(orderRow.payment_verified_at || verifiedAt),
           inventoryDeductedNow: false,
@@ -5185,13 +4178,12 @@ ON CONFLICT(id) DO UPDATE SET
         });
       }
 
-      const isNardoMethod =
-        String(orderRow.payment_method || "nardo_pay") === "nardo_pay";
+      const isNardoMethod = String(orderRow.payment_method || 'nardo_pay') === 'nardo_pay';
       if (!webhookVerified && isNardoMethod) {
         const verifyEndpoint = (
           env.NARDO_PAY_VERIFICATION_ENDPOINT ||
           env.NARDOPAY_VERIFICATION_ENDPOINT ||
-          ""
+          ''
         ).trim();
         const nardoKey = getEnvNardoKey(env);
         let providerConfirmed = false;
@@ -5199,16 +4191,15 @@ ON CONFLICT(id) DO UPDATE SET
         if (verifyEndpoint && nardoKey) {
           try {
             const pRes = await fetch(verifyEndpoint, {
-              method: "POST",
+              method: 'POST',
               headers: {
                 Authorization: `Bearer ${nardoKey}`,
-                "Content-Type": "application/json",
+                'Content-Type': 'application/json',
               },
               body: JSON.stringify({
                 orderNumber,
                 reference: orderNumber,
-                transactionRef:
-                  body.transactionRef || body.transaction_id || "",
+                transactionRef: body.transactionRef || body.transaction_id || '',
               }),
             });
             const pData = (await pRes.json().catch(() => ({}))) as {
@@ -5217,19 +4208,18 @@ ON CONFLICT(id) DO UPDATE SET
               status?: string;
               amount?: number;
             };
-            const pStatus = String(pData.status || "").toLowerCase();
+            const pStatus = String(pData.status || '').toLowerCase();
             const amountMatches =
               pData.amount === undefined ||
-              Math.abs(Number(pData.amount) - Number(orderRow.total || 0)) <=
-                0.01;
+              Math.abs(Number(pData.amount) - Number(orderRow.total || 0)) <= 0.01;
             providerConfirmed =
               pRes.ok &&
               amountMatches &&
               (Boolean(pData.verified) ||
                 Boolean(pData.paid) ||
-                pStatus === "paid" ||
-                pStatus === "completed" ||
-                pStatus === "succeeded");
+                pStatus === 'paid' ||
+                pStatus === 'completed' ||
+                pStatus === 'succeeded');
           } catch {
             providerConfirmed = false;
           }
@@ -5242,9 +4232,9 @@ ON CONFLICT(id) DO UPDATE SET
               verified: false,
               awaitingWebhook: true,
               error:
-                "Payment cannot be marked paid yet. Awaiting signed NardoPay webhook or confirmed NardoPay server verification.",
+                'Payment cannot be marked paid yet. Awaiting signed NardoPay webhook or confirmed NardoPay server verification.',
             },
-            422,
+            422
           );
         }
       } else if (!webhookVerified && !isNardoMethod) {
@@ -5254,17 +4244,11 @@ ON CONFLICT(id) DO UPDATE SET
       if (webhookVerified && body.amount !== undefined) {
         const expectedTotal = Number(orderRow.total) || 0;
         const paidAmount = Number(body.amount);
-        if (
-          !Number.isFinite(paidAmount) ||
-          Math.abs(paidAmount - expectedTotal) > 0.01
-        ) {
+        if (!Number.isFinite(paidAmount) || Math.abs(paidAmount - expectedTotal) > 0.01) {
           return jsonResponse(
             request,
-            {
-              verified: false,
-              error: "Webhook payment amount does not match order total.",
-            },
-            400,
+            { verified: false, error: 'Webhook payment amount does not match order total.' },
+            400
           );
         }
       }
@@ -5278,28 +4262,25 @@ ON CONFLICT(id) DO UPDATE SET
              status = CASE WHEN status = 'pending' THEN 'paid' ELSE status END,
              inventory_deducted = 1,
              updated_at = ?
-         WHERE order_number = ? AND inventory_deducted = 0`,
+         WHERE order_number = ? AND inventory_deducted = 0`
       )
         .bind(verifiedAt, ref, verifiedAt, orderNumber)
         .run();
 
       if ((updateRes.meta?.changes || 0) === 1) {
         inventoryDeductedNow = true;
-        const items = safeJsonParse<
-          Array<{ productId?: string; id?: string; quantity?: number }>
-        >(orderRow.items_json, []);
+        const items = safeJsonParse<Array<{ productId?: string; id?: string; quantity?: number }>>(
+          orderRow.items_json,
+          []
+        );
         for (const item of items) {
-          const pid = String(item.productId || item.id || "").trim();
+          const pid = String(item.productId || item.id || '').trim();
           const qty = Math.max(0, Math.floor(Number(item.quantity) || 0));
           if (pid && qty > 0) {
-            await env.DB.prepare(
-              "UPDATE products SET stock = MAX(0, stock - ?), updated_at = ? WHERE id = ?",
-            )
+            await env.DB.prepare('UPDATE products SET stock = MAX(0, stock - ?), updated_at = ? WHERE id = ?')
               .bind(qty, verifiedAt, pid)
               .run();
-            const prodAfter = await env.DB.prepare(
-              "SELECT id, title, stock FROM products WHERE id = ?",
-            )
+            const prodAfter = await env.DB.prepare('SELECT id, title, stock FROM products WHERE id = ?')
               .bind(pid)
               .first<{ id: string; title: string; stock: number }>();
             if (prodAfter && Number(prodAfter.stock) <= 3) {
@@ -5307,17 +4288,17 @@ ON CONFLICT(id) DO UPDATE SET
                 env.DB,
                 env,
                 {
-                  type: "low_stock",
-                  category: "orders",
+                  type: 'low_stock',
+                  category: 'orders',
                   title:
                     Number(prodAfter.stock) === 0
                       ? `Sold Out — ${prodAfter.title}`
                       : `Low Stock (${prodAfter.stock} left) — ${prodAfter.title}`,
                   description: `${prodAfter.title} reached ${prodAfter.stock} unit(s) after order ${orderNumber}.`,
-                  targetSection: "products",
+                  targetSection: 'products',
                   dedupeKey: `low_stock:${prodAfter.id}:${prodAfter.stock}`,
                 },
-                waitUntil,
+                waitUntil
               );
             }
           }
@@ -5326,10 +4307,8 @@ ON CONFLICT(id) DO UPDATE SET
         await appendD1OrderHistory(env.DB, {
           orderId: String(orderRow.id),
           orderNumber,
-          eventType: "payment_verified",
-          actorRole: webhookVerified
-            ? "nardopay_webhook"
-            : staffAuth?.role || "system",
+          eventType: 'payment_verified',
+          actorRole: webhookVerified ? 'nardopay_webhook' : staffAuth?.role || 'system',
           actorEmail: staffAuth?.email,
           details: `Payment verified (${verificationMode}, ref ${ref}) and inventory deducted once.`,
         });
@@ -5338,19 +4317,19 @@ ON CONFLICT(id) DO UPDATE SET
           env.DB,
           env,
           {
-            type: "payment_verified",
-            category: "payments",
+            type: 'payment_verified',
+            category: 'payments',
             title: `Payment Verified — ${orderNumber}`,
-            description: `${String(orderRow.customer_name || "Customer")} • ${Number(
-              orderRow.total || 0,
-            )} ${String(orderRow.currency || "MAD")} • Ref ${ref}`,
+            description: `${String(orderRow.customer_name || 'Customer')} • ${Number(
+              orderRow.total || 0
+            )} ${String(orderRow.currency || 'MAD')} • Ref ${ref}`,
             orderId: String(orderRow.id),
             orderNumber,
-            customerLabel: String(orderRow.customer_name || ""),
-            targetSection: "orders",
+            customerLabel: String(orderRow.customer_name || ''),
+            targetSection: 'orders',
             dedupeKey: `payment_verified:${orderNumber}`,
           },
-          waitUntil,
+          waitUntil
         );
       }
     }
@@ -5358,7 +4337,7 @@ ON CONFLICT(id) DO UPDATE SET
     return jsonResponse(request, {
       verified: true,
       verificationMode,
-      method: webhookVerified ? "nardo_signature" : `staff_${staffAuth?.role}`,
+      method: webhookVerified ? 'nardo_signature' : `staff_${staffAuth?.role}`,
       reference: ref,
       verifiedAt,
       inventoryDeductedNow,
@@ -5368,22 +4347,16 @@ ON CONFLICT(id) DO UPDATE SET
   // =========================================================================
   // 12. SHOPIFY-STYLE NOTIFICATIONS CENTER, SSE STREAM & REAL WEB PUSH (VAPID)
   // =========================================================================
-  if (path === "/api/club/notifications" && method === "GET") {
-    const staffAuth = await extractAuth(request, ["admin", "owner"], secret);
-    if (!staffAuth)
-      return jsonResponse(request, { error: "Authentication required." }, 401);
-    if (!env.DB)
-      return jsonResponse(request, { notifications: [], unreadCount: 0 });
+  if (path === '/api/club/notifications' && method === 'GET') {
+    const staffAuth = await extractAuth(request, ['admin', 'owner'], secret);
+    if (!staffAuth) return jsonResponse(request, { error: 'Authentication required.' }, 401);
+    if (!env.DB) return jsonResponse(request, { notifications: [], unreadCount: 0 });
 
-    const role = staffAuth.role === "owner" ? "owner" : "admin";
-    const category = url.searchParams.get("category");
-    const notifications = await listD1NotificationsForRole(
-      env.DB,
-      role,
-      category,
-    );
+    const role = staffAuth.role === 'owner' ? 'owner' : 'admin';
+    const category = url.searchParams.get('category');
+    const notifications = await listD1NotificationsForRole(env.DB, role, category);
     const allForCount =
-      category && category !== "all"
+      category && category !== 'all'
         ? await listD1NotificationsForRole(env.DB, role, null)
         : notifications;
     const unreadCount = allForCount.filter((n) => !n.read).length;
@@ -5391,37 +4364,25 @@ ON CONFLICT(id) DO UPDATE SET
     return jsonResponse(request, { notifications, unreadCount });
   }
 
-  if (path === "/api/club/notifications/read-all" && method === "POST") {
-    const staffAuth = await extractAuth(request, ["admin", "owner"], secret);
-    if (!staffAuth)
-      return jsonResponse(request, { error: "Authentication required." }, 401);
-    if (!env.DB)
-      return jsonResponse(request, {
-        ok: true,
-        notifications: [],
-        unreadCount: 0,
-      });
+  if (path === '/api/club/notifications/read-all' && method === 'POST') {
+    const staffAuth = await extractAuth(request, ['admin', 'owner'], secret);
+    if (!staffAuth) return jsonResponse(request, { error: 'Authentication required.' }, 401);
+    if (!env.DB) return jsonResponse(request, { ok: true, notifications: [], unreadCount: 0 });
 
-    const role = staffAuth.role === "owner" ? "owner" : "admin";
-    const col = role === "owner" ? "is_read_owner" : "is_read_admin";
+    const role = staffAuth.role === 'owner' ? 'owner' : 'admin';
+    const col = role === 'owner' ? 'is_read_owner' : 'is_read_admin';
     await env.DB.prepare(`UPDATE notifications SET ${col} = 1`).run();
     const notifications = await listD1NotificationsForRole(env.DB, role);
     return jsonResponse(request, { ok: true, notifications, unreadCount: 0 });
   }
 
-  if (path === "/api/club/notifications/clear-tests" && method === "DELETE") {
-    const staffAuth = await extractAuth(request, ["admin", "owner"], secret);
-    if (!staffAuth)
-      return jsonResponse(request, { error: "Authentication required." }, 401);
-    if (!env.DB)
-      return jsonResponse(request, {
-        ok: true,
-        notifications: [],
-        unreadCount: 0,
-      });
+  if (path === '/api/club/notifications/clear-tests' && method === 'DELETE') {
+    const staffAuth = await extractAuth(request, ['admin', 'owner'], secret);
+    if (!staffAuth) return jsonResponse(request, { error: 'Authentication required.' }, 401);
+    if (!env.DB) return jsonResponse(request, { ok: true, notifications: [], unreadCount: 0 });
 
-    const role = staffAuth.role === "owner" ? "owner" : "admin";
-    await env.DB.prepare("DELETE FROM notifications WHERE is_test = 1").run();
+    const role = staffAuth.role === 'owner' ? 'owner' : 'admin';
+    await env.DB.prepare('DELETE FROM notifications WHERE is_test = 1').run();
     const notifications = await listD1NotificationsForRole(env.DB, role);
     return jsonResponse(request, {
       ok: true,
@@ -5430,27 +4391,17 @@ ON CONFLICT(id) DO UPDATE SET
     });
   }
 
-  if (
-    path.startsWith("/api/club/notifications/") &&
-    path.endsWith("/read") &&
-    method === "POST"
-  ) {
-    const staffAuth = await extractAuth(request, ["admin", "owner"], secret);
-    if (!staffAuth)
-      return jsonResponse(request, { error: "Authentication required." }, 401);
-    if (!env.DB)
-      return jsonResponse(request, {
-        ok: true,
-        notifications: [],
-        unreadCount: 0,
-      });
+  if (path.startsWith('/api/club/notifications/') && path.endsWith('/read') && method === 'POST') {
+    const staffAuth = await extractAuth(request, ['admin', 'owner'], secret);
+    if (!staffAuth) return jsonResponse(request, { error: 'Authentication required.' }, 401);
+    if (!env.DB) return jsonResponse(request, { ok: true, notifications: [], unreadCount: 0 });
 
     const id = decodeURIComponent(
-      path.replace("/api/club/notifications/", "").replace("/read", "").trim(),
+      path.replace('/api/club/notifications/', '').replace('/read', '').trim()
     );
     const body = (await request.json().catch(() => ({}))) as { read?: boolean };
-    const role = staffAuth.role === "owner" ? "owner" : "admin";
-    const col = role === "owner" ? "is_read_owner" : "is_read_admin";
+    const role = staffAuth.role === 'owner' ? 'owner' : 'admin';
+    const col = role === 'owner' ? 'is_read_owner' : 'is_read_admin';
     await env.DB.prepare(`UPDATE notifications SET ${col} = ? WHERE id = ?`)
       .bind(body.read !== false ? 1 : 0, id)
       .run();
@@ -5462,24 +4413,14 @@ ON CONFLICT(id) DO UPDATE SET
     });
   }
 
-  if (path.startsWith("/api/club/notifications/") && method === "DELETE") {
-    const staffAuth = await extractAuth(request, ["admin", "owner"], secret);
-    if (!staffAuth)
-      return jsonResponse(request, { error: "Authentication required." }, 401);
-    if (!env.DB)
-      return jsonResponse(request, {
-        ok: true,
-        notifications: [],
-        unreadCount: 0,
-      });
+  if (path.startsWith('/api/club/notifications/') && method === 'DELETE') {
+    const staffAuth = await extractAuth(request, ['admin', 'owner'], secret);
+    if (!staffAuth) return jsonResponse(request, { error: 'Authentication required.' }, 401);
+    if (!env.DB) return jsonResponse(request, { ok: true, notifications: [], unreadCount: 0 });
 
-    const id = decodeURIComponent(
-      path.replace("/api/club/notifications/", "").trim(),
-    );
-    const role = staffAuth.role === "owner" ? "owner" : "admin";
-    await env.DB.prepare("DELETE FROM notifications WHERE id = ?")
-      .bind(id)
-      .run();
+    const id = decodeURIComponent(path.replace('/api/club/notifications/', '').trim());
+    const role = staffAuth.role === 'owner' ? 'owner' : 'admin';
+    await env.DB.prepare('DELETE FROM notifications WHERE id = ?').bind(id).run();
     const notifications = await listD1NotificationsForRole(env.DB, role);
     return jsonResponse(request, {
       ok: true,
@@ -5489,51 +4430,47 @@ ON CONFLICT(id) DO UPDATE SET
     });
   }
 
-  if (path === "/api/club/events/stream" && method === "GET") {
-    const staffAuth = await extractAuth(request, ["admin", "owner"], secret);
-    if (!staffAuth)
-      return jsonResponse(request, { error: "Authentication required." }, 401);
+  if (path === '/api/club/events/stream' && method === 'GET') {
+    const staffAuth = await extractAuth(request, ['admin', 'owner'], secret);
+    if (!staffAuth) return jsonResponse(request, { error: 'Authentication required.' }, 401);
 
-    const role = staffAuth.role === "owner" ? "owner" : "admin";
-    const notifications = env.DB
-      ? await listD1NotificationsForRole(env.DB, role)
-      : [];
+    const role = staffAuth.role === 'owner' ? 'owner' : 'admin';
+    const notifications = env.DB ? await listD1NotificationsForRole(env.DB, role) : [];
     const unreadCount = notifications.filter((n) => !n.read).length;
     const payload = `event: notification:sync\ndata: ${JSON.stringify({ unreadCount, latestId: notifications[0]?.id || null })}\n\n`;
     return new Response(payload, {
       status: 200,
       headers: {
-        "Content-Type": "text/event-stream; charset=utf-8",
-        "Cache-Control": "no-cache, no-transform",
+        'Content-Type': 'text/event-stream; charset=utf-8',
+        'Cache-Control': 'no-cache, no-transform',
         ...buildSameOriginCorsHeaders(request),
       },
     });
   }
 
-  if (path === "/api/club/push/vapid-public-key" && method === "GET") {
-    const pub = (env.VAPID_PUBLIC_KEY || "").trim();
-    const priv = (env.VAPID_PRIVATE_KEY || "").trim();
+  if (path === '/api/club/push/vapid-public-key' && method === 'GET') {
+    const pub = (env.VAPID_PUBLIC_KEY || '').trim();
+    const priv = (env.VAPID_PRIVATE_KEY || '').trim();
     return jsonResponse(request, {
       configured: Boolean(pub && priv),
       publicKey: pub,
     });
   }
 
-  if (path === "/api/club/push/subscriptions" && method === "GET") {
-    const staffAuth = await extractAuth(request, ["admin", "owner"], secret);
-    if (!staffAuth)
-      return jsonResponse(request, { error: "Authentication required." }, 401);
+  if (path === '/api/club/push/subscriptions' && method === 'GET') {
+    const staffAuth = await extractAuth(request, ['admin', 'owner'], secret);
+    if (!staffAuth) return jsonResponse(request, { error: 'Authentication required.' }, 401);
     if (!env.DB) return jsonResponse(request, { subscriptions: [] });
 
     const rows =
-      staffAuth.role === "owner"
-        ? await env.DB.prepare(
-            "SELECT * FROM push_subscriptions ORDER BY created_at DESC",
-          ).all<Record<string, unknown>>()
+      staffAuth.role === 'owner'
+        ? await env.DB.prepare('SELECT * FROM push_subscriptions ORDER BY created_at DESC').all<
+            Record<string, unknown>
+          >()
         : await env.DB.prepare(
-            "SELECT * FROM push_subscriptions WHERE role = ? ORDER BY created_at DESC",
+            'SELECT * FROM push_subscriptions WHERE role = ? ORDER BY created_at DESC'
           )
-            .bind("admin")
+            .bind('admin')
             .all<Record<string, unknown>>();
 
     const subscriptions = (rows.results || []).map((r) => ({
@@ -5551,16 +4488,10 @@ ON CONFLICT(id) DO UPDATE SET
     return jsonResponse(request, { subscriptions });
   }
 
-  if (path === "/api/club/push/subscribe" && method === "POST") {
-    const staffAuth = await extractAuth(request, ["admin", "owner"], secret);
-    if (!staffAuth)
-      return jsonResponse(request, { error: "Authentication required." }, 401);
-    if (!env.DB)
-      return jsonResponse(
-        request,
-        { error: "Cloudflare D1 binding DB is not bound." },
-        503,
-      );
+  if (path === '/api/club/push/subscribe' && method === 'POST') {
+    const staffAuth = await extractAuth(request, ['admin', 'owner'], secret);
+    if (!staffAuth) return jsonResponse(request, { error: 'Authentication required.' }, 401);
+    if (!env.DB) return jsonResponse(request, { error: 'Cloudflare D1 binding DB is not bound.' }, 503);
 
     const body = (await request.json().catch(() => ({}))) as {
       endpoint?: string;
@@ -5569,26 +4500,21 @@ ON CONFLICT(id) DO UPDATE SET
       auth?: string;
       userAgent?: string;
     };
-    const endpoint = String(body.endpoint || "").trim();
-    const p256dh = String(body.keys?.p256dh || body.p256dh || "").trim();
-    const auth = String(body.keys?.auth || body.auth || "").trim();
-    if (!endpoint.startsWith("https://") || !p256dh || !auth) {
+    const endpoint = String(body.endpoint || '').trim();
+    const p256dh = String(body.keys?.p256dh || body.p256dh || '').trim();
+    const auth = String(body.keys?.auth || body.auth || '').trim();
+    if (!endpoint.startsWith('https://') || !p256dh || !auth) {
       return jsonResponse(
         request,
-        {
-          error:
-            "Valid HTTPS Web Push endpoint and encryption keys (p256dh, auth) are required.",
-        },
-        400,
+        { error: 'Valid HTTPS Web Push endpoint and encryption keys (p256dh, auth) are required.' },
+        400
       );
     }
 
     const id = `push-${Date.now()}-${Math.floor(100 + Math.random() * 899)}`;
     const now = new Date().toISOString();
-    const role = staffAuth.role === "owner" ? "owner" : "admin";
-    const userAgent = String(
-      body.userAgent || request.headers.get("User-Agent") || "",
-    ).slice(0, 260);
+    const role = staffAuth.role === 'owner' ? 'owner' : 'admin';
+    const userAgent = String(body.userAgent || request.headers.get('User-Agent') || '').slice(0, 260);
 
     await env.DB.prepare(
       `INSERT INTO push_subscriptions (
@@ -5602,24 +4528,12 @@ ON CONFLICT(id) DO UPDATE SET
         user_agent = excluded.user_agent,
         enabled = 1,
         last_error = NULL,
-        updated_at = excluded.updated_at`,
+        updated_at = excluded.updated_at`
     )
-      .bind(
-        id,
-        role,
-        staffAuth.email || role,
-        endpoint,
-        p256dh,
-        auth,
-        userAgent,
-        now,
-        now,
-      )
+      .bind(id, role, staffAuth.email || role, endpoint, p256dh, auth, userAgent, now, now)
       .run();
 
-    const saved = await env.DB.prepare(
-      "SELECT * FROM push_subscriptions WHERE endpoint = ?",
-    )
+    const saved = await env.DB.prepare('SELECT * FROM push_subscriptions WHERE endpoint = ?')
       .bind(endpoint)
       .first<Record<string, unknown>>();
 
@@ -5640,83 +4554,64 @@ ON CONFLICT(id) DO UPDATE SET
     });
   }
 
-  if (path === "/api/club/push/unsubscribe" && method === "POST") {
-    const staffAuth = await extractAuth(request, ["admin", "owner"], secret);
-    if (!staffAuth)
-      return jsonResponse(request, { error: "Authentication required." }, 401);
+  if (path === '/api/club/push/unsubscribe' && method === 'POST') {
+    const staffAuth = await extractAuth(request, ['admin', 'owner'], secret);
+    if (!staffAuth) return jsonResponse(request, { error: 'Authentication required.' }, 401);
     if (!env.DB) return jsonResponse(request, { ok: true });
 
-    const body = (await request.json().catch(() => ({}))) as {
-      endpoint?: string;
-      id?: string;
-    };
+    const body = (await request.json().catch(() => ({}))) as { endpoint?: string; id?: string };
     if (body.endpoint) {
-      await env.DB.prepare("DELETE FROM push_subscriptions WHERE endpoint = ?")
+      await env.DB.prepare('DELETE FROM push_subscriptions WHERE endpoint = ?')
         .bind(String(body.endpoint))
         .run();
     } else if (body.id) {
-      await env.DB.prepare("DELETE FROM push_subscriptions WHERE id = ?")
+      await env.DB.prepare('DELETE FROM push_subscriptions WHERE id = ?')
         .bind(String(body.id))
         .run();
     }
     return jsonResponse(request, { ok: true });
   }
 
-  if (path.startsWith("/api/club/push/subscriptions/") && method === "DELETE") {
-    const staffAuth = await extractAuth(request, ["admin", "owner"], secret);
-    if (!staffAuth)
-      return jsonResponse(request, { error: "Authentication required." }, 401);
+  if (path.startsWith('/api/club/push/subscriptions/') && method === 'DELETE') {
+    const staffAuth = await extractAuth(request, ['admin', 'owner'], secret);
+    if (!staffAuth) return jsonResponse(request, { error: 'Authentication required.' }, 401);
     if (!env.DB) return jsonResponse(request, { ok: true });
 
-    const subId = decodeURIComponent(
-      path.replace("/api/club/push/subscriptions/", "").trim(),
-    );
-    if (staffAuth.role === "owner") {
-      await env.DB.prepare("DELETE FROM push_subscriptions WHERE id = ?")
-        .bind(subId)
-        .run();
+    const subId = decodeURIComponent(path.replace('/api/club/push/subscriptions/', '').trim());
+    if (staffAuth.role === 'owner') {
+      await env.DB.prepare('DELETE FROM push_subscriptions WHERE id = ?').bind(subId).run();
     } else {
-      await env.DB.prepare(
-        "DELETE FROM push_subscriptions WHERE id = ? AND role = ?",
-      )
-        .bind(subId, "admin")
+      await env.DB.prepare('DELETE FROM push_subscriptions WHERE id = ? AND role = ?')
+        .bind(subId, 'admin')
         .run();
     }
     return jsonResponse(request, { ok: true, deletedId: subId });
   }
 
-  if (path === "/api/club/push/test" && method === "POST") {
-    const staffAuth = await extractAuth(request, ["admin", "owner"], secret);
-    if (!staffAuth)
-      return jsonResponse(request, { error: "Authentication required." }, 401);
-    if (!env.DB)
-      return jsonResponse(
-        request,
-        { error: "Cloudflare D1 binding DB is not bound." },
-        503,
-      );
+  if (path === '/api/club/push/test' && method === 'POST') {
+    const staffAuth = await extractAuth(request, ['admin', 'owner'], secret);
+    if (!staffAuth) return jsonResponse(request, { error: 'Authentication required.' }, 401);
+    if (!env.DB) return jsonResponse(request, { error: 'Cloudflare D1 binding DB is not bound.' }, 503);
 
     const body = (await request.json().catch(() => ({}))) as {
       subscriptionId?: string;
       title?: string;
       body?: string;
     };
-    const role = staffAuth.role === "owner" ? "owner" : "admin";
+    const role = staffAuth.role === 'owner' ? 'owner' : 'admin';
     const result = await dispatchWebPushToStaff(
       env.DB,
       env,
       role,
       {
-        title: String(body.title || "CRESCENT CLUB® — Push Active"),
+        title: String(body.title || 'CRESCENT CLUB® — Push Active'),
         body: String(
-          body.body ||
-            `Real Web Push verified for ${role.toUpperCase()} (${staffAuth.email || "staff"}).`,
+          body.body || `Real Web Push verified for ${role.toUpperCase()} (${staffAuth.email || 'staff'}).`
         ),
-        url:
-          role === "owner" ? "/owner?tab=notifications" : "/admin?tab=orders",
+        url: role === 'owner' ? '/owner?tab=notifications' : '/admin?tab=orders',
         tag: `push-test-${Date.now()}`,
       },
-      body.subscriptionId ? String(body.subscriptionId) : undefined,
+      body.subscriptionId ? String(body.subscriptionId) : undefined
     );
 
     if (result.sentCount === 0 && result.errors.length > 0) {
@@ -5727,66 +4622,53 @@ ON CONFLICT(id) DO UPDATE SET
 
   // Protected notification event hooks when called on Pages Edge
   if (
-    (path === "/api/club/events/store-status" ||
-      path === "/api/club/events/low-stock" ||
-      path === "/api/club/events/early-access-approved") &&
-    method === "POST"
+    (path === '/api/club/events/store-status' ||
+      path === '/api/club/events/low-stock' ||
+      path === '/api/club/events/early-access-approved') &&
+    method === 'POST'
   ) {
-    const staffAuth = await extractAuth(request, ["admin", "owner"], secret);
-    if (!staffAuth)
-      return jsonResponse(request, { error: "Authentication required." }, 401);
+    const staffAuth = await extractAuth(request, ['admin', 'owner'], secret);
+    if (!staffAuth) return jsonResponse(request, { error: 'Authentication required.' }, 401);
     if (env.DB) {
-      const body = (await request.json().catch(() => ({}))) as Record<
-        string,
-        unknown
-      >;
-      if (path === "/api/club/events/store-status") {
+      const body = (await request.json().catch(() => ({}))) as Record<string, unknown>;
+      if (path === '/api/club/events/store-status') {
         await createD1Notification(
           env.DB,
           env,
           {
-            type: "store_status",
-            category: "orders",
-            title:
-              body.storeOpen === false
-                ? "Storefront Closed"
-                : "Storefront Updated",
+            type: 'store_status',
+            category: 'orders',
+            title: body.storeOpen === false ? 'Storefront Closed' : 'Storefront Updated',
             description: `Store visibility updated by ${staffAuth.role}.`,
-            targetSection: "settings",
+            targetSection: 'settings',
           },
-          waitUntil,
+          waitUntil
         );
       }
     }
     return jsonResponse(request, { ok: true });
   }
 
-  if (
-    path === "/api/club/events/order" ||
-    path === "/api/club/events/early-access"
-  ) {
+  if (path === '/api/club/events/order' || path === '/api/club/events/early-access') {
     return jsonResponse(request, { ok: true });
   }
 
-  if (path === "/api/club/health" && method === "GET") {
+  if (path === '/api/club/health' && method === 'GET') {
     return jsonResponse(request, {
       ok: true,
       serverTime: new Date().toISOString(),
       hasD1: Boolean(env.DB),
       hasR2: Boolean(env.IMAGES_BUCKET),
-      resendConfigured: Boolean((env.RESEND_API_KEY || "").trim()),
+      resendConfigured: Boolean((env.RESEND_API_KEY || '').trim()),
       nardoConfigured: Boolean(getEnvNardoKey(env)),
       hasSessionSecret: Boolean(secret),
       hasAdminPassword: Boolean(envAdminPass),
       hasOwnerPassword: Boolean(envOwnerPass),
-      hasCronSecret: Boolean((env.CRON_SECRET || "").trim()),
-      hasVapidKeys: Boolean(
-        (env.VAPID_PUBLIC_KEY || "").trim() &&
-        (env.VAPID_PRIVATE_KEY || "").trim(),
-      ),
+      hasCronSecret: Boolean((env.CRON_SECRET || '').trim()),
+      hasVapidKeys: Boolean((env.VAPID_PUBLIC_KEY || '').trim() && (env.VAPID_PRIVATE_KEY || '').trim()),
       sseClients: 0,
     });
   }
 
-  return jsonResponse(request, { error: "API route not found", path }, 404);
+  return jsonResponse(request, { error: 'API route not found', path }, 404);
 }
