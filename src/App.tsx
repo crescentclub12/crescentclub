@@ -1,4 +1,5 @@
 import React, { useEffect } from 'react';
+import { SpeedInsights } from '@vercel/speed-insights/react';
 import { ClubProvider, useClub } from './lib/authContext.tsx';
 import { RouterProvider, useRouter } from './lib/router.tsx';
 import { AdminDashboardPage } from './pages/AdminDashboardPage.tsx';
@@ -102,6 +103,7 @@ export default function App() {
     <RouterProvider>
       <ClubProvider>
         <AppRoutes />
+        <SpeedInsights />
       </ClubProvider>
     </RouterProvider>
   );
