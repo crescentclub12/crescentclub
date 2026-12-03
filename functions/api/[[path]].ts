@@ -859,7 +859,7 @@ function d1RowToProduct(row: Record<string, unknown>) {
     stock: Number(row.stock) || 0,
     featured: Boolean(row.featured),
     isMystery: Number(row.is_mystery) === 1,
-mysteryConfig: safeJsonParse<Record<string, unknown>>(
+    mysteryConfig: safeJsonParse<Record<string, unknown>>(
   row.mystery_config_json,
   {}
 ),
