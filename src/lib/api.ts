@@ -9,9 +9,11 @@ import type {
   EarlyAccessSubscriber,
   IntegrationsConfig,
   NotificationCategory,
+  OrderFulfillmentStatus,
   OrderHistoryEntry,
   OwnerNotification,
   OwnerNotificationType,
+  ProductPreOrderConfig,
   PushSubscriptionInfo,
   SchedulerStateResponse,
   StoreSettings,
@@ -1317,6 +1319,95 @@ export async function apiFetchOrderHistory(
       method: 'GET',
     },
     roleToken
+  );
+}
+
+export async function apiVerifyManualPayment(
+  id: string,
+  opts?: { transferReference?: string; note?: string },
+  roleToken: 'owner' | 'admin' | 'auto' = 'auto'
+): Promise<{
+  ok: boolean;
+  data: { ok?: boolean; order?: ClubOrder | null; alreadyVerified?: boolean; error?: string };
+}> {
+  return apiFetch(
+    `/api/club/admin/orders/${encodeURIComponent(id)}/verify-manual-payment`,
+    {
+      method: 'POST',
+      body: JSON.stringify(opts || {}),
+    },
+    roleToken
+  );
+}
+
+export async function apiRejectPayment(
+  id: string,
+  reason?: string,
+  roleToken: 'owner' | 'admin' | 'auto' = 'auto'
+): Promise<{
+  ok: boolean;
+  data: { ok?: boolean; order?: ClubOrder | null; capacityReleased?: boolean; error?: string };
+}> {
+  return apiFetch(
+    `/api/club/admin/orders/${encodeURIComponent(id)}/reject-payment`,
+    {
+      method: 'POST',
+      body: JSON.stringify({ reason: reason || 'Bank transfer could not be verified.' }),
+    },
+    roleToken
+  );
+}
+
+export async function apiSubmitTransferReference(
+  orderNumber: string,
+  transferReference: string,
+  phone?: string
+): Promise<{
+  ok: boolean;
+  data: { ok?: boolean; order?: ClubOrder | null; error?: string };
+}> {
+  return apiFetch(
+    `/api/club/orders/${encodeURIComponent(orderNumber)}/transfer-reference`,
+    {
+      method: 'POST',
+      body: JSON.stringify({ transferReference, phone }),
+    },
+    'auto'
+  );
+}
+
+export async function apiUpdateOrderFulfillment(
+  id: string,
+  fulfillmentStatus: OrderFulfillmentStatus,
+  roleToken: 'owner' | 'admin' | 'auto' = 'auto'
+): Promise<{
+  ok: boolean;
+  data: { ok?: boolean; order?: ClubOrder | null; error?: string };
+}> {
+  return apiFetch(
+    `/api/club/admin/orders/${encodeURIComponent(id)}`,
+    {
+      method: 'PATCH',
+      body: JSON.stringify({ fulfillmentStatus }),
+    },
+    roleToken
+  );
+}
+
+export async function apiUpdateOwnerProductPreOrder(
+  id: string,
+  preOrder: ProductPreOrderConfig
+): Promise<{
+  ok: boolean;
+  data: { ok?: boolean; product?: ClubProduct | null; error?: string };
+}> {
+  return apiFetch(
+    `/api/club/owner/products/${encodeURIComponent(id)}/preorder`,
+    {
+      method: 'PUT',
+      body: JSON.stringify({ preOrder }),
+    },
+    'owner'
   );
 }
 

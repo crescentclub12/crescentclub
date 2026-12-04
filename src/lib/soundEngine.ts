@@ -1,51 +1,23 @@
-import type { OwnerNotificationPreferences } from '../types.ts';
+import type { OwnerNotificationPreferences, SoundPresetId } from '../types.ts';
+import {
+  DEFAULT_OWNER_NOTIFICATION_PREFS as SCHEMA_DEFAULT_PREFS,
+  normalizeOwnerNotificationPrefs,
+  VALID_SOUND_PRESET_IDS,
+} from '../config/ownerControlsSchema.ts';
 
 const OWNER_PREFS_STORAGE_KEY = 'crescent_owner_notif_prefs_v1';
 const PLAYED_SOUND_IDS_KEY = 'crescent_owner_played_sound_ids_v1';
 
-export const DEFAULT_OWNER_NOTIFICATION_PREFS: OwnerNotificationPreferences = {
-  newOrderSoundEnabled: true,
-  otherSoundsEnabled: true,
-  volume: 0.78,
-  browserNotificationsEnabled: false,
-  alerts: {
-    newOrder: true,
-    payment: true,
-    earlyAccess: true,
-    lowStock: true,
-    emailFailure: true,
-  },
-};
+export const DEFAULT_OWNER_NOTIFICATION_PREFS = SCHEMA_DEFAULT_PREFS;
 
 export function loadOwnerPrefs(): OwnerNotificationPreferences {
   try {
     const raw = window.localStorage.getItem(OWNER_PREFS_STORAGE_KEY);
-    if (!raw) return DEFAULT_OWNER_NOTIFICATION_PREFS;
-    const parsed = JSON.parse(raw) as Partial<OwnerNotificationPreferences>;
-    return {
-      newOrderSoundEnabled:
-        typeof parsed.newOrderSoundEnabled === 'boolean'
-          ? parsed.newOrderSoundEnabled
-          : DEFAULT_OWNER_NOTIFICATION_PREFS.newOrderSoundEnabled,
-      otherSoundsEnabled:
-        typeof parsed.otherSoundsEnabled === 'boolean'
-          ? parsed.otherSoundsEnabled
-          : DEFAULT_OWNER_NOTIFICATION_PREFS.otherSoundsEnabled,
-      volume:
-        typeof parsed.volume === 'number'
-          ? Math.max(0, Math.min(1, parsed.volume))
-          : DEFAULT_OWNER_NOTIFICATION_PREFS.volume,
-      browserNotificationsEnabled:
-        typeof parsed.browserNotificationsEnabled === 'boolean'
-          ? parsed.browserNotificationsEnabled
-          : DEFAULT_OWNER_NOTIFICATION_PREFS.browserNotificationsEnabled,
-      alerts: {
-        ...DEFAULT_OWNER_NOTIFICATION_PREFS.alerts,
-        ...(parsed.alerts || {}),
-      },
-    };
+    if (!raw) return structuredClone(DEFAULT_OWNER_NOTIFICATION_PREFS);
+    const parsed = JSON.parse(raw) as unknown;
+    return normalizeOwnerNotificationPrefs(parsed);
   } catch {
-    return DEFAULT_OWNER_NOTIFICATION_PREFS;
+    return structuredClone(DEFAULT_OWNER_NOTIFICATION_PREFS);
   }
 }
 
@@ -174,15 +146,13 @@ function scheduleTone(
   osc.stop(start + durationSec + 0.02);
 }
 
-/**
- * Original CRESCENT synthesized new-order chime (no external copyrighted audio).
- */
-export async function playNewOrderSound(
+export async function playPresetSound(
+  presetId: SoundPresetId = 'obsidian_chime',
   volume = 0.78,
   dedupeKey?: string
 ): Promise<{ played: boolean; reason?: string }> {
   if (dedupeKey && hasSoundPlayedForId(dedupeKey)) {
-    return { played: false, reason: 'already_played_for_order' };
+    return { played: false, reason: 'already_played' };
   }
 
   const ctx = getAudioContext();
@@ -211,15 +181,33 @@ export async function playNewOrderSound(
   audioUnlocked = true;
   const v = Math.max(0.05, Math.min(1, volume)) * 0.34;
 
-  // Signature obsidian luxury chime: D5 -> A5 -> D6 crisp shimmer
-  scheduleTone(ctx, 587.33, 0.0, 0.22, v * 0.9, 'triangle');
-  scheduleTone(ctx, 880.0, 0.11, 0.28, v * 1.0, 'sine');
-  scheduleTone(ctx, 1174.66, 0.24, 0.42, v * 0.75, 'sine');
+  if (presetId === 'crescent_bell') {
+    scheduleTone(ctx, 659.25, 0.0, 0.35, v * 0.95, 'sine');
+    scheduleTone(ctx, 987.77, 0.09, 0.5, v * 0.85, 'sine');
+  } else if (presetId === 'double_ping') {
+    scheduleTone(ctx, 880.0, 0.0, 0.16, v * 0.9, 'triangle');
+    scheduleTone(ctx, 1174.66, 0.12, 0.3, v * 0.95, 'sine');
+  } else if (presetId === 'soft_drop') {
+    scheduleTone(ctx, 523.25, 0.0, 0.28, v * 0.8, 'sine');
+    scheduleTone(ctx, 392.0, 0.14, 0.32, v * 0.7, 'triangle');
+  } else {
+    scheduleTone(ctx, 587.33, 0.0, 0.22, v * 0.9, 'triangle');
+    scheduleTone(ctx, 880.0, 0.11, 0.28, v * 1.0, 'sine');
+    scheduleTone(ctx, 1174.66, 0.24, 0.42, v * 0.75, 'sine');
+  }
 
   if (dedupeKey) {
     markIdPlayed(dedupeKey);
   }
   return { played: true };
+}
+
+export async function playNewOrderSound(
+  volume = 0.78,
+  dedupeKey?: string,
+  presetId: SoundPresetId = 'obsidian_chime'
+): Promise<{ played: boolean; reason?: string }> {
+  return playPresetSound(presetId, volume, dedupeKey);
 }
 
 export async function playAlertSound(
