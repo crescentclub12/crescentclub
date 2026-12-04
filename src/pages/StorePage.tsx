@@ -906,6 +906,8 @@ export function StorePage() {
                         <img
                           src={resolveStorefrontProductImage(img)}
                           alt=""
+                          loading="lazy"
+                          decoding="async"
                           onError={(e) => {
                             if (img && e.currentTarget.src !== img) {
                               e.currentTarget.src = img;
@@ -1130,6 +1132,8 @@ export function StorePage() {
                         <img
                           src={resolveStorefrontProductImage(entry.product.imageUrl)}
                           alt={entry.product.title}
+                          loading="lazy"
+                          decoding="async"
                           onError={(e) => {
                             if (entry.product.imageUrl && e.currentTarget.src !== entry.product.imageUrl) {
                               e.currentTarget.src = entry.product.imageUrl;
