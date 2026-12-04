@@ -434,7 +434,7 @@ export function OwnerAppPage({ initialMode }: { initialMode?: 'login' | 'claim' 
             <div className="flex justify-center">
               <BrandLogo enableSecretAdminTap={false} heightClass="h-8" />
             </div>
-            <div className="inline-flex items-center gap-1.5 border border-[#2A2A34] px-2.5 py-1 text-[9px] uppercase tracking-[0.24em] text-[#FBB03B]">
+            <div className="inline-flex items-center gap-1.5 border border-[#2A2A34] px-2.5 py-1 text-[9px] uppercase tracking-[0.24em] text-[#C26B6E]">
               <ShieldCheck className="h-3 w-3" />
               <span>PRIVATE OWNER APP</span>
             </div>
@@ -598,7 +598,7 @@ export function OwnerAppPage({ initialMode }: { initialMode?: 'login' | 'claim' 
           <div className="flex items-center gap-3">
             <BrandLogo enableSecretAdminTap={false} heightClass="h-6 sm:h-7" />
             <div className="border-l border-[#26262E] pl-3">
-              <p className="text-[10px] font-semibold uppercase tracking-[0.22em] text-[#FBB03B]">
+              <p className="text-[10px] font-semibold uppercase tracking-[0.22em] text-[#C26B6E]">
                 OWNER COMMAND APP
               </p>
               <p className="text-[10px] text-[#888892] truncate max-w-[180px] sm:max-w-none">
@@ -642,7 +642,7 @@ export function OwnerAppPage({ initialMode }: { initialMode?: 'login' | 'claim' 
 
       {toast && (
         <div className="no-print fixed bottom-5 right-5 z-50 flex items-center gap-2 bg-[#141418] border border-white px-4 py-3 text-xs text-white shadow-xl max-w-md">
-          <Check className="h-4 w-4 text-[#FBB03B] shrink-0" />
+          <Check className="h-4 w-4 text-[#C26B6E] shrink-0" />
           <span>{toast}</span>
         </div>
       )}
@@ -765,7 +765,7 @@ export function OwnerAppPage({ initialMode }: { initialMode?: 'login' | 'claim' 
                 type="submit"
                 className={`inline-flex items-center gap-2 px-5 py-2.5 text-[11px] font-semibold uppercase tracking-[0.2em] transition-colors cursor-pointer ${
                   hasUnsavedOwnerChanges
-                    ? 'bg-[#FBB03B] text-black hover:bg-[#f6be61]'
+                    ? 'bg-[#8A3B3E] text-white hover:bg-[#9E4548]'
                     : 'bg-white text-black hover:bg-[#E5E5E5]'
                 }`}
               >
@@ -784,7 +784,7 @@ export function OwnerAppPage({ initialMode }: { initialMode?: 'login' | 'claim' 
               <ShoppingBag className="h-3.5 w-3.5" />
             </div>
             <p className="text-2xl font-semibold tabular-nums">{state.orders.length}</p>
-            <p className="text-[10px] text-[#FBB03B]">
+            <p className="text-[10px] text-[#C26B6E]">
               {pendingOrders.length} awaiting action
             </p>
           </div>
@@ -814,7 +814,7 @@ export function OwnerAppPage({ initialMode }: { initialMode?: 'login' | 'claim' 
           <div className="bg-[#09090C]/92 border border-[#22222A] p-4 space-y-1">
             <div className="flex items-center justify-between text-[#888892]">
               <span className="text-[10px] uppercase tracking-[0.18em]">LOW STOCK</span>
-              <Package className="h-3.5 w-3.5 text-[#FBB03B]" />
+              <Package className="h-3.5 w-3.5 text-[#C26B6E]" />
             </div>
             <p className="text-2xl font-semibold tabular-nums">{lowStockProducts.length}</p>
             <p className="text-[10px] text-[#8E8E99]">Items with ≤ 3 left</p>
@@ -861,7 +861,7 @@ export function OwnerAppPage({ initialMode }: { initialMode?: 'login' | 'claim' 
                     <button
                       type="button"
                       onClick={() => setSelectedReceiptId(item.orderId)}
-                      className="text-[10px] uppercase tracking-[0.16em] text-[#FBB03B] underline cursor-pointer"
+                      className="text-[10px] uppercase tracking-[0.16em] text-[#C26B6E] underline cursor-pointer"
                     >
                       Inspect Receipt & Retry
                     </button>
@@ -880,7 +880,7 @@ export function OwnerAppPage({ initialMode }: { initialMode?: 'login' | 'claim' 
                         const res = await sendCodeToSubscriber(item.subId);
                         showToast(res.message);
                       }}
-                      className="text-[10px] uppercase tracking-[0.16em] text-[#FBB03B] underline cursor-pointer"
+                      className="text-[10px] uppercase tracking-[0.16em] text-[#C26B6E] underline cursor-pointer"
                     >
                       Retry Passcode Email
                     </button>
@@ -893,7 +893,7 @@ export function OwnerAppPage({ initialMode }: { initialMode?: 'login' | 'claim' 
           {/* Low Stock Alerts */}
           <div className="bg-[#09090C]/92 border border-[#22222A] p-5 space-y-3">
             <div className="flex items-center gap-2 border-b border-[#1D1D24] pb-3">
-              <Package className="h-4 w-4 text-[#FBB03B]" />
+              <Package className="h-4 w-4 text-[#C26B6E]" />
               <h2 className="font-editorial text-lg">Low-Stock Alerts</h2>
             </div>
 
@@ -920,7 +920,7 @@ export function OwnerAppPage({ initialMode }: { initialMode?: 'login' | 'claim' 
                     </div>
                     <span
                       className={`text-[10px] font-semibold uppercase tracking-[0.14em] shrink-0 ${
-                        p.stock <= 0 ? 'text-red-400' : 'text-[#FBB03B]'
+                        p.stock <= 0 ? 'text-red-400' : 'text-[#C26B6E]'
                       }`}
                     >
                       {p.stock <= 0 ? 'SOLD OUT' : `${p.stock} LEFT`}
@@ -1063,7 +1063,7 @@ export function OwnerAppPage({ initialMode }: { initialMode?: 'login' | 'claim' 
                                 ? 'border-emerald-500/40 text-emerald-400'
                                 : order.paymentStatus === 'whatsapp_order'
                                 ? 'border-white/40 text-white'
-                                : 'border-[#FBB03B]/40 text-[#FBB03B]'
+                                : 'border-[#C26B6E]/40 text-[#C26B6E]'
                             }`}
                           >
                             {isPaid ? (
@@ -1148,7 +1148,7 @@ export function OwnerAppPage({ initialMode }: { initialMode?: 'login' | 'claim' 
                                 ? 'text-emerald-400'
                                 : order.customerReceiptStatus === 'failed'
                                 ? 'text-red-400'
-                                : 'text-[#FBB03B]'
+                                : 'text-[#C26B6E]'
                             }
                           >
                             {order.customerReceiptStatus.toUpperCase()}
@@ -1162,7 +1162,7 @@ export function OwnerAppPage({ initialMode }: { initialMode?: 'login' | 'claim' 
                                 ? 'text-emerald-400'
                                 : order.ownerReceiptStatus === 'failed'
                                 ? 'text-red-400'
-                                : 'text-[#FBB03B]'
+                                : 'text-[#C26B6E]'
                             }
                           >
                             {order.ownerReceiptStatus.toUpperCase()}
@@ -1195,7 +1195,7 @@ export function OwnerAppPage({ initialMode }: { initialMode?: 'login' | 'claim' 
                           type="button"
                           disabled={busyAction !== null}
                           onClick={() => void handleVerifyOrder(order.id)}
-                          className="inline-flex items-center gap-1.5 bg-[#FBB03B] text-black hover:bg-[#f6be61] px-3 py-1.5 text-[10px] font-bold uppercase tracking-[0.16em] cursor-pointer disabled:opacity-50 whitespace-nowrap shrink-0"
+                          className="inline-flex items-center gap-1.5 bg-[#8A3B3E] text-white hover:bg-[#9E4548] px-3 py-1.5 text-[10px] font-bold uppercase tracking-[0.16em] cursor-pointer disabled:opacity-50 whitespace-nowrap shrink-0"
                         >
                           <CheckCircle2 className="h-3 w-3" />
                           <span>

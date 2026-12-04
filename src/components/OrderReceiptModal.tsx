@@ -182,7 +182,7 @@ export function OrderReceiptModal({
                   {isPaid ? (
                     <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400" />
                   ) : (
-                    <Clock className="h-3.5 w-3.5 text-[#FBB03B]" />
+                    <Clock className="h-3.5 w-3.5 text-[#C26B6E]" />
                   )}
                   <span
                     className={
@@ -190,7 +190,7 @@ export function OrderReceiptModal({
                         ? 'text-emerald-400'
                         : isPaymentFailed
                         ? 'text-red-400'
-                        : 'text-[#FBB03B]'
+                        : 'text-[#C26B6E]'
                     }
                   >
                     {paymentBadgeLabel}
@@ -357,7 +357,7 @@ export function OrderReceiptModal({
                           ? 'text-emerald-400'
                           : order.customerReceiptStatus === 'failed'
                           ? 'text-red-400'
-                          : 'text-[#FBB03B]'
+                          : 'text-[#C26B6E]'
                       }
                     >
                       {order.customerReceiptStatus.toUpperCase()}
@@ -380,7 +380,7 @@ export function OrderReceiptModal({
                           ? 'text-emerald-400'
                           : order.ownerReceiptStatus === 'failed'
                           ? 'text-red-400'
-                          : 'text-[#FBB03B]'
+                          : 'text-[#C26B6E]'
                       }
                     >
                       {order.ownerReceiptStatus.toUpperCase()}
@@ -414,7 +414,7 @@ export function OrderReceiptModal({
                     type="button"
                     disabled={busyAction !== null}
                     onClick={() => onVerifyPayment(order.id)}
-                    className="inline-flex items-center gap-1.5 bg-[#FBB03B] text-black hover:bg-[#f6be61] px-4 py-2 text-[10px] font-bold uppercase tracking-[0.16em] cursor-pointer disabled:opacity-50 whitespace-nowrap shrink-0"
+                    className="inline-flex items-center gap-1.5 bg-[#8A3B3E] text-white hover:bg-[#9E4548] px-4 py-2 text-[10px] font-bold uppercase tracking-[0.16em] cursor-pointer disabled:opacity-50 whitespace-nowrap shrink-0"
                   >
                     <CheckCircle2 className="h-3.5 w-3.5" />
                     <span>
@@ -531,7 +531,7 @@ export function OrderReceiptModal({
                       {history.map((entry) => (
                         <div key={entry.id} className="px-3 py-2 text-[11px] flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1">
                           <div className="min-w-0">
-                            <span className="text-[10px] uppercase tracking-[0.14em] text-[#FBB03B] mr-2">
+                            <span className="text-[10px] uppercase tracking-[0.14em] text-[#C26B6E] mr-2">
                               {entry.eventType.replace(/_/g, ' ')}
                             </span>
                             <span className="text-[#E0E0E8]">{entry.details}</span>

@@ -88,7 +88,7 @@ function getStatusBadgeProps(status: DeliveryScheduleStatus): {
     case 'sending':
       return {
         label: 'Sending',
-        classes: 'border-amber-400/50 bg-amber-500/15 text-amber-300',
+        classes: 'border-[#B85C5F]/50 bg-[#8A3B3E]/20 text-[#D48285]',
       };
     case 'completed':
       return {
@@ -98,7 +98,7 @@ function getStatusBadgeProps(status: DeliveryScheduleStatus): {
     case 'partially_failed':
       return {
         label: 'Partially Failed',
-        classes: 'border-orange-500/50 bg-orange-500/15 text-orange-300',
+        classes: 'border-[#A64B4E]/50 bg-[#7A2E31]/25 text-[#D89496]',
       };
     case 'cancelled':
       return {
@@ -537,14 +537,14 @@ export function EarlyAccessSchedulerPanel({
               className={`px-2 py-0.5 text-[9px] uppercase tracking-[0.16em] border ${
                 globalEnabled
                   ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-300'
-                  : 'border-amber-500/40 bg-amber-500/10 text-amber-300'
+                  : 'border-[#A64B4E]/45 bg-[#8A3B3E]/15 text-[#D48285]'
               }`}
             >
               {globalEnabled ? 'AUTO-DELIVERY ON' : 'AUTO-DELIVERY PAUSED'}
             </span>
           </div>
           <p className="text-xs text-[#8E8E99]">
-            Schedule exact drop release dates and send approved customers their Early Access passcode automatically via Resend. Customers are never emailed automatically upon signup.
+            Schedule exact drop release dates or queue future Early Access reminders via Resend. Individual requests are never emailed on signup and dispatch automatically upon Admin approval.
           </p>
         </div>
 
@@ -583,7 +583,7 @@ export function EarlyAccessSchedulerPanel({
           className={`flex items-start gap-2.5 border px-3.5 py-2.5 text-[11px] ${
             resendConfigured
               ? 'border-emerald-500/30 bg-emerald-500/5 text-emerald-200'
-              : 'border-[#4D2F12] bg-[#140F08] text-[#F2BD79]'
+              : 'border-[#4D2325] bg-[#140B0C] text-[#D89A9C]'
           }`}
         >
           <Mail className="h-3.5 w-3.5 shrink-0 mt-0.5" />
@@ -1122,7 +1122,7 @@ export function EarlyAccessSchedulerPanel({
                           type="button"
                           disabled={isBusy}
                           onClick={() => void handleRetryFailed(sched)}
-                          className="inline-flex items-center gap-1 border border-orange-400/60 text-orange-300 hover:bg-orange-500/15 px-2.5 py-1.5 text-[10px] uppercase tracking-[0.13em] cursor-pointer disabled:opacity-40"
+                          className="inline-flex items-center gap-1 border border-[#B85C5F]/60 text-[#D48285] hover:bg-[#8A3B3E]/20 px-2.5 py-1.5 text-[10px] uppercase tracking-[0.13em] cursor-pointer disabled:opacity-40"
                         >
                           <RotateCcw className="h-3 w-3" />
                           <span>RETRY FAILED ({sched.failedCount})</span>

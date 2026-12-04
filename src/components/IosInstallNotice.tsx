@@ -23,8 +23,8 @@ export function IosInstallNotice({
   const isAdmin = role === 'admin';
   const appName = isAdmin ? 'CRESCENT ADMIN' : 'CRESCENT OWNER';
   const routePath = isAdmin ? '/admin' : '/owner';
-  const accentText = isAdmin ? 'text-[#D8E0F0]' : 'text-[#FBB03B]';
-  const borderColor = isAdmin ? 'border-[#2B303E]' : 'border-[#2E2618]';
+  const accentText = isAdmin ? 'text-[#D8E0F0]' : 'text-[#C26B6E]';
+  const borderColor = isAdmin ? 'border-[#2B303E]' : 'border-[#3B2123]';
 
   return (
     <div

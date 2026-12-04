@@ -18,6 +18,7 @@ import { BrandLogo } from '../components/BrandLogo.tsx';
 import type { CheckoutEntry } from '../components/CheckoutModal.tsx';
 import { CrescentBackdrop } from '../components/CrescentBackdrop.tsx';
 import { DiscountShowcaseSection } from '../components/DiscountShowcaseSection.tsx';
+import { NormalizedProductStage } from '../components/NormalizedProductStage.tsx';
 import { StoreFooterExtras } from '../components/StoreFooterExtras.tsx';
 
 const CheckoutModal = lazy(() =>
@@ -481,70 +482,16 @@ export function StorePage() {
                     onClick={() => openProductDetail(product)}
                     className="group cursor-pointer flex flex-col items-center text-center"
                   >
-                    {/* Frameless studio garment stage on dark camo backdrop */}
-                    <div className="relative aspect-[4/5] w-full flex items-end justify-center px-2 pt-3 pb-6 overflow-visible">
-                      {/* Soft floor light pool + grounded shadow */}
-                      <div
-                        aria-hidden="true"
-                        className="pointer-events-none absolute inset-x-4 sm:inset-x-6 bottom-2 h-11 sm:h-14 rounded-[100%] bg-[radial-gradient(ellipse_at_center,rgba(255,255,255,0.17)_0%,rgba(255,255,255,0.04)_48%,transparent_75%)] blur-[2px] transition-opacity duration-500 group-hover:opacity-100 opacity-85"
-                      />
-                      <div
-                        aria-hidden="true"
-                        className="pointer-events-none absolute inset-x-8 bottom-3 h-5 rounded-[100%] bg-[radial-gradient(ellipse_at_center,rgba(0,0,0,0.92)_0%,transparent_75%)]"
-                      />
-
-                      {product.isMystery ? (
-                        <div className="relative z-10 w-full h-full flex flex-col items-center justify-center bg-black border border-white/15 rounded-sm shadow-2xl">
-                          <span
-                            className="text-[64px] sm:text-[80px] font-extrabold drop-shadow-[0_0_24px_rgba(239,68,68,0.5)] select-none"
-                            style={{
-                              color: product.mysteryConfig?.questionMarkColor || '#ef4444',
-                            }}
-                          >
-                            ?
-                          </span>
-                          <span className="absolute bottom-3 text-[9px] uppercase tracking-[0.32em] text-[#A3A3AF] font-semibold">
-                            MYSTERY PIECE
-                          </span>
-                        </div>
-                      ) : (
-                        <>
-                          <img
-                            src={displayImg}
-                            alt={product.title}
-                            width={400}
-                            height={500}
-                            loading={isAboveFold ? 'eager' : 'lazy'}
-                            fetchPriority={isAboveFold ? 'high' : 'auto'}
-                            decoding="async"
-                            onError={(e) => {
-                              if (e.currentTarget.src !== product.imageUrl && product.imageUrl) {
-                                e.currentTarget.src = product.imageUrl;
-                              }
-                            }}
-                            className={`relative z-10 max-h-full w-full object-contain drop-shadow-[0_18px_28px_rgba(0,0,0,0.82)] transition-all duration-500 ease-out group-hover:scale-[1.04] ${
-                              displayBackImg ? 'group-hover:opacity-0' : ''
-                            }`}
-                          />
-                          {displayBackImg && (
-                            <img
-                              src={displayBackImg}
-                              alt={`${product.title} back view`}
-                              width={400}
-                              height={500}
-                              loading="lazy"
-                              decoding="async"
-                              aria-hidden="true"
-                              className="pointer-events-none absolute inset-x-2 top-3 bottom-6 z-10 m-auto max-h-[calc(100%-2.25rem)] w-[calc(100%-1rem)] object-contain drop-shadow-[0_18px_28px_rgba(0,0,0,0.82)] opacity-0 transition-all duration-500 ease-out group-hover:opacity-100 group-hover:scale-[1.04]"
-                            />
-                          )}
-                        </>
-                      )}
-                    </div>
+                    <NormalizedProductStage
+                      product={product}
+                      displayImg={displayImg}
+                      displayBackImg={displayBackImg}
+                      isAboveFold={isAboveFold}
+                    />
 
                     {/* Centered Title, Price & ADD TO CART Button */}
                     <div className="w-full flex flex-col items-center space-y-2 pt-1">
-                      <h2 className="text-[11px] sm:text-xs font-medium uppercase tracking-[0.2em] text-white/95 leading-snug line-clamp-2 max-w-[240px]">
+                      <h2 className="min-h-[2.25rem] flex items-center justify-center text-[11px] sm:text-xs font-medium uppercase tracking-[0.2em] text-white/95 leading-snug line-clamp-2 max-w-[240px]">
                         {product.title}
                       </h2>
 
@@ -859,7 +806,7 @@ export function StorePage() {
                             activeFooterRegion
                           )}
                         </span>
-                        <span className="text-[10px] uppercase tracking-[0.2em] text-[#FBB03B] font-semibold">
+                        <span className="text-[10px] uppercase tracking-[0.2em] text-[#C26B6E] font-semibold">
                           SALE
                         </span>
                       </>

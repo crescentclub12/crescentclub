@@ -38,6 +38,11 @@ import { BrandLogo } from '../components/BrandLogo.tsx';
 import { CrescentBackdrop } from '../components/CrescentBackdrop.tsx';
 import { EarlyAccessSchedulerPanel } from '../components/EarlyAccessSchedulerPanel.tsx';
 import { IosInstallNotice } from '../components/IosInstallNotice.tsx';
+import {
+  computeNormalizedStagePct,
+  estimateInitialAspectRatio,
+  resolveProductImageScale,
+} from '../components/NormalizedProductStage.tsx';
 import { NotificationCenter } from '../components/NotificationCenter.tsx';
 import { OrderReceiptModal } from '../components/OrderReceiptModal.tsx';
 import { StorefrontFeatureSettingsPanel } from '../components/StorefrontFeatureSettingsPanel.tsx';
@@ -237,6 +242,7 @@ export function AdminDashboardPage({ initialMode }: { initialMode?: 'login' | 'c
   );
 
   // Subscribers & orders state
+  const [approvingSubId, setApprovingSubId] = useState<string | null>(null);
   const [sendingSubId, setSendingSubId] = useState<string | null>(null);
   const [batchSending, setBatchSending] = useState(false);
   const [orderSearch, setOrderSearch] = useState('');
@@ -638,6 +644,7 @@ export function AdminDashboardPage({ initialMode }: { initialMode?: 'login' | 'c
       )
     );
 
+    const normalizedScale = resolveProductImageScale(editingProduct);
     const res = await upsertProduct({
       ...editingProduct,
       title: editingProduct.title.trim().toUpperCase(),
@@ -650,6 +657,11 @@ export function AdminDashboardPage({ initialMode }: { initialMode?: 'login' | 'c
       oldPrice: Math.max(0, Number(editingProduct.oldPrice) || 0),
       salePrice: Math.max(0, Number(editingProduct.salePrice) || 0),
       stock: Math.max(0, Math.floor(Number(editingProduct.stock) || 0)),
+      imageScale: normalizedScale,
+      mysteryConfig: {
+        ...(editingProduct.mysteryConfig || {}),
+        imageScale: normalizedScale,
+      },
     });
     if (!res.ok) {
       showToast(res.error || 'Could not save product to database.');
@@ -1197,7 +1209,7 @@ export function AdminDashboardPage({ initialMode }: { initialMode?: 'login' | 'c
       {/* Toast Feedback */}
       {toast && (
         <div className="no-print fixed bottom-5 right-5 z-50 flex items-center gap-2 bg-[#141418] border border-white px-4 py-3 text-xs text-white shadow-xl max-w-md">
-          <Check className="h-4 w-4 text-[#FBB03B] shrink-0" />
+          <Check className="h-4 w-4 text-[#C26B6E] shrink-0" />
           <span>{toast}</span>
         </div>
       )}
@@ -1218,7 +1230,7 @@ export function AdminDashboardPage({ initialMode }: { initialMode?: 'login' | 'c
               </div>
               <div className="flex flex-wrap items-center gap-2">
                 {hasUnsavedSettings ? (
-                  <span className="text-[10px] uppercase tracking-[0.18em] text-[#FBB03B]">
+                  <span className="text-[10px] uppercase tracking-[0.18em] text-[#C26B6E]">
                     UNSAVED CHANGES
                   </span>
                 ) : settingsSavedFlash ? (
@@ -1323,7 +1335,7 @@ export function AdminDashboardPage({ initialMode }: { initialMode?: 'login' | 'c
                   <button
                     type="button"
                     onClick={() => setActiveTab('early_access')}
-                    className="text-[10px] uppercase tracking-[0.16em] text-[#FBB03B] underline cursor-pointer"
+                    className="text-[10px] uppercase tracking-[0.16em] text-[#C26B6E] underline cursor-pointer"
                   >
                     Manage Passcodes →
                   </button>
@@ -1925,7 +1937,7 @@ export function AdminDashboardPage({ initialMode }: { initialMode?: 'login' | 'c
                       Early Access Requests ({state.subscribers.length})
                     </h2>
                     <p className="text-[11px] text-[#8E8E99]">
-                      Requests stay pending until you approve them. Approved emails receive passcodes on schedule or via manual send.
+                      Requests stay pending until approved. Approving an email request automatically ensures an active passcode and sends it via Resend without duplicates.
                     </p>
                   </div>
                   <div className="flex flex-wrap items-center gap-2">
@@ -1937,7 +1949,9 @@ export function AdminDashboardPage({ initialMode }: { initialMode?: 'login' | 'c
                         const res = await sendCodeToAllEmailSubscribers(dispatchTargetCode);
                         setBatchSending(false);
                         showToast(
-                          `Dispatched ${dispatchTargetCode} to ${res.sentCount}/${res.total} approved email subscribers (${res.lastNote})`
+                          res.sentCount > 0
+                            ? `Dispatched ${dispatchTargetCode} to ${res.sentCount} email subscriber(s)${res.skippedAlreadySent ? ` (${res.skippedAlreadySent} already delivered skipped)` : ''}.`
+                            : res.lastNote
                         );
                       }}
                       className="inline-flex items-center gap-1.5 bg-white text-black hover:bg-[#E5E5E5] px-3 py-1.5 text-[10px] font-semibold uppercase tracking-[0.14em] disabled:opacity-50 cursor-pointer"
@@ -1980,7 +1994,7 @@ export function AdminDashboardPage({ initialMode }: { initialMode?: 'login' | 'c
                   </div>
 
                   {!secretStatus?.smsProviderConfigured && (
-                    <div className="flex items-start gap-2 bg-[#14110A] border border-[#3B2F16] px-3 py-2 text-[11px] text-[#E6C27A]">
+                    <div className="flex items-start gap-2 bg-[#140B0C] border border-[#3B2123] px-3 py-2 text-[11px] text-[#D49A9C]">
                       <AlertTriangle className="h-3.5 w-3.5 shrink-0 mt-0.5" />
                       <span>
                         Email delivery uses Resend. Automated SMS delivery is not configured (no SMS gateway secret set); international phone requests are queued here for manual WhatsApp/SMS outreach.
@@ -2017,11 +2031,28 @@ export function AdminDashboardPage({ initialMode }: { initialMode?: 'login' | 'c
                                       ? 'border-emerald-500/40 text-emerald-400'
                                       : sub.status === 'rejected'
                                       ? 'border-red-500/40 text-red-400'
-                                      : 'border-[#FBB03B]/40 text-[#FBB03B]'
+                                      : 'border-[#C26B6E]/40 text-[#C26B6E]'
                                   }`}
                                 >
                                   {sub.status}
                                 </span>
+                                {sub.type === 'email' && (
+                                  <span
+                                    className={`px-2 py-0.5 text-[9px] uppercase tracking-[0.14em] border ${
+                                      sub.emailStatus === 'sent'
+                                        ? 'border-emerald-500/40 text-emerald-400'
+                                        : sub.emailStatus === 'failed'
+                                        ? 'border-red-500/50 bg-red-950/30 text-red-300'
+                                        : 'border-[#282832] text-[#8E8E99]'
+                                    }`}
+                                  >
+                                    {sub.emailStatus === 'sent'
+                                      ? `EMAIL SENT${sub.sentCode ? ` (${sub.sentCode})` : ''}`
+                                      : sub.emailStatus === 'failed'
+                                      ? 'EMAIL FAILED'
+                                      : 'EMAIL PENDING'}
+                                  </span>
+                                )}
                               </div>
                               <p className="text-[10px] uppercase tracking-[0.14em] text-[#888892]">
                                 {sub.type}
@@ -2065,29 +2096,42 @@ export function AdminDashboardPage({ initialMode }: { initialMode?: 'login' | 'c
                           <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-[#16161C]">
                             <button
                               type="button"
+                              disabled={approvingSubId === sub.id || sendingSubId === sub.id}
                               onClick={() => {
                                 void (async () => {
-                                  const res = await setSubscriberStatus(sub.id, 'approved');
-                                  if (!res.ok && res.error) showToast(res.error);
+                                  setApprovingSubId(sub.id);
+                                  const res = await setSubscriberStatus(
+                                    sub.id,
+                                    'approved',
+                                    dispatchTargetCode
+                                  );
+                                  setApprovingSubId(null);
+                                  if (!res.ok) {
+                                    showToast(res.error || 'Could not approve request.');
+                                    return;
+                                  }
+                                  if (res.message) showToast(res.message);
                                 })();
                               }}
-                              className={`px-2.5 py-1 text-[10px] uppercase tracking-[0.14em] border cursor-pointer ${
+                              className={`px-2.5 py-1 text-[10px] uppercase tracking-[0.14em] border cursor-pointer disabled:opacity-50 ${
                                 sub.status === 'approved'
                                   ? 'bg-emerald-500/20 border-emerald-500 text-emerald-300'
                                   : 'border-[#282832] text-[#A0A0AC] hover:text-white'
                               }`}
                             >
-                              APPROVE
+                              {approvingSubId === sub.id ? 'APPROVING...' : 'APPROVE'}
                             </button>
                             <button
                               type="button"
+                              disabled={approvingSubId === sub.id || sendingSubId === sub.id}
                               onClick={() => {
                                 void (async () => {
                                   const res = await setSubscriberStatus(sub.id, 'rejected');
                                   if (!res.ok && res.error) showToast(res.error);
+                                  else if (res.message) showToast(res.message);
                                 })();
                               }}
-                              className={`px-2.5 py-1 text-[10px] uppercase tracking-[0.14em] border cursor-pointer ${
+                              className={`px-2.5 py-1 text-[10px] uppercase tracking-[0.14em] border cursor-pointer disabled:opacity-50 ${
                                 sub.status === 'rejected'
                                   ? 'bg-red-500/20 border-red-500 text-red-300'
                                   : 'border-[#282832] text-[#A0A0AC] hover:text-white'
@@ -2099,7 +2143,7 @@ export function AdminDashboardPage({ initialMode }: { initialMode?: 'login' | 'c
                             {sub.type === 'email' && (
                               <button
                                 type="button"
-                                disabled={sendingSubId === sub.id}
+                                disabled={sendingSubId === sub.id || approvingSubId === sub.id}
                                 onClick={async () => {
                                   setSendingSubId(sub.id);
                                   const res = await sendCodeToSubscriber(
@@ -2109,12 +2153,18 @@ export function AdminDashboardPage({ initialMode }: { initialMode?: 'login' | 'c
                                   setSendingSubId(null);
                                   showToast(res.message);
                                 }}
-                                className="ml-auto inline-flex items-center gap-1.5 border border-white/60 hover:border-white px-3 py-1 text-[10px] uppercase tracking-[0.14em] text-white cursor-pointer disabled:opacity-50"
+                                className={`ml-auto inline-flex items-center gap-1.5 border px-3 py-1 text-[10px] uppercase tracking-[0.14em] cursor-pointer disabled:opacity-50 ${
+                                  sub.emailStatus === 'failed'
+                                    ? 'border-[#B85C5F] bg-[#8A3B3E]/20 text-[#DFB2B4] hover:border-white hover:text-white'
+                                    : 'border-white/60 hover:border-white text-white'
+                                }`}
                               >
                                 <Send className="h-3 w-3" />
                                 <span>
                                   {sendingSubId === sub.id
                                     ? 'SENDING...'
+                                    : sub.emailStatus === 'failed'
+                                    ? 'RETRY EMAIL'
                                     : sub.codeSent
                                     ? 'RESEND PASSCODE'
                                     : 'SEND PASSCODE'}
@@ -2264,7 +2314,7 @@ export function AdminDashboardPage({ initialMode }: { initialMode?: 'login' | 'c
                                 isSoldOut
                                   ? 'text-red-400'
                                   : isLow
-                                  ? 'text-[#FBB03B]'
+                                  ? 'text-[#C26B6E]'
                                   : 'text-white'
                               }
                             >
@@ -2473,7 +2523,7 @@ export function AdminDashboardPage({ initialMode }: { initialMode?: 'login' | 'c
                                   ? 'border-white/40 text-white'
                                   : order.paymentStatus === 'failed'
                                   ? 'border-red-500/40 text-red-400'
-                                  : 'border-[#FBB03B]/40 text-[#FBB03B]'
+                                  : 'border-[#C26B6E]/40 text-[#C26B6E]'
                               }`}
                             >
                               {isPaid ? (
@@ -2609,7 +2659,7 @@ export function AdminDashboardPage({ initialMode }: { initialMode?: 'login' | 'c
                                   ? 'text-emerald-400'
                                   : order.customerReceiptStatus === 'failed'
                                   ? 'text-red-400'
-                                  : 'text-[#FBB03B]'
+                                  : 'text-[#C26B6E]'
                               }
                             >
                               {order.customerReceiptStatus.toUpperCase()}
@@ -2623,7 +2673,7 @@ export function AdminDashboardPage({ initialMode }: { initialMode?: 'login' | 'c
                                   ? 'text-emerald-400'
                                   : order.ownerReceiptStatus === 'failed'
                                   ? 'text-red-400'
-                                  : 'text-[#FBB03B]'
+                                  : 'text-[#C26B6E]'
                               }
                             >
                               {order.ownerReceiptStatus.toUpperCase()}
@@ -2667,7 +2717,7 @@ export function AdminDashboardPage({ initialMode }: { initialMode?: 'login' | 'c
                             type="button"
                             disabled={busyOrderAction !== null}
                             onClick={() => void handleVerifyOrder(order.id)}
-                            className="inline-flex items-center gap-1.5 bg-[#FBB03B] text-black hover:bg-[#f6be61] px-3.5 py-2 text-[10px] font-bold uppercase tracking-[0.16em] cursor-pointer disabled:opacity-50 whitespace-nowrap shrink-0"
+                            className="inline-flex items-center gap-1.5 bg-[#8A3B3E] text-white hover:bg-[#9E4548] px-3.5 py-2 text-[10px] font-bold uppercase tracking-[0.16em] cursor-pointer disabled:opacity-50 whitespace-nowrap shrink-0"
                           >
                             <CheckCircle2 className="h-3.5 w-3.5" />
                             <span>
@@ -2767,7 +2817,7 @@ export function AdminDashboardPage({ initialMode }: { initialMode?: 'login' | 'c
               </div>
               <div className="flex flex-wrap items-center gap-2">
                 {hasUnsavedIntegrations ? (
-                  <span className="text-[10px] uppercase tracking-[0.18em] text-[#FBB03B]">
+                  <span className="text-[10px] uppercase tracking-[0.18em] text-[#C26B6E]">
                     UNSAVED CHANGES
                   </span>
                 ) : integrationsSavedFlash ? (
@@ -2879,7 +2929,7 @@ export function AdminDashboardPage({ initialMode }: { initialMode?: 'login' | 'c
                       </div>
                       <span
                         className={`text-[10px] uppercase tracking-[0.14em] font-mono-tabular ${
-                          secretStatus?.hasNardoKey ? 'text-emerald-400' : 'text-[#FBB03B]'
+                          secretStatus?.hasNardoKey ? 'text-emerald-400' : 'text-[#C26B6E]'
                         }`}
                       >
                         {secretStatus?.hasNardoKey
@@ -2899,7 +2949,7 @@ export function AdminDashboardPage({ initialMode }: { initialMode?: 'login' | 'c
                       </div>
                       <span
                         className={`text-[10px] uppercase tracking-[0.14em] font-mono-tabular ${
-                          secretStatus?.hasResendKey ? 'text-emerald-400' : 'text-[#FBB03B]'
+                          secretStatus?.hasResendKey ? 'text-emerald-400' : 'text-[#C26B6E]'
                         }`}
                       >
                         {secretStatus?.hasResendKey
@@ -2937,7 +2987,7 @@ export function AdminDashboardPage({ initialMode }: { initialMode?: 'login' | 'c
                       </div>
                       <span
                         className={`text-[10px] uppercase tracking-[0.14em] font-mono-tabular ${
-                          secretStatus?.hasR2 ? 'text-emerald-400' : 'text-[#FBB03B]'
+                          secretStatus?.hasR2 ? 'text-emerald-400' : 'text-[#C26B6E]'
                         }`}
                       >
                         {secretStatus?.hasR2 ? 'CONNECTED' : 'LOCAL DEV FALLBACK'}
@@ -2963,7 +3013,7 @@ export function AdminDashboardPage({ initialMode }: { initialMode?: 'login' | 'c
                         </span>
                         <span
                           className={`text-[10px] uppercase font-mono-tabular ${
-                            secretStatus?.hasCronSecret ? 'text-emerald-400' : 'text-[#FBB03B]'
+                            secretStatus?.hasCronSecret ? 'text-emerald-400' : 'text-[#C26B6E]'
                           }`}
                         >
                           {secretStatus?.hasCronSecret ? 'SET' : 'NOT SET'}
@@ -2975,7 +3025,7 @@ export function AdminDashboardPage({ initialMode }: { initialMode?: 'login' | 'c
                         </span>
                         <span
                           className={`text-[10px] uppercase font-mono-tabular ${
-                            secretStatus?.hasAdminPassword ? 'text-emerald-400' : 'text-[#FBB03B]'
+                            secretStatus?.hasAdminPassword ? 'text-emerald-400' : 'text-[#C26B6E]'
                           }`}
                         >
                           {secretStatus?.hasAdminPassword ? 'ENV SET' : 'D1 / NOT SET'}
@@ -2987,7 +3037,7 @@ export function AdminDashboardPage({ initialMode }: { initialMode?: 'login' | 'c
                         </span>
                         <span
                           className={`text-[10px] uppercase font-mono-tabular ${
-                            secretStatus?.hasOwnerPassword ? 'text-emerald-400' : 'text-[#FBB03B]'
+                            secretStatus?.hasOwnerPassword ? 'text-emerald-400' : 'text-[#C26B6E]'
                           }`}
                         >
                           {secretStatus?.hasOwnerPassword ? 'ENV SET' : 'D1 / NOT SET'}
@@ -3538,6 +3588,42 @@ export function AdminDashboardPage({ initialMode }: { initialMode?: 'login' | 'c
                   </label>
                 </div>
 
+                {/* Per-product Visual Display Scale Normalization Setting */}
+                <div className="bg-black border border-[#1E1E24] p-4 space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <label className="text-[10px] uppercase tracking-[0.2em] text-[#888892]">
+                      CARD VISUAL DISPLAY SCALE (NORMALIZED FIT)
+                    </label>
+                    <span className="text-[10px] text-[#B5B5C0] tabular-nums">
+                      {Math.round(resolveProductImageScale(editingProduct) * 100)}%
+                    </span>
+                  </div>
+                  <select
+                    value={String(resolveProductImageScale(editingProduct))}
+                    onChange={(e) => {
+                      const nextScale = Math.max(
+                        0.65,
+                        Math.min(1.25, Number(e.target.value) || 1)
+                      );
+                      setEditingProduct({
+                        ...editingProduct,
+                        imageScale: nextScale,
+                        mysteryConfig: {
+                          ...(editingProduct.mysteryConfig || {}),
+                          imageScale: nextScale,
+                        },
+                      });
+                    }}
+                    className="w-full bg-[#09090C] border border-[#26262E] px-3.5 py-2 text-xs text-white focus:border-white focus:outline-none"
+                  >
+                    <option value="0.8">Compact Fit (80%)</option>
+                    <option value="0.9">Balanced Tall Fit (90%)</option>
+                    <option value="1">Standard Auto-Normalized (100% — Recommended)</option>
+                    <option value="1.1">Expanded Fit (110%)</option>
+                    <option value="1.2">Maximum Fit (120%)</option>
+                  </select>
+                </div>
+
                 <div className="bg-[#0B0B0E] border border-[#22222A] p-4 space-y-3">
                   <label className="flex items-center gap-2 cursor-pointer">
                     <input
@@ -3580,7 +3666,7 @@ export function AdminDashboardPage({ initialMode }: { initialMode?: 'login' | 'c
                         >
                           <option value="#ef4444">BOLD RED (#ef4444)</option>
                           <option value="#dc2626">DEEP CRIMSON (#dc2626)</option>
-                          <option value="#f97316">NEON AMBER (#f97316)</option>
+                          <option value="#b85c5f">FADED CRIMSON (#b85c5f)</option>
                           <option value="#ffffff">PURE WHITE (#ffffff)</option>
                         </select>
                       </div>
@@ -3675,7 +3761,7 @@ export function AdminDashboardPage({ initialMode }: { initialMode?: 'login' | 'c
                     LIVE CARD PREVIEW
                   </p>
                   {editorAllPhotos.length > 1 && (
-                    <span className="text-[10px] uppercase tracking-[0.16em] text-[#FBB03B] tabular-nums">
+                    <span className="text-[10px] uppercase tracking-[0.16em] text-[#C26B6E] tabular-nums">
                       {(previewPhotoIndex % editorAllPhotos.length) + 1} /{' '}
                       {editorAllPhotos.length}
                     </span>
@@ -3683,15 +3769,29 @@ export function AdminDashboardPage({ initialMode }: { initialMode?: 'login' | 'c
                 </div>
 
                 <div className="space-y-3">
-                  <div className="relative aspect-[4/5] w-full bg-black border border-[#1E1E24]">
-                    <img
-                      src={
-                        editorAllPhotos[previewPhotoIndex % Math.max(1, editorAllPhotos.length)] ||
-                        editingProduct.imageUrl
-                      }
-                      alt={editingProduct.title || 'Preview'}
-                      className="h-full w-full object-contain p-3"
-                    />
+                  <div className="relative aspect-[4/5] w-full bg-black border border-[#1E1E24] flex items-center justify-center p-4 overflow-hidden">
+                    <div
+                      className="flex items-center justify-center"
+                      style={{
+                        width: `${computeNormalizedStagePct(
+                          estimateInitialAspectRatio(editingProduct),
+                          resolveProductImageScale(editingProduct)
+                        )}%`,
+                        height: `${computeNormalizedStagePct(
+                          estimateInitialAspectRatio(editingProduct),
+                          resolveProductImageScale(editingProduct)
+                        )}%`,
+                      }}
+                    >
+                      <img
+                        src={
+                          editorAllPhotos[previewPhotoIndex % Math.max(1, editorAllPhotos.length)] ||
+                          editingProduct.imageUrl
+                        }
+                        alt={editingProduct.title || 'Preview'}
+                        className="max-h-full max-w-full w-auto h-auto object-contain"
+                      />
+                    </div>
                     {editorAllPhotos.length > 1 && (
                       <>
                         <button
@@ -3758,7 +3858,7 @@ export function AdminDashboardPage({ initialMode }: { initialMode?: 'login' | 'c
                           <span className="text-white font-semibold">
                             {formatMoney(editingProduct.salePrice, currency)}
                           </span>
-                          <span className="text-[9px] uppercase tracking-[0.18em] text-[#FBB03B] font-semibold">
+                          <span className="text-[9px] uppercase tracking-[0.18em] text-[#C26B6E] font-semibold">
                             SALE
                           </span>
                         </>

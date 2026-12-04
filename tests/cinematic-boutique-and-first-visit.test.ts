@@ -139,8 +139,11 @@ test('Performance optimization: route splitting, lazy Boutique3D, deferred SW/fo
   assert.match(homePage, /<HomeLogo3D \/>/);
 
   const storePage = readProjectFile('src/pages/StorePage.tsx');
-  assert.match(storePage, /isAboveFold \? 'eager' : 'lazy'/);
+  assert.match(storePage, /isAboveFold=\{isAboveFold\}/);
   assert.doesNotMatch(storePage, /from 'motion\/react'/);
+
+  const normalizedStage = readProjectFile('src/components/NormalizedProductStage.tsx');
+  assert.match(normalizedStage, /isAboveFold \? 'eager' : 'lazy'/);
 
   const homeLogo = readProjectFile('src/components/HomeLogo3D.tsx');
   assert.match(homeLogo, /detectSoftwareWebGLFromRenderer/);

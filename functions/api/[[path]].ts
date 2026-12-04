@@ -849,6 +849,15 @@ function d1RowToProduct(row: Record<string, unknown>) {
   const gallery = safeJsonParse<string[]>(row.gallery_json, []);
   const sizes = safeJsonParse<string[]>(row.sizes_json, ['S', 'M', 'L', 'XL']);
   const imageUrl = String(row.image_url || '') || gallery[0] || '';
+  const parsedMysteryConfig = safeJsonParse<Record<string, unknown>>(
+    row.mystery_config_json,
+    {}
+  );
+  const storedScale =
+    typeof parsedMysteryConfig.imageScale === 'number' &&
+    Number.isFinite(parsedMysteryConfig.imageScale)
+      ? parsedMysteryConfig.imageScale
+      : undefined;
 
   return {
     id: String(row.id || ''),
@@ -866,10 +875,8 @@ function d1RowToProduct(row: Record<string, unknown>) {
     stock: Number(row.stock) || 0,
     featured: Boolean(row.featured),
     isMystery: Number(row.is_mystery) === 1,
-    mysteryConfig: safeJsonParse<Record<string, unknown>>(
-  row.mystery_config_json,
-  {}
-),
+    imageScale: storedScale,
+    mysteryConfig: parsedMysteryConfig,
     active: row.active === undefined || row.active === null ? true : Boolean(row.active),
     createdAt: String(row.created_at || ''),
   };
@@ -2044,11 +2051,12 @@ ON CONFLICT(id) DO UPDATE SET
             p.featured ? 1 : 0,
             p.active !== false ? 1 : 0,
             p.isMystery ? 1 : 0,
-JSON.stringify(
-  p.mysteryConfig && typeof p.mysteryConfig === 'object'
-    ? p.mysteryConfig
-    : {}
-),
+JSON.stringify({
+  ...(p.mysteryConfig && typeof p.mysteryConfig === 'object' ? p.mysteryConfig : {}),
+  ...(typeof p.imageScale === 'number' && Number.isFinite(p.imageScale)
+    ? { imageScale: p.imageScale }
+    : {}),
+}),
             String(p.createdAt || now),
             now
           )
@@ -2173,11 +2181,12 @@ JSON.stringify(
     p.featured ? 1 : 0,
     isActive,
     p.isMystery ? 1 : 0,
-    JSON.stringify(
-      p.mysteryConfig && typeof p.mysteryConfig === 'object'
-        ? p.mysteryConfig
-        : {}
-    ),
+    JSON.stringify({
+      ...(p.mysteryConfig && typeof p.mysteryConfig === 'object' ? p.mysteryConfig : {}),
+      ...(typeof p.imageScale === 'number' && Number.isFinite(p.imageScale)
+        ? { imageScale: p.imageScale }
+        : {}),
+    }),
     String(p.createdAt || now),
     now
   )

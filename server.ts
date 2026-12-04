@@ -1388,6 +1388,7 @@ async function startServer() {
 
   app.patch('/api/club/admin/subscribers/:id', requireAdminOrOwner, (req, res) => {
     const subId = decodeURIComponent(String(req.params.id || '').trim());
+    const staffToken = extractToken(req, ['admin', 'owner'])!;
     const state = loadClubStateFile() ?? {};
     const subs = Array.isArray(state.subscribers) ? state.subscribers : [];
     const idx = subs.findIndex((s) => String(s.id || '') === subId);
@@ -1395,9 +1396,11 @@ async function startServer() {
       res.status(404).json({ error: 'Subscriber not found.' });
       return;
     }
+    const existing = subs[idx] as Record<string, unknown>;
     const patch = req.body ?? {};
+    const prevStatus = String(existing.status || 'pending');
     subs[idx] = {
-      ...subs[idx],
+      ...existing,
       ...(patch.status && ['pending', 'approved', 'rejected'].includes(patch.status)
         ? { status: patch.status }
         : {}),
@@ -1409,6 +1412,43 @@ async function startServer() {
     };
     state.subscribers = subs;
     saveClubStateFile(state);
+
+    const contact = String(existing.contact || '');
+    if (patch.status === 'approved' && prevStatus !== 'approved') {
+      emitOwnerNotification({
+        type: 'early_access_approved',
+        category: 'early_access',
+        title: 'Early Access Approved',
+        description: `${contact} approved by ${staffToken.role}.`,
+        subscriberId: subId,
+        customerLabel: contact,
+        targetSection: 'early_access',
+      });
+    }
+    if (patch.emailStatus === 'sent') {
+      emitOwnerNotification({
+        type: 'early_access_email_sent',
+        category: 'early_access',
+        title: 'Early Access Email Sent',
+        description: `Passcode ${typeof patch.sentCode === 'string' ? patch.sentCode : ''} delivered to ${contact}.`,
+        subscriberId: subId,
+        customerLabel: contact,
+        targetSection: 'early_access',
+      });
+    } else if (patch.emailStatus === 'failed') {
+      emitOwnerNotification({
+        type: 'early_access_email_failed',
+        category: 'email_errors',
+        title: 'Early Access Email Failed',
+        description: `Failed sending code to ${contact}: ${
+          typeof patch.resendMessage === 'string' ? patch.resendMessage : 'Resend error'
+        }`,
+        subscriberId: subId,
+        customerLabel: contact,
+        targetSection: 'early_access',
+      });
+    }
+
     res.json({ ok: true, subscriber: subs[idx] });
   });
 

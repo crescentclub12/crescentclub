@@ -53,7 +53,7 @@ export function renderCustomerReceiptEmailHtml(
         <div style="font-size:11px;letter-spacing:0.18em;color:#888888;margin-top:4px;">${tagline}</div>
       </div>
 
-      <p style="font-size:11px;letter-spacing:0.2em;text-transform:uppercase;color:#fbb03b;margin:0 0 6px;">
+      <p style="font-size:11px;letter-spacing:0.2em;text-transform:uppercase;color:#b85c5f;margin:0 0 6px;">
         ORDER CONFIRMATION & OFFICIAL RECEIPT
       </p>
       <h1 style="font-size:22px;margin:0 0 18px;letter-spacing:0.08em;">Order ${escapeHtml(order.orderNumber)}</h1>
@@ -130,7 +130,7 @@ export function renderOwnerReceiptEmailHtml(
   return `
   <div style="background:#050507;color:#ffffff;padding:32px 20px;font-family:Helvetica,Arial,sans-serif;">
     <div style="max-width:600px;margin:0 auto;background:#0d0d10;border:1px solid #2b2b30;padding:28px;">
-      <div style="font-size:11px;letter-spacing:0.2em;color:#fbb03b;text-transform:uppercase;margin-bottom:6px;">
+      <div style="font-size:11px;letter-spacing:0.2em;color:#b85c5f;text-transform:uppercase;margin-bottom:6px;">
         ${brand} — OWNER FULFILLMENT COPY
       </div>
       <h1 style="font-size:20px;margin:0 0 16px;">New Order ${escapeHtml(order.orderNumber)} — ${escapeHtml(formatMoney(order.total, order.currency))}</h1>

@@ -331,10 +331,10 @@ export function NotificationCenter({
         aria-label={`Open notifications (${unreadNotificationsCount} unread)`}
         className={`relative inline-flex items-center gap-2 border border-[#24242A] hover:border-white bg-[#0C0C0F] px-3 py-1.5 text-[10px] uppercase tracking-[0.16em] text-white cursor-pointer whitespace-nowrap shrink-0 transition-colors ${buttonClassName}`}
       >
-        <Bell className="h-3.5 w-3.5 text-[#FBB03B]" />
+        <Bell className="h-3.5 w-3.5 text-[#C26B6E]" />
         <span className="hidden sm:inline">ALERTS</span>
         {unreadNotificationsCount > 0 && (
-          <span className="min-w-[18px] h-[18px] px-1 inline-flex items-center justify-center bg-[#FBB03B] text-black text-[10px] font-bold tabular-nums leading-none">
+          <span className="min-w-[18px] h-[18px] px-1 inline-flex items-center justify-center bg-[#8A3B3E] text-white text-[10px] font-bold tabular-nums leading-none">
             {unreadNotificationsCount > 99 ? '99+' : unreadNotificationsCount}
           </span>
         )}
@@ -356,7 +356,7 @@ export function NotificationCenter({
             <div className="px-5 py-4 border-b border-[#1E1E24] bg-[#060608] flex items-center justify-between gap-3">
               <div className="min-w-0">
                 <div className="flex items-center gap-2">
-                  <Bell className="h-4 w-4 text-[#FBB03B] shrink-0" />
+                  <Bell className="h-4 w-4 text-[#C26B6E] shrink-0" />
                   <h2 className="text-xs font-bold uppercase tracking-[0.2em]">
                     NOTIFICATION CENTER
                   </h2>
@@ -405,7 +405,7 @@ export function NotificationCenter({
               <button
                 type="button"
                 onClick={() => setPushExpanded((v) => !v)}
-                className="inline-flex items-center gap-1.5 border border-[#2E2E36] hover:border-[#FBB03B] px-2.5 py-1 text-[10px] uppercase tracking-[0.14em] text-[#FBB03B] cursor-pointer whitespace-nowrap shrink-0"
+                className="inline-flex items-center gap-1.5 border border-[#2E2E36] hover:border-[#C26B6E] px-2.5 py-1 text-[10px] uppercase tracking-[0.14em] text-[#C26B6E] cursor-pointer whitespace-nowrap shrink-0"
               >
                 <Smartphone className="h-3 w-3" />
                 <span>{isDeviceSubscribed ? 'PUSH ON' : 'DEVICE PUSH'}</span>
@@ -423,7 +423,7 @@ export function NotificationCenter({
                     <p className="text-[11px] text-[#9A9AA6] mt-0.5">
                       Permission: <span className="text-white uppercase">{permissionState}</span> •
                       VAPID:{' '}
-                      <span className={vapidConfigured ? 'text-emerald-400' : 'text-[#FBB03B]'}>
+                      <span className={vapidConfigured ? 'text-emerald-400' : 'text-[#C26B6E]'}>
                         {vapidConfigured ? 'READY' : 'NEEDS KEYS'}
                       </span>{' '}
                       • Devices:{' '}
@@ -440,8 +440,8 @@ export function NotificationCenter({
                 </div>
 
                 {showIosGuide && (
-                  <div className="border border-[#2B2518] bg-[#13100A] p-3 space-y-1.5 text-[11px] text-[#E6DFC9]">
-                    <p className="text-[10px] font-bold uppercase tracking-[0.16em] text-[#FBB03B]">
+                  <div className="border border-[#3B2123] bg-[#140B0C] p-3 space-y-1.5 text-[11px] text-[#DFC4C5]">
+                    <p className="text-[10px] font-bold uppercase tracking-[0.16em] text-[#C26B6E]">
                       IPHONE HOME SCREEN SETUP (IOS 16.4+)
                     </p>
                     <ol className="list-decimal list-inside space-y-1 text-[11px] text-[#D4D4DC]">
@@ -477,7 +477,7 @@ export function NotificationCenter({
                       type="button"
                       disabled={pushBusy}
                       onClick={() => void handleEnablePush()}
-                      className="inline-flex items-center gap-1.5 bg-[#FBB03B] text-black hover:bg-[#f6be61] px-3 py-1.5 text-[10px] font-bold uppercase tracking-[0.16em] cursor-pointer disabled:opacity-50 whitespace-nowrap shrink-0"
+                      className="inline-flex items-center gap-1.5 bg-[#8A3B3E] text-white hover:bg-[#9E4548] px-3 py-1.5 text-[10px] font-bold uppercase tracking-[0.16em] cursor-pointer disabled:opacity-50 whitespace-nowrap shrink-0"
                     >
                       <Bell className="h-3.5 w-3.5" />
                       <span>{pushBusy ? 'ENABLING...' : 'ENABLE PUSH ALERTS'}</span>
@@ -512,7 +512,7 @@ export function NotificationCenter({
                     className={`text-[11px] border px-2.5 py-2 ${
                       pushFeedback.ok
                         ? 'border-emerald-700/60 bg-emerald-950/30 text-emerald-300'
-                        : 'border-amber-700/60 bg-amber-950/30 text-amber-200'
+                        : 'border-[#5E2B2E]/60 bg-[#1A0C0D] text-[#DFB2B4]'
                     }`}
                   >
                     {pushFeedback.text}
@@ -572,7 +572,7 @@ export function NotificationCenter({
                     onClick={() => setCategory(tab.id)}
                     className={`px-2.5 py-1.5 border text-[10px] uppercase tracking-[0.14em] whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
                       active
-                        ? 'border-[#FBB03B] bg-[#FBB03B]/15 text-[#FBB03B] font-semibold'
+                        ? 'border-[#B85C5F] bg-[#8A3B3E]/20 text-[#D48285] font-semibold'
                         : 'border-[#202028] text-[#9A9AA6] hover:text-white hover:border-[#3A3A46]'
                     }`}
                   >
@@ -618,7 +618,7 @@ export function NotificationCenter({
                         <div className="flex items-center gap-2">
                           {!item.read && (
                             <span
-                              className="h-2 w-2 bg-[#FBB03B] shrink-0"
+                              className="h-2 w-2 bg-[#B85C5F] shrink-0"
                               aria-label="Unread"
                             />
                           )}
@@ -627,7 +627,7 @@ export function NotificationCenter({
                             {new Date(item.createdAt).toLocaleString()}
                           </span>
                         </div>
-                        <p className="text-xs font-semibold text-white mt-1 group-hover:text-[#FBB03B] transition-colors flex items-center gap-1">
+                        <p className="text-xs font-semibold text-white mt-1 group-hover:text-[#D48285] transition-colors flex items-center gap-1">
                           <span className="truncate">{item.title}</span>
                           <ChevronRight className="h-3.5 w-3.5 opacity-60 shrink-0" />
                         </p>
@@ -645,7 +645,7 @@ export function NotificationCenter({
                           className={`p-1.5 border cursor-pointer ${
                             item.read
                               ? 'border-[#22222A] text-[#666672] hover:text-white'
-                              : 'border-[#2E2E36] text-[#FBB03B] hover:border-[#FBB03B]'
+                              : 'border-[#2E2E36] text-[#C26B6E] hover:border-[#C26B6E]'
                           }`}
                         >
                           <Check className="h-3.5 w-3.5" />

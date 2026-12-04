@@ -309,7 +309,7 @@ export function HomePage() {
               </div>
             ) : isStoreClosedForPublic ? (
               <div className="space-y-3">
-                <p className="text-[10px] uppercase tracking-[0.24em] text-[#FBB03B]">
+                <p className="text-[10px] uppercase tracking-[0.24em] text-[#C26B6E]">
                   STORE CURRENTLY CLOSED
                 </p>
                 <p className="text-xs text-[#A3A3AF] leading-relaxed">

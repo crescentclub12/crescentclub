@@ -308,8 +308,15 @@ interface ClubContextValue {
   }>;
   setSubscriberStatus: (
     id: string,
-    status: EarlyAccessSubscriber['status']
-  ) => Promise<{ ok: boolean; error?: string }>;
+    status: EarlyAccessSubscriber['status'],
+    preferredCode?: string
+  ) => Promise<{
+    ok: boolean;
+    emailSent?: boolean;
+    alreadySent?: boolean;
+    message?: string;
+    error?: string;
+  }>;
   deleteSubscriber: (id: string) => Promise<{ ok: boolean; error?: string }>;
   sendCodeToSubscriber: (
     subscriberId: string,
@@ -318,6 +325,7 @@ interface ClubContextValue {
   sendCodeToAllEmailSubscribers: (overrideCode?: string) => Promise<{
     total: number;
     sentCount: number;
+    skippedAlreadySent?: number;
     lastNote: string;
   }>;
   syncScheduleResults: (schedules: EarlyAccessDeliverySchedule[]) => void;
@@ -415,6 +423,8 @@ export function ClubProvider({ children }: { children: React.ReactNode }) {
   const adminAuthLockRef = React.useRef(false);
   const ownerAuthLockRef = React.useRef(false);
   const earlyAccessLockRef = React.useRef(false);
+  const approvingSubscribersRef = React.useRef<Set<string>>(new Set());
+  const sendingSubscribersRef = React.useRef<Set<string>>(new Set());
 
   const [selectedRegionCode, setSelectedRegionCodeState] = useState<string>(() => {
     try {
@@ -1549,32 +1559,173 @@ export function ClubProvider({ children }: { children: React.ReactNode }) {
     [state.subscribers]
   );
 
-  const setSubscriberStatus = useCallback(
+  const sendCodeToSubscriber = useCallback(
     async (
-      id: string,
-      status: EarlyAccessSubscriber['status']
-    ): Promise<{ ok: boolean; error?: string }> => {
-      const target = state.subscribers.find((s) => s.id === id);
-      const res = await apiUpdateSubscriberStatus(id, { status }, staffRoleParam);
-      if (!res.ok) {
-        return { ok: false, error: res.data?.error || 'Could not update subscriber status.' };
+      subscriberId: string,
+      overrideCode?: string
+    ): Promise<{ sent: boolean; code?: string; message: string }> => {
+      const sub = state.subscribers.find((s) => s.id === subscriberId);
+      if (!sub) return { sent: false, message: 'Subscriber not found.' };
+      if (sub.type !== 'email') {
+        return {
+          sent: false,
+          message: 'SMS provider not configured. Copy passcode and message via WhatsApp manually.',
+        };
       }
-      setState((prev) => ({
-        ...prev,
-        subscribers: prev.subscribers.map((s) => (s.id === id ? { ...s, status } : s)),
-      }));
-      if (target && status === 'approved' && target.status !== 'approved') {
-        void emitEarlyAccessApprovedEvent(
+      if (sendingSubscribersRef.current.has(subscriberId)) {
+        return { sent: false, message: 'Email dispatch already in progress for this request.' };
+      }
+      sendingSubscribersRef.current.add(subscriberId);
+      try {
+        let codeToSend = (overrideCode || activePasscode || sub.sentCode || '').trim();
+        if (!codeToSend) {
+          const generated = await createAccessPassword({ label: 'Auto Early Access Pass' });
+          if (generated.ok && generated.password) {
+            codeToSend = generated.password.code;
+          }
+        }
+        if (!codeToSend) {
+          const errMsg = 'No active Early Access passcode is available to send.';
+          await apiUpdateSubscriberStatus(
+            subscriberId,
+            {
+              codeSent: sub.codeSent,
+              emailStatus: 'failed',
+              resendMessage: errMsg,
+            },
+            staffRoleParam
+          );
+          setState((prev) => ({
+            ...prev,
+            subscribers: prev.subscribers.map((s) =>
+              s.id === subscriberId ? { ...s, emailStatus: 'failed', resendMessage: errMsg } : s
+            ),
+          }));
+          return { sent: false, message: errMsg };
+        }
+
+        const result = await dispatchResendForContact(sub.contact, codeToSend);
+        const nextStatus: EarlyAccessSubscriber['status'] =
+          result.sent && sub.status === 'pending' ? 'approved' : sub.status;
+        const nextEmailStatus: EarlyAccessSubscriber['emailStatus'] = result.sent
+          ? 'sent'
+          : 'failed';
+        await apiUpdateSubscriberStatus(
+          subscriberId,
           {
-            subscriberId: target.id,
-            contact: target.contact,
+            status: nextStatus,
+            codeSent: result.sent || sub.codeSent,
+            sentCode: result.sent ? result.code : sub.sentCode,
+            emailStatus: nextEmailStatus,
+            resendMessage: result.message,
           },
           staffRoleParam
         );
+        setState((prev) => ({
+          ...prev,
+          subscribers: prev.subscribers.map((s) =>
+            s.id === subscriberId
+              ? {
+                  ...s,
+                  status: nextStatus,
+                  codeSent: result.sent || s.codeSent,
+                  sentCode: result.sent ? result.code : s.sentCode,
+                  lastSentAt: result.sent ? new Date().toISOString() : s.lastSentAt,
+                  emailStatus: nextEmailStatus,
+                  resendMessage: result.message,
+                }
+              : s
+          ),
+        }));
+        return result;
+      } finally {
+        sendingSubscribersRef.current.delete(subscriberId);
       }
-      return { ok: true };
     },
-    [staffRoleParam, state.subscribers]
+    [activePasscode, createAccessPassword, dispatchResendForContact, staffRoleParam, state.subscribers]
+  );
+
+  const setSubscriberStatus = useCallback(
+    async (
+      id: string,
+      status: EarlyAccessSubscriber['status'],
+      preferredCode?: string
+    ): Promise<{
+      ok: boolean;
+      emailSent?: boolean;
+      alreadySent?: boolean;
+      message?: string;
+      error?: string;
+    }> => {
+      if (approvingSubscribersRef.current.has(id)) {
+        return { ok: false, error: 'Request update already in progress.' };
+      }
+      approvingSubscribersRef.current.add(id);
+      try {
+        const target = state.subscribers.find((s) => s.id === id);
+        const res = await apiUpdateSubscriberStatus(id, { status }, staffRoleParam);
+        if (!res.ok) {
+          return { ok: false, error: res.data?.error || 'Could not update subscriber status.' };
+        }
+        setState((prev) => ({
+          ...prev,
+          subscribers: prev.subscribers.map((s) => (s.id === id ? { ...s, status } : s)),
+        }));
+        if (target && status === 'approved' && target.status !== 'approved') {
+          void emitEarlyAccessApprovedEvent(
+            {
+              subscriberId: target.id,
+              contact: target.contact,
+            },
+            staffRoleParam
+          );
+        }
+
+        if (status !== 'approved') {
+          return {
+            ok: true,
+            message: `Request marked as ${status}.`,
+          };
+        }
+
+        if (!target || target.type !== 'email') {
+          return {
+            ok: true,
+            emailSent: false,
+            message: 'Phone request approved (manual WhatsApp/SMS outreach).',
+          };
+        }
+
+        // Prevent duplicate automated emails when already delivered
+        if (target.codeSent && target.emailStatus === 'sent') {
+          return {
+            ok: true,
+            emailSent: false,
+            alreadySent: true,
+            message: `Approved (${target.contact}). Passcode email was already sent earlier.`,
+          };
+        }
+
+        const mailResult = await sendCodeToSubscriber(id, preferredCode);
+        if (mailResult.sent) {
+          return {
+            ok: true,
+            emailSent: true,
+            message: mailResult.code
+              ? `Approved & passcode (${mailResult.code}) emailed to ${target.contact}.`
+              : `Approved & passcode emailed to ${target.contact}.`,
+          };
+        }
+        return {
+          ok: true,
+          emailSent: false,
+          message: `Approved, but email delivery failed: ${mailResult.message}`,
+        };
+      } finally {
+        approvingSubscribersRef.current.delete(id);
+      }
+    },
+    [sendCodeToSubscriber, staffRoleParam, state.subscribers]
   );
 
   const deleteSubscriber = useCallback(
@@ -1592,67 +1743,33 @@ export function ClubProvider({ children }: { children: React.ReactNode }) {
     [staffRoleParam]
   );
 
-  const sendCodeToSubscriber = useCallback(
-    async (subscriberId: string, overrideCode?: string) => {
-      const sub = state.subscribers.find((s) => s.id === subscriberId);
-      if (!sub) return { sent: false, message: 'Subscriber not found.' };
-      if (sub.type !== 'email') {
-        return {
-          sent: false,
-          message: 'SMS provider not configured. Copy passcode and message via WhatsApp manually.',
-        };
-      }
-      const result = await dispatchResendForContact(sub.contact, overrideCode);
-      const nextStatus: EarlyAccessSubscriber['status'] =
-        result.sent && sub.status === 'pending' ? 'approved' : sub.status;
-      const nextEmailStatus: EarlyAccessSubscriber['emailStatus'] = result.sent
-        ? 'sent'
-        : 'failed';
-      void apiUpdateSubscriberStatus(
-        subscriberId,
-        {
-          status: nextStatus,
-          codeSent: result.sent || sub.codeSent,
-          sentCode: result.sent ? result.code : sub.sentCode,
-          emailStatus: nextEmailStatus,
-          resendMessage: result.message,
-        },
-        staffRoleParam
-      );
-      setState((prev) => ({
-        ...prev,
-        subscribers: prev.subscribers.map((s) =>
-          s.id === subscriberId
-            ? {
-                ...s,
-                status: nextStatus,
-                codeSent: result.sent || s.codeSent,
-                sentCode: result.sent ? result.code : s.sentCode,
-                lastSentAt: result.sent ? new Date().toISOString() : s.lastSentAt,
-                emailStatus: nextEmailStatus,
-                resendMessage: result.message,
-              }
-            : s
-        ),
-      }));
-      return result;
-    },
-    [dispatchResendForContact, staffRoleParam, state.subscribers]
-  );
-
   const sendCodeToAllEmailSubscribers = useCallback(
     async (overrideCode?: string) => {
-      const emailSubs = state.subscribers.filter(
+      const approvedEmailSubs = state.subscribers.filter(
         (s) => s.type === 'email' && s.status === 'approved'
       );
+      const pendingOrFailedSubs = approvedEmailSubs.filter(
+        (s) => !(s.codeSent && s.emailStatus === 'sent')
+      );
+      const skippedAlreadySent = approvedEmailSubs.length - pendingOrFailedSubs.length;
       let sentCount = 0;
-      let lastNote = 'No approved email subscribers available.';
-      for (const sub of emailSubs) {
+      let lastNote =
+        pendingOrFailedSubs.length === 0
+          ? skippedAlreadySent > 0
+            ? `All ${skippedAlreadySent} approved email subscriber(s) already received a passcode.`
+            : 'No approved email subscribers available.'
+          : '';
+      for (const sub of pendingOrFailedSubs) {
         const result = await sendCodeToSubscriber(sub.id, overrideCode);
         if (result.sent) sentCount += 1;
         lastNote = result.message;
       }
-      return { total: emailSubs.length, sentCount, lastNote };
+      return {
+        total: approvedEmailSubs.length,
+        sentCount,
+        skippedAlreadySent,
+        lastNote,
+      };
     },
     [sendCodeToSubscriber, state.subscribers]
   );

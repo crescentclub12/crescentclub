@@ -58,7 +58,7 @@ export function ClosedPage() {
           </div>
 
           <div className="space-y-2">
-            <div className="inline-flex items-center gap-1.5 text-[10px] uppercase tracking-[0.24em] text-[#FBB03B]">
+            <div className="inline-flex items-center gap-1.5 text-[10px] uppercase tracking-[0.24em] text-[#C26B6E]">
               <Lock className="h-3.5 w-3.5" />
               <span>STORE CLOSED</span>
             </div>
