@@ -6,6 +6,51 @@ import type { WebsiteEditorConfig } from './config/websiteEditorSchema.ts';
 
 export type SizeOption = 'S' | 'M' | 'L' | 'XL' | 'XXL';
 
+export type SocialPlatformId =
+  | 'instagram'
+  | 'tiktok'
+  | 'facebook'
+  | 'youtube'
+  | 'x'
+  | 'pinterest'
+  | 'snapchat'
+  | 'whatsapp'
+  | 'telegram'
+  | 'discord'
+  | 'twitch'
+  | 'spotify'
+  | 'threads';
+
+export interface OwnerSocialLinkEntry {
+  platform: SocialPlatformId;
+  label: string;
+  url: string;
+  enabled: boolean;
+}
+
+export type SoundPresetId =
+  | 'obsidian_chime'
+  | 'crescent_bell'
+  | 'double_ping'
+  | 'soft_drop';
+
+export interface ProductPreOrderConfig {
+  enabled: boolean;
+  maxPreOrders: number;
+  reservedCount: number;
+  startDate?: string;
+  endDate?: string;
+  expectedShippingDate?: string;
+  ownerLocked?: boolean;
+}
+
+export interface OwnerPreOrderSettings {
+  preOrdersEnabledGlobally: boolean;
+  ownerLockProductPreOrderEdits: boolean;
+  upfrontPaymentNotice: string;
+  bankTransferNotice: string;
+}
+
 export interface ClubProduct {
   id: string;
   title: string;
@@ -30,6 +75,7 @@ export interface ClubProduct {
     mysteryBgColor?: string;
     imageScale?: number;
   };
+  preOrder?: ProductPreOrderConfig;
   createdAt: string;
 }
 
@@ -56,6 +102,9 @@ export interface StoreSettings {
   closedMessage: string;
   ownerEmail: string;
   supportEmail: string;
+  ownerSocialLinks?: OwnerSocialLinkEntry[];
+  ownerNotificationPrefs?: OwnerNotificationPreferences;
+  ownerPreOrderSettings?: OwnerPreOrderSettings;
   currency: string;
   shippingFee: number;
   shippingRatesByCountry?: Record<string, number>;
@@ -141,7 +190,31 @@ export interface ClubOrderItem {
   size: SizeOption;
   quantity: number;
   unitPrice: number;
+  isPreOrder?: boolean;
+  expectedShippingDate?: string;
 }
+
+export type OrderPaymentStatus =
+  | 'pending_verification'
+  | 'awaiting_bank_transfer'
+  | 'payment_submitted'
+  | 'verified_paid'
+  | 'payment_rejected'
+  | 'whatsapp_order'
+  | 'expired'
+  | 'refunded'
+  | 'failed';
+
+export type OrderFulfillmentStatus =
+  | 'pending'
+  | 'preorder_confirmed'
+  | 'preparing'
+  | 'ready_to_ship'
+  | 'confirmed'
+  | 'shipped'
+  | 'delivered'
+  | 'completed'
+  | 'cancelled';
 
 export interface ClubOrder {
   id: string;
@@ -163,14 +236,21 @@ export interface ClubOrder {
   total: number;
   currency: string;
   paymentMethod: 'nardo_pay' | 'whatsapp';
-  paymentStatus: 'pending_verification' | 'verified_paid' | 'whatsapp_order' | 'failed';
+  paymentStatus: OrderPaymentStatus;
   paymentVerifiedAt?: string;
   paymentReference?: string;
+  transferReference?: string;
+  paymentRejectionReason?: string;
+  paymentRejectedAt?: string;
   customerReceiptStatus: 'not_sent' | 'sent' | 'failed';
   customerReceiptError?: string;
   ownerReceiptStatus: 'not_sent' | 'sent' | 'failed';
   ownerReceiptError?: string;
   status: 'pending' | 'paid' | 'confirmed' | 'shipped' | 'delivered' | 'cancelled' | 'completed';
+  fulfillmentStatus?: OrderFulfillmentStatus;
+  isPreOrder?: boolean;
+  expectedShippingDate?: string;
+  preorderCapacityState?: 'none' | 'reserved' | 'released';
   inventoryDeducted?: boolean;
   inventoryRestored?: boolean;
   cancelledAt?: string;
@@ -250,9 +330,12 @@ export interface SchedulerStateResponse {
 
 export type OwnerNotificationType =
   | 'order_new'
+  | 'preorder_new'
   | 'order_confirmed'
   | 'order_cancelled'
+  | 'payment_submitted'
   | 'payment_verified'
+  | 'payment_rejected'
   | 'payment_failed'
   | 'order_email_sent'
   | 'early_access_request'
@@ -277,6 +360,7 @@ export type OwnerSectionTarget =
   | 'overview'
   | 'notifications'
   | 'orders'
+  | 'preorders'
   | 'early_access'
   | 'products'
   | 'settings';
@@ -314,12 +398,19 @@ export interface PushSubscriptionInfo {
 }
 
 export interface OwnerNotificationPreferences {
+  soundEnabled?: boolean;
   newOrderSoundEnabled: boolean;
+  preOrderSoundEnabled?: boolean;
+  paymentSoundEnabled?: boolean;
+  customerActivitySoundEnabled?: boolean;
+  importantAlertsSoundEnabled?: boolean;
   otherSoundsEnabled: boolean;
   volume: number; // 0 to 1
+  selectedSoundId?: SoundPresetId;
   browserNotificationsEnabled: boolean;
   alerts: {
     newOrder: boolean;
+    preOrder?: boolean;
     payment: boolean;
     earlyAccess: boolean;
     lowStock: boolean;

@@ -134,6 +134,8 @@ export function resolveNotificationCategory(
       return 'cancellations';
     case 'payment_verified':
     case 'payment_failed':
+    case 'payment_submitted':
+    case 'payment_rejected':
       return 'payments';
     case 'email_failed':
     case 'early_access_email_failed':
@@ -143,6 +145,7 @@ export function resolveNotificationCategory(
     case 'early_access_email_sent':
     case 'schedule_completed':
       return 'early_access';
+    case 'preorder_new':
     case 'order_new':
     case 'order_confirmed':
     case 'order_email_sent':
@@ -156,12 +159,16 @@ export function resolveNotificationCategory(
 
 function defaultTargetSection(type: OwnerNotificationType): OwnerSectionTarget {
   switch (type) {
+    case 'preorder_new':
+      return 'preorders';
     case 'order_new':
     case 'order_confirmed':
     case 'order_cancelled':
     case 'order_email_sent':
     case 'payment_verified':
     case 'payment_failed':
+    case 'payment_submitted':
+    case 'payment_rejected':
       return 'orders';
     case 'early_access_request':
     case 'early_access_approved':

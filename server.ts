@@ -72,6 +72,13 @@ import {
   findAssetUsageRefs,
   isValidAssetFilename,
 } from './server/websiteEditorHelpers.ts';
+import {
+  getPreOrderAvailability,
+  normalizeOwnerNotificationPrefs,
+  normalizeOwnerPreOrderSettings,
+  normalizeOwnerSocialLinks,
+  normalizeProductPreOrderConfig,
+} from './src/config/ownerControlsSchema.ts';
 import type {
   AssetLibraryItem,
   StoreSettings,
@@ -96,7 +103,15 @@ function timingSafeStrEqual(aStr: string, bStr: string): boolean {
   return a.length === b.length && crypto.timingSafeEqual(a, b);
 }
 
-const OWNER_SETTING_KEYS = ['storeOpen', 'closedMessage', 'ownerEmail', 'supportEmail'] as const;
+const OWNER_SETTING_KEYS = [
+  'storeOpen',
+  'closedMessage',
+  'ownerEmail',
+  'supportEmail',
+  'ownerSocialLinks',
+  'ownerNotificationPrefs',
+  'ownerPreOrderSettings',
+] as const;
 
 function extractOwnerSettingsSlice(settings: Record<string, unknown> | null | undefined) {
   return {
@@ -104,6 +119,9 @@ function extractOwnerSettingsSlice(settings: Record<string, unknown> | null | un
     closedMessage: typeof settings?.closedMessage === 'string' ? settings.closedMessage : '',
     ownerEmail: typeof settings?.ownerEmail === 'string' ? settings.ownerEmail : '',
     supportEmail: typeof settings?.supportEmail === 'string' ? settings.supportEmail : '',
+    ownerSocialLinks: normalizeOwnerSocialLinks(settings?.ownerSocialLinks),
+    ownerNotificationPrefs: normalizeOwnerNotificationPrefs(settings?.ownerNotificationPrefs),
+    ownerPreOrderSettings: normalizeOwnerPreOrderSettings(settings?.ownerPreOrderSettings),
   };
 }
 
@@ -131,6 +149,28 @@ function mergeAdminSettingsPreservingOwner(
     }
   }
   return merged;
+}
+
+function mergeProductPreOrderForAdmin(
+  incomingProduct: Record<string, unknown>,
+  existingProduct: Record<string, unknown> | undefined,
+  settings: Record<string, unknown> | undefined
+): Record<string, unknown> {
+  const ownerPolicy = normalizeOwnerPreOrderSettings(settings?.ownerPreOrderSettings);
+  const existingPre = normalizeProductPreOrderConfig(existingProduct?.preOrder);
+  const locked = Boolean(ownerPolicy.ownerLockProductPreOrderEdits || existingPre.ownerLocked);
+  const incomingPre = normalizeProductPreOrderConfig(incomingProduct.preOrder);
+  const finalPre = locked
+    ? existingPre
+    : {
+        ...incomingPre,
+        reservedCount: existingProduct ? existingPre.reservedCount : 0,
+        ownerLocked: existingPre.ownerLocked,
+      };
+  return {
+    ...incomingProduct,
+    preOrder: finalPre,
+  };
 }
 
 function computeServerUnitPrice(
@@ -558,6 +598,15 @@ async function startServer() {
     if (typeof payload.supportEmail === 'string') {
       prevSettings.supportEmail = payload.supportEmail.trim();
     }
+    if (payload.ownerSocialLinks !== undefined) {
+      prevSettings.ownerSocialLinks = normalizeOwnerSocialLinks(payload.ownerSocialLinks);
+    }
+    if (payload.ownerNotificationPrefs !== undefined) {
+      prevSettings.ownerNotificationPrefs = normalizeOwnerNotificationPrefs(payload.ownerNotificationPrefs);
+    }
+    if (payload.ownerPreOrderSettings !== undefined) {
+      prevSettings.ownerPreOrderSettings = normalizeOwnerPreOrderSettings(payload.ownerPreOrderSettings);
+    }
 
     const updated = {
       ...existing,
@@ -571,6 +620,40 @@ async function startServer() {
       ownerSettings: extractOwnerSettingsSlice(prevSettings),
       settings: prevSettings,
     });
+  });
+
+  app.put('/api/club/owner/products/:id/preorder', requireOwner, (req, res) => {
+    const productId = decodeURIComponent(String(req.params.id || '').trim());
+    if (!productId) {
+      res.status(400).json({ error: 'Product ID is required.' });
+      return;
+    }
+    const state = loadClubStateFile() ?? {};
+    const products = Array.isArray(state.products) ? [...state.products] : [];
+    const idx = products.findIndex((p) => String(p.id || '') === productId);
+    if (idx === -1) {
+      res.status(404).json({ error: 'Product not found.' });
+      return;
+    }
+    const existing = products[idx] as Record<string, unknown>;
+    const existingPre = normalizeProductPreOrderConfig(existing.preOrder);
+    const body = (req.body ?? {}) as { preOrder?: unknown };
+    const incoming = normalizeProductPreOrderConfig(
+      body.preOrder && typeof body.preOrder === 'object' ? body.preOrder : body
+    );
+    const nextPre = {
+      ...incoming,
+      reservedCount: existingPre.reservedCount,
+    };
+    const updatedProduct = {
+      ...existing,
+      preOrder: nextPre,
+    };
+    products[idx] = updatedProduct;
+    state.products = products;
+    state.updatedAt = new Date().toISOString();
+    saveClubStateFile(state);
+    res.json({ ok: true, product: updatedProduct });
   });
 
   function requireAdminOrOwner(
@@ -840,6 +923,16 @@ async function startServer() {
           return prod;
         });
 
+    const publicSettings = settings
+      ? staffToken
+        ? settings
+        : (() => {
+            const copy = { ...settings };
+            delete copy.ownerNotificationPrefs;
+            return copy;
+          })()
+      : null;
+
     res.json({
       ok: true,
       source: fileData ? 'server_json' : 'server_json_empty',
@@ -848,7 +941,7 @@ async function startServer() {
       locked: lockStorefront,
       storeOpen,
       productsRedacted: redactProducts,
-      settings,
+      settings: publicSettings,
       integrations: fileData?.integrations ?? null,
       products: redactProducts ? [] : visibleProducts,
       accessPasswords: staffToken ? loadServerPasscodes() : [],
@@ -1183,12 +1276,26 @@ async function startServer() {
             settings as Record<string, unknown>
           )
         : existing.settings;
+    const existingProducts = Array.isArray(existing.products) ? existing.products : [];
+    const mergedProducts = Array.isArray(products)
+      ? products.map((p) => {
+          const rec = p as Record<string, unknown>;
+          const prev = existingProducts.find((c) => String(c.id || '') === String(rec.id || '')) as
+            | Record<string, unknown>
+            | undefined;
+          return mergeProductPreOrderForAdmin(
+            rec,
+            prev,
+            mergedSettings as Record<string, unknown> | undefined
+          );
+        })
+      : existing.products;
     const updated = {
       ...existing,
       initialized: true,
       settings: mergedSettings,
       integrations: integrations ?? existing.integrations,
-      products: Array.isArray(products) ? products : existing.products,
+      products: mergedProducts,
       accessPasswords: Array.isArray(accessPasswords) ? accessPasswords : existing.accessPasswords,
       subscribers: Array.isArray(subscribers) ? subscribers : existing.subscribers,
       orders: Array.isArray(orders) ? orders : existing.orders,
@@ -1210,8 +1317,19 @@ async function startServer() {
       return;
     }
     const state = loadClubStateFile() ?? {};
+    const existingProducts = Array.isArray(state.products) ? state.products : [];
     state.initialized = true;
-    state.products = products;
+    state.products = products.map((p) => {
+      const rec = p as Record<string, unknown>;
+      const prev = existingProducts.find((c) => String(c.id || '') === String(rec.id || '')) as
+        | Record<string, unknown>
+        | undefined;
+      return mergeProductPreOrderForAdmin(
+        rec,
+        prev,
+        state.settings as Record<string, unknown> | undefined
+      );
+    });
     state.updatedAt = new Date().toISOString();
     saveClubStateFile(state);
     res.json({ ok: true, savedCount: products.length });
@@ -1228,22 +1346,27 @@ async function startServer() {
     }
     for (const p of incoming) {
       if (!p || typeof p !== 'object' || !p.id || !p.title) continue;
-      const normalized = { ...p, active: (p as { active?: unknown }).active !== false };
       const idx = current.findIndex((c) => c.id === p.id);
-      if (idx !== -1) current[idx] = normalized;
-      else current.unshift(normalized);
-      const stockNum = Number((normalized as { stock?: unknown }).stock);
+      const prev = idx !== -1 ? (current[idx] as Record<string, unknown>) : undefined;
+      const merged = mergeProductPreOrderForAdmin(
+        { ...p, active: (p as { active?: unknown }).active !== false },
+        prev,
+        state.settings as Record<string, unknown> | undefined
+      );
+      if (idx !== -1) current[idx] = merged;
+      else current.unshift(merged);
+      const stockNum = Number((merged as { stock?: unknown }).stock);
       if (Number.isFinite(stockNum) && stockNum <= 3) {
         emitOwnerNotification({
           type: 'low_stock',
           category: 'orders',
           title:
             stockNum === 0
-              ? `Sold Out — ${String(normalized.title)}`
-              : `Low Stock (${stockNum} left) — ${String(normalized.title)}`,
-          description: `${String(normalized.title)} stock updated to ${stockNum} unit(s).`,
+              ? `Sold Out — ${String(merged.title)}`
+              : `Low Stock (${stockNum} left) — ${String(merged.title)}`,
+          description: `${String(merged.title)} stock updated to ${stockNum} unit(s).`,
           targetSection: 'products',
-          dedupeKey: `low-stock:${String(normalized.id)}:${stockNum}`,
+          dedupeKey: `low-stock:${String(merged.id)}:${stockNum}`,
         });
       }
     }
@@ -1310,9 +1433,16 @@ async function startServer() {
     }
 
     const state = loadClubStateFile() ?? {};
-    const products = Array.isArray(state.products) ? state.products : [];
+    const products = Array.isArray(state.products)
+      ? state.products.map((p) => ({ ...(p as Record<string, unknown>) }))
+      : [];
+    const ownerPreOrderPolicy = normalizeOwnerPreOrderSettings(
+      (state.settings as Record<string, unknown> | undefined)?.ownerPreOrderSettings
+    );
     const verifiedItems: Array<Record<string, unknown>> = [];
     let serverSubtotal = 0;
+    let hasPreOrderItem = false;
+    let orderExpectedShipDate = '';
 
     for (const rawItem of rawItems as Array<Record<string, unknown>>) {
       const productId = String(rawItem.productId || rawItem.id || '').trim();
@@ -1322,18 +1452,49 @@ async function startServer() {
         res.status(400).json({ error: 'Invalid order item or quantity.' });
         return;
       }
-      const product = products.find((p) => String(p.id || '') === productId);
-      if (!product) {
+      const pIdx = products.findIndex((p) => String(p.id || '') === productId);
+      if (pIdx === -1) {
         res.status(400).json({ error: `Product not found in catalog (${productId}).` });
         return;
       }
-      const stock = Math.max(0, Number(product.stock) || 0);
-      if (stock < quantity) {
-        res.status(400).json({
-          error: `Insufficient stock for ${String(product.title || productId)} (${stock} remaining).`,
-        });
-        return;
+      const product = products[pIdx];
+      const normalizedPre = normalizeProductPreOrderConfig(product.preOrder);
+      const isPreOrderProduct = normalizedPre.enabled;
+
+      if (isPreOrderProduct) {
+        const availability = getPreOrderAvailability(
+          { preOrder: normalizedPre, stock: Number(product.stock) || 0 },
+          ownerPreOrderPolicy
+        );
+        if (!availability.canOrder || quantity > availability.remaining) {
+          res.status(400).json({
+            error:
+              availability.reason ||
+              `Pre-order limit reached for ${String(product.title || productId)} (${availability.remaining} slot(s) remaining).`,
+          });
+          return;
+        }
+        products[pIdx] = {
+          ...product,
+          preOrder: {
+            ...normalizedPre,
+            reservedCount: normalizedPre.reservedCount + quantity,
+          },
+        };
+        hasPreOrderItem = true;
+        if (!orderExpectedShipDate && normalizedPre.expectedShippingDate) {
+          orderExpectedShipDate = normalizedPre.expectedShippingDate;
+        }
+      } else {
+        const stock = Math.max(0, Number(product.stock) || 0);
+        if (stock < quantity) {
+          res.status(400).json({
+            error: `Insufficient stock for ${String(product.title || productId)} (${stock} remaining).`,
+          });
+          return;
+        }
       }
+
       const unitPrice = computeServerUnitPrice(product, state.settings);
       serverSubtotal += unitPrice * quantity;
       verifiedItems.push({
@@ -1343,11 +1504,23 @@ async function startServer() {
         quantity,
         unitPrice,
         imageUrl: String(product.imageUrl || ''),
+        isPreOrder: isPreOrderProduct,
+        expectedShippingDate: isPreOrderProduct ? normalizedPre.expectedShippingDate || undefined : undefined,
       });
     }
 
     serverSubtotal = Number(serverSubtotal.toFixed(2));
     const paymentMethod = body.paymentMethod === 'nardo_pay' ? 'nardo_pay' : 'whatsapp';
+    const paymentStatus =
+      paymentMethod === 'nardo_pay'
+        ? 'pending_verification'
+        : hasPreOrderItem
+        ? 'awaiting_bank_transfer'
+        : 'whatsapp_order';
+    const transferReference =
+      typeof body.transferReference === 'string' && body.transferReference.trim()
+        ? body.transferReference.trim().slice(0, 120)
+        : undefined;
     const orderNumber = String(body.orderNumber || `CC-${Math.floor(100000 + Math.random() * 900000)}`);
     const id = String(body.id || `ord-${Date.now()}-${Math.floor(100 + Math.random() * 900)}`);
     const orders = Array.isArray(state.orders) ? state.orders : [];
@@ -1372,15 +1545,21 @@ async function startServer() {
       total: serverSubtotal,
       currency: String(state.settings?.currency || body.currency || 'MAD'),
       paymentMethod,
-      paymentStatus: paymentMethod === 'nardo_pay' ? 'pending_verification' : 'whatsapp_order',
+      paymentStatus,
+      transferReference,
       customerReceiptStatus: 'not_sent',
       ownerReceiptStatus: 'not_sent',
       status: 'pending',
+      fulfillmentStatus: 'pending',
+      isPreOrder: hasPreOrderItem,
+      expectedShippingDate: orderExpectedShipDate || undefined,
+      preorderCapacityState: hasPreOrderItem ? 'reserved' : 'none',
       inventoryDeducted: false,
       inventoryRestored: false,
       createdAt: new Date().toISOString(),
     };
 
+    state.products = products;
     state.orders = [newOrder, ...orders.filter((o: { id?: string }) => o.id !== id)];
     state.updatedAt = new Date().toISOString();
     saveClubStateFile(state);
@@ -1391,26 +1570,105 @@ async function startServer() {
       eventType: 'order_created',
       actorRole: 'customer',
       actorEmail: body.customerEmail ? String(body.customerEmail).trim() : undefined,
-      details: `${customerName} placed ${
-        paymentMethod === 'nardo_pay' ? 'NardoPay' : 'WhatsApp'
+      details: `${customerName} placed ${hasPreOrderItem ? 'pre-order ' : ''}${
+        paymentMethod === 'nardo_pay' ? 'NardoPay' : hasPreOrderItem ? 'WhatsApp Bank Transfer' : 'WhatsApp'
       } order for ${serverSubtotal} ${newOrder.currency} (${verifiedItems.length} item(s)).`,
     });
 
     emitOwnerNotification({
-      type: 'order_new',
+      type: hasPreOrderItem ? 'preorder_new' : 'order_new',
       category: 'orders',
-      title: `New Order — ${orderNumber}`,
+      title: hasPreOrderItem ? `New Pre-Order — ${orderNumber}` : `New Order — ${orderNumber}`,
       description: `${customerName} • ${serverSubtotal} ${newOrder.currency} • ${
-        paymentMethod === 'nardo_pay' ? 'NardoPay Pending' : 'WhatsApp Order'
+        paymentMethod === 'nardo_pay'
+          ? 'NardoPay Pending'
+          : hasPreOrderItem
+          ? 'Awaiting Bank Transfer'
+          : 'WhatsApp Order'
       }`,
       orderId: id,
       orderNumber,
       customerLabel: customerName,
-      targetSection: 'orders',
-      dedupeKey: `order-new:${orderNumber}`,
+      targetSection: hasPreOrderItem ? 'preorders' : 'orders',
+      dedupeKey: `${hasPreOrderItem ? 'preorder-new' : 'order-new'}:${orderNumber}`,
     });
 
     res.json({ ok: true, id, orderNumber, order: newOrder });
+  });
+
+  app.post('/api/club/orders/:orderNumber/transfer-reference', (req, res) => {
+    const orderNumber = decodeURIComponent(String(req.params.orderNumber || '').trim());
+    const transferReference = String(req.body?.transferReference || '').trim().slice(0, 120);
+    if (!orderNumber || !transferReference) {
+      res.status(400).json({ error: 'Order number and transfer reference are required.' });
+      return;
+    }
+    const state = loadClubStateFile() ?? {};
+    const orders = Array.isArray(state.orders) ? [...state.orders] : [];
+    const idx = orders.findIndex(
+      (o) => String(o.orderNumber || '') === orderNumber || String(o.id || '') === orderNumber
+    );
+    if (idx === -1) {
+      res.status(404).json({ error: 'Order not found.' });
+      return;
+    }
+    const existing = orders[idx];
+    const phoneMatch =
+      typeof req.body?.phone === 'string' &&
+      req.body.phone.trim().length > 0 &&
+      req.body.phone.trim() === String(existing.phone || '').trim();
+    const emailMatch =
+      typeof req.body?.customerEmail === 'string' &&
+      req.body.customerEmail.trim().length > 0 &&
+      req.body.customerEmail.trim().toLowerCase() ===
+        String(existing.customerEmail || '').trim().toLowerCase();
+    if (!phoneMatch && !emailMatch) {
+      res.status(403).json({ error: 'Verification failed: phone or email does not match order.' });
+      return;
+    }
+    if (String(existing.paymentMethod || '') === 'nardo_pay') {
+      res.status(400).json({ error: 'Transfer references apply to manual bank transfer orders only.' });
+      return;
+    }
+    if (String(existing.status || '') === 'cancelled' || String(existing.paymentStatus || '') === 'verified_paid') {
+      res.status(400).json({ error: 'Transfer reference can no longer be updated on this order.' });
+      return;
+    }
+
+    const now = new Date().toISOString();
+    orders[idx] = {
+      ...existing,
+      transferReference,
+      paymentStatus: 'payment_submitted',
+      updatedAt: now,
+    };
+    state.orders = orders;
+    state.updatedAt = now;
+    saveClubStateFile(state);
+
+    const resolvedOrderNum = String(existing.orderNumber || orderNumber);
+    appendOrderHistory({
+      orderId: String(existing.id || orderNumber),
+      orderNumber: resolvedOrderNum,
+      eventType: 'transfer_reference_submitted',
+      actorRole: 'customer',
+      actorEmail: existing.customerEmail ? String(existing.customerEmail) : undefined,
+      details: `Customer submitted transfer reference "${transferReference}" for manual verification.`,
+    });
+
+    emitOwnerNotification({
+      type: 'payment_submitted',
+      category: 'payments',
+      title: `Transfer Reference Submitted — ${resolvedOrderNum}`,
+      description: `${String(existing.customerName || 'Customer')} • Ref: ${transferReference} • Verify bank account manually`,
+      orderId: String(existing.id || orderNumber),
+      orderNumber: resolvedOrderNum,
+      customerLabel: String(existing.customerName || ''),
+      targetSection: Boolean(existing.isPreOrder) ? 'preorders' : 'orders',
+      dedupeKey: `payment-submitted:${resolvedOrderNum}:${now.slice(0, 16)}`,
+    });
+
+    res.json({ ok: true, order: orders[idx] });
   });
 
   app.get('/api/club/admin/orders', requireAdminOrOwner, (_req, res) => {
@@ -1422,6 +1680,45 @@ async function startServer() {
     const orderId = decodeURIComponent(String(req.params.id || '').trim());
     res.json({ history: getOrderHistory(orderId) });
   });
+
+  function releaseLocalPreOrderCapacityOnce(
+    state: Record<string, unknown>,
+    order: Record<string, unknown>
+  ): { released: boolean; order: Record<string, unknown> } {
+    if (!Boolean(order.isPreOrder) || order.preorderCapacityState !== 'reserved') {
+      return { released: false, order };
+    }
+    const items = Array.isArray(order.items)
+      ? (order.items as Array<{ productId?: string; id?: string; quantity?: number; isPreOrder?: boolean }>)
+      : [];
+    if (Array.isArray(state.products)) {
+      state.products = (state.products as Array<Record<string, unknown>>).map((p) => {
+        const matched = items.filter(
+          (i) => i.isPreOrder !== false && String(i.productId || i.id || '') === String(p.id || '')
+        );
+        if (matched.length === 0) return p;
+        const qty = matched.reduce(
+          (sum, i) => sum + Math.max(0, Math.floor(Number(i.quantity) || 0)),
+          0
+        );
+        const pre = normalizeProductPreOrderConfig(p.preOrder);
+        return {
+          ...p,
+          preOrder: {
+            ...pre,
+            reservedCount: Math.max(0, pre.reservedCount - qty),
+          },
+        };
+      });
+    }
+    return {
+      released: true,
+      order: {
+        ...order,
+        preorderCapacityState: 'released',
+      },
+    };
+  }
 
   function cancelLocalOrderAtomically(
     orderId: string,
@@ -1457,11 +1754,11 @@ async function startServer() {
 
     if (shouldRestoreStock && Array.isArray(state.products)) {
       const items = Array.isArray(existing.items)
-        ? (existing.items as Array<{ productId?: string; id?: string; quantity?: number }>)
+        ? (existing.items as Array<{ productId?: string; id?: string; quantity?: number; isPreOrder?: boolean }>)
         : [];
       state.products = state.products.map((p) => {
         const matched = items.filter(
-          (i) => String(i.productId || i.id || '') === String(p.id || '')
+          (i) => !i.isPreOrder && String(i.productId || i.id || '') === String(p.id || '')
         );
         if (matched.length === 0) return p;
         const qty = matched.reduce(
@@ -1472,9 +1769,11 @@ async function startServer() {
       });
     }
 
+    const capacityRelease = releaseLocalPreOrderCapacityOnce(state, existing);
     const updatedOrder = {
-      ...existing,
+      ...capacityRelease.order,
       status: 'cancelled',
+      fulfillmentStatus: 'cancelled',
       inventoryRestored: shouldRestoreStock ? true : Boolean(existing.inventoryRestored),
       cancelledAt: now,
       cancelledBy: actor.email || actor.role,
@@ -1487,6 +1786,17 @@ async function startServer() {
     saveClubStateFile(state);
 
     const orderNumber = String(existing.orderNumber || orderId);
+    if (capacityRelease.released) {
+      appendOrderHistory({
+        orderId: String(existing.id || orderId),
+        orderNumber,
+        eventType: 'preorder_capacity_released',
+        actorRole: actor.role,
+        actorEmail: actor.email,
+        details: 'Released reserved pre-order slot(s) back to availability.',
+      });
+    }
+
     appendOrderHistory({
       orderId: String(existing.id || orderId),
       orderNumber,
@@ -1511,7 +1821,7 @@ async function startServer() {
       orderId: String(existing.id || orderId),
       orderNumber,
       customerLabel: String(existing.customerName || ''),
-      targetSection: 'orders',
+      targetSection: Boolean(existing.isPreOrder) ? 'preorders' : 'orders',
       dedupeKey: `order-cancelled:${orderNumber}`,
     });
 
@@ -1540,7 +1850,12 @@ async function startServer() {
       return;
     }
     const now = new Date().toISOString();
-    orders[idx] = { ...existing, status: 'confirmed', updatedAt: now };
+    orders[idx] = {
+      ...existing,
+      status: 'confirmed',
+      fulfillmentStatus: existing.isPreOrder ? 'preorder_confirmed' : 'confirmed',
+      updatedAt: now,
+    };
     state.orders = orders;
     state.updatedAt = now;
     saveClubStateFile(state);
@@ -1563,7 +1878,7 @@ async function startServer() {
       orderId: String(existing.id || orderId),
       orderNumber,
       customerLabel: String(existing.customerName || ''),
-      targetSection: 'orders',
+      targetSection: Boolean(existing.isPreOrder) ? 'preorders' : 'orders',
       dedupeKey: `order-confirmed:${orderNumber}:${now.slice(0, 16)}`,
     });
 
@@ -1591,10 +1906,185 @@ async function startServer() {
     });
   });
 
+  app.post('/api/club/admin/orders/:id/verify-manual-payment', requireAdminOrOwner, (req, res) => {
+    const orderId = decodeURIComponent(String(req.params.id || '').trim());
+    const staffToken = extractToken(req, ['admin', 'owner'])!;
+    const state = loadClubStateFile() ?? {};
+    const orders = Array.isArray(state.orders) ? [...state.orders] : [];
+    const idx = orders.findIndex(
+      (o) => String(o.id || '') === orderId || String(o.orderNumber || '') === orderId
+    );
+    if (idx === -1) {
+      res.status(404).json({ error: 'Order not found.' });
+      return;
+    }
+    const existing = orders[idx];
+    if (String(existing.paymentMethod || '') === 'nardo_pay') {
+      res.status(400).json({ error: 'NardoPay payments cannot be manually bypassed; verify through NardoPay.' });
+      return;
+    }
+    if (String(existing.status || '') === 'cancelled') {
+      res.status(400).json({ error: 'Cancelled orders cannot be marked paid.' });
+      return;
+    }
+    if (String(existing.paymentStatus || '') === 'payment_rejected') {
+      res.status(400).json({ error: 'Rejected payments cannot be marked paid.' });
+      return;
+    }
+    if (String(existing.paymentStatus || '') === 'verified_paid') {
+      res.json({ ok: true, alreadyVerified: true, order: existing });
+      return;
+    }
+
+    const now = new Date().toISOString();
+    const orderNumber = String(existing.orderNumber || orderId);
+    const ref =
+      (typeof req.body?.transferReference === 'string' && req.body.transferReference.trim()) ||
+      (existing.transferReference ? String(existing.transferReference) : '') ||
+      `BANK-${orderNumber}`;
+    const isPreOrder = Boolean(existing.isPreOrder);
+
+    if (!Boolean(existing.inventoryDeducted) && Array.isArray(state.products)) {
+      const orderItems = Array.isArray(existing.items)
+        ? (existing.items as Array<{ productId?: string; id?: string; quantity?: number; isPreOrder?: boolean }>)
+        : [];
+      state.products = state.products.map((p) => {
+        const matched = orderItems.filter(
+          (i) => !i.isPreOrder && String(i.productId || i.id || '') === String(p.id || '')
+        );
+        if (matched.length === 0) return p;
+        const totalQty = matched.reduce(
+          (sum, i) => sum + Math.max(0, Math.floor(Number(i.quantity) || 0)),
+          0
+        );
+        return { ...p, stock: Math.max(0, (Number(p.stock) || 0) - totalQty) };
+      });
+    }
+
+    const nextFulfillment =
+      !existing.fulfillmentStatus || existing.fulfillmentStatus === 'pending'
+        ? isPreOrder
+          ? 'preorder_confirmed'
+          : 'confirmed'
+        : existing.fulfillmentStatus;
+
+    orders[idx] = {
+      ...existing,
+      paymentStatus: 'verified_paid',
+      paymentVerifiedAt: now,
+      paymentReference: ref,
+      transferReference: ref,
+      status: existing.status === 'pending' ? 'paid' : existing.status,
+      fulfillmentStatus: nextFulfillment,
+      inventoryDeducted: true,
+      updatedAt: now,
+    };
+    state.orders = orders;
+    state.updatedAt = now;
+    saveClubStateFile(state);
+
+    appendOrderHistory({
+      orderId: String(existing.id || orderId),
+      orderNumber,
+      eventType: 'manual_payment_verified',
+      actorRole: staffToken.role,
+      actorEmail: staffToken.email,
+      details: `Bank transfer payment manually verified by ${staffToken.email || staffToken.role} (Ref: ${ref}).${
+        typeof req.body?.note === 'string' && req.body.note.trim() ? ` Note: ${req.body.note.trim()}` : ''
+      }`,
+    });
+
+    emitOwnerNotification({
+      type: 'payment_verified',
+      category: 'payments',
+      title: `Manual Payment Verified — ${orderNumber}`,
+      description: `${String(existing.customerName || 'Customer')} • Ref ${ref} • Verified by ${staffToken.role}`,
+      orderId: String(existing.id || orderId),
+      orderNumber,
+      customerLabel: String(existing.customerName || ''),
+      targetSection: isPreOrder ? 'preorders' : 'orders',
+      dedupeKey: `manual-payment-verified:${orderNumber}`,
+    });
+
+    res.json({ ok: true, order: orders[idx] });
+  });
+
+  app.post('/api/club/admin/orders/:id/reject-payment', requireAdminOrOwner, (req, res) => {
+    const orderId = decodeURIComponent(String(req.params.id || '').trim());
+    const staffToken = extractToken(req, ['admin', 'owner'])!;
+    const cleanReason =
+      typeof req.body?.reason === 'string' && req.body.reason.trim()
+        ? req.body.reason.trim().slice(0, 280)
+        : 'Bank transfer could not be verified.';
+
+    const state = loadClubStateFile() ?? {};
+    const orders = Array.isArray(state.orders) ? [...state.orders] : [];
+    const idx = orders.findIndex(
+      (o) => String(o.id || '') === orderId || String(o.orderNumber || '') === orderId
+    );
+    if (idx === -1) {
+      res.status(404).json({ error: 'Order not found.' });
+      return;
+    }
+    const existing = orders[idx];
+    if (String(existing.paymentStatus || '') === 'verified_paid') {
+      res.status(400).json({ error: 'Verified paid orders cannot have payment rejected.' });
+      return;
+    }
+    if (String(existing.status || '') === 'cancelled') {
+      res.status(400).json({ error: 'Cancelled orders cannot be modified.' });
+      return;
+    }
+
+    const now = new Date().toISOString();
+    const capacityRelease = releaseLocalPreOrderCapacityOnce(state, existing);
+    orders[idx] = {
+      ...capacityRelease.order,
+      paymentStatus: 'payment_rejected',
+      paymentRejectionReason: cleanReason,
+      paymentRejectedAt: now,
+      fulfillmentStatus: 'pending',
+      updatedAt: now,
+    };
+    state.orders = orders;
+    state.updatedAt = now;
+    saveClubStateFile(state);
+
+    const orderNumber = String(existing.orderNumber || orderId);
+    appendOrderHistory({
+      orderId: String(existing.id || orderId),
+      orderNumber,
+      eventType: 'payment_rejected',
+      actorRole: staffToken.role,
+      actorEmail: staffToken.email,
+      details: `Payment rejected by ${staffToken.email || staffToken.role}: ${cleanReason}${
+        capacityRelease.released ? ' • Pre-order slot released.' : ''
+      }`,
+    });
+
+    emitOwnerNotification({
+      type: 'payment_rejected',
+      category: 'payments',
+      title: `Payment Rejected — ${orderNumber}`,
+      description: `${String(existing.customerName || 'Customer')} • ${cleanReason}`,
+      orderId: String(existing.id || orderId),
+      orderNumber,
+      customerLabel: String(existing.customerName || ''),
+      targetSection: Boolean(existing.isPreOrder) ? 'preorders' : 'orders',
+      dedupeKey: `payment-rejected:${orderNumber}:${now.slice(0, 16)}`,
+    });
+
+    res.json({ ok: true, capacityReleased: capacityRelease.released, order: orders[idx] });
+  });
+
   app.patch('/api/club/admin/orders/:id', requireAdminOrOwner, (req, res) => {
     const orderId = decodeURIComponent(String(req.params.id || '').trim());
-    const status = String(req.body?.status || '').trim();
-    const allowed = new Set([
+    const status = req.body?.status ? String(req.body.status).trim() : '';
+    const fulfillmentStatus = req.body?.fulfillmentStatus
+      ? String(req.body.fulfillmentStatus).trim()
+      : '';
+    const paymentStatus = req.body?.paymentStatus ? String(req.body.paymentStatus).trim() : '';
+    const allowedStatus = new Set([
       'pending',
       'paid',
       'confirmed',
@@ -1603,12 +2093,57 @@ async function startServer() {
       'completed',
       'cancelled',
     ]);
-    if (!allowed.has(status)) {
+    const allowedFulfillment = new Set([
+      'pending',
+      'preorder_confirmed',
+      'preparing',
+      'ready_to_ship',
+      'confirmed',
+      'shipped',
+      'delivered',
+      'completed',
+      'cancelled',
+    ]);
+    const allowedPaymentPatch = new Set([
+      'awaiting_bank_transfer',
+      'payment_submitted',
+      'expired',
+      'refunded',
+      'payment_rejected',
+    ]);
+
+    if (
+      !status &&
+      !fulfillmentStatus &&
+      !paymentStatus &&
+      typeof req.body?.transferReference !== 'string'
+    ) {
+      res.status(400).json({ error: 'Valid order status or fulfillmentStatus is required.' });
+      return;
+    }
+    if (status && !allowedStatus.has(status)) {
       res.status(400).json({ error: 'Valid order status is required.' });
       return;
     }
+    if (fulfillmentStatus && !allowedFulfillment.has(fulfillmentStatus)) {
+      res.status(400).json({ error: 'Valid fulfillmentStatus is required.' });
+      return;
+    }
+    if (paymentStatus) {
+      if (paymentStatus === 'verified_paid') {
+        res.status(400).json({
+          error: 'Use manual payment verification or NardoPay webhook to mark an order verified_paid.',
+        });
+        return;
+      }
+      if (!allowedPaymentPatch.has(paymentStatus)) {
+        res.status(400).json({ error: 'Invalid paymentStatus.' });
+        return;
+      }
+    }
+
     const staffToken = extractToken(req, ['admin', 'owner'])!;
-    if (status === 'cancelled') {
+    if (status === 'cancelled' || fulfillmentStatus === 'cancelled') {
       const reason = typeof req.body?.reason === 'string' ? req.body.reason : '';
       const result = cancelLocalOrderAtomically(
         orderId,
@@ -1643,7 +2178,29 @@ async function startServer() {
       return;
     }
     const prevStatus = String(orders[idx].status || 'pending');
-    orders[idx] = { ...orders[idx], status, updatedAt: new Date().toISOString() };
+    const prevFulfillment = String(orders[idx].fulfillmentStatus || 'pending');
+    const nextStatus = status || prevStatus;
+    const nextFulfillment =
+      fulfillmentStatus || (status && allowedFulfillment.has(status) ? status : prevFulfillment);
+    const nextPaymentStatus = paymentStatus || String(orders[idx].paymentStatus || 'pending_verification');
+    const nextTransferRef =
+      typeof req.body?.transferReference === 'string'
+        ? req.body.transferReference.trim().slice(0, 120) || undefined
+        : orders[idx].transferReference;
+
+    let updatedOrder: Record<string, unknown> = {
+      ...orders[idx],
+      status: nextStatus,
+      fulfillmentStatus: nextFulfillment,
+      paymentStatus: nextPaymentStatus,
+      transferReference: nextTransferRef,
+      updatedAt: new Date().toISOString(),
+    };
+    if (nextPaymentStatus === 'expired' || nextPaymentStatus === 'payment_rejected') {
+      updatedOrder = releaseLocalPreOrderCapacityOnce(state, updatedOrder).order;
+    }
+
+    orders[idx] = updatedOrder;
     state.orders = orders;
     state.updatedAt = new Date().toISOString();
     saveClubStateFile(state);
@@ -1654,7 +2211,7 @@ async function startServer() {
       eventType: 'status_updated',
       actorRole: staffToken.role,
       actorEmail: staffToken.email,
-      details: `Order status changed from ${prevStatus} to ${status}.`,
+      details: `Order updated (${prevStatus}/${prevFulfillment} -> ${nextStatus}/${nextFulfillment}).`,
     });
 
     res.json({ ok: true, order: orders[idx] });
@@ -2311,16 +2868,17 @@ async function startServer() {
 
     const alreadyDeducted = Boolean(order.inventoryDeducted);
     let inventoryDeductedNow = false;
+    const isPreOrder = Boolean(order.isPreOrder);
 
     if (!alreadyDeducted) {
       inventoryDeductedNow = true;
       const orderItems = Array.isArray(order.items)
-        ? (order.items as Array<{ productId?: string; id?: string; quantity?: number }>)
+        ? (order.items as Array<{ productId?: string; id?: string; quantity?: number; isPreOrder?: boolean }>)
         : [];
       if (Array.isArray(state.products)) {
         state.products = state.products.map((p) => {
           const matchedItems = orderItems.filter(
-            (i) => String(i.productId || i.id || '') === String(p.id || '')
+            (i) => !i.isPreOrder && String(i.productId || i.id || '') === String(p.id || '')
           );
           if (matchedItems.length === 0) return p;
           const totalQty = matchedItems.reduce(
@@ -2346,12 +2904,18 @@ async function startServer() {
       }
     }
 
+    const nextFulfillment =
+      isPreOrder && (!order.fulfillmentStatus || order.fulfillmentStatus === 'pending')
+        ? 'preorder_confirmed'
+        : order.fulfillmentStatus || 'pending';
+
     orders[orderIdx] = {
       ...order,
       paymentStatus: 'verified_paid',
       paymentVerifiedAt: now,
       paymentReference: ref,
       status: order.status === 'pending' ? 'paid' : order.status,
+      fulfillmentStatus: nextFulfillment,
       inventoryDeducted: true,
       updatedAt: now,
     };
@@ -2366,7 +2930,9 @@ async function startServer() {
         eventType: 'payment_verified',
         actorRole: webhookVerified ? 'nardopay_webhook' : staffToken?.role || 'system',
         actorEmail: staffToken?.email,
-        details: `Payment verified (${verificationMode}, ref ${ref}) and inventory deducted once.`,
+        details: `Payment verified (${verificationMode}, ref ${ref}) and ${
+          isPreOrder ? 'pre-order confirmed' : 'inventory deducted once'
+        }.`,
       });
     }
 
@@ -2380,7 +2946,7 @@ async function startServer() {
       orderId: String(order.id || orderNumber),
       orderNumber,
       customerLabel: String(order.customerName || ''),
-      targetSection: 'orders',
+      targetSection: isPreOrder ? 'preorders' : 'orders',
       dedupeKey: `payment-verified:${orderNumber}`,
     });
 
