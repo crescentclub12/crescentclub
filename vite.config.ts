@@ -53,7 +53,15 @@ export default defineConfig(() => {
           const srcAssets = path.resolve(__dirname, 'src/assets');
           const distAssets = path.resolve(distDir, 'src/assets');
           if (fs.existsSync(distDir) && fs.existsSync(srcAssets)) {
-            fs.cpSync(srcAssets, distAssets, {recursive: true, force: true});
+            fs.cpSync(srcAssets, distAssets, {
+              recursive: true,
+              force: true,
+              filter: (source) => !/[/\\]cutouts[/\\]_inspect[^/\\]*\.png$/i.test(source),
+            });
+            fs.rmSync(
+              path.resolve(distDir, 'assets/aistudio/image_93806046.png'),
+              {force: true},
+            );
           }
         },
       },

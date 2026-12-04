@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 
-export const CAMO_TEXTURE_ASSET_URL = '/assets/images/dark_industrial_concrete.jpg';
-export const INDUSTRIAL_CONCRETE_ASSET_URL = '/assets/images/dark_industrial_concrete.jpg';
+export const CAMO_TEXTURE_ASSET_URL = '/assets/images/dark_industrial_concrete.webp';
+export const INDUSTRIAL_CONCRETE_ASSET_URL = '/assets/images/dark_industrial_concrete.webp';
 
 export interface CamoTextureSet {
   map: THREE.CanvasTexture;
