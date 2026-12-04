@@ -1,5 +1,10 @@
 import fs from 'fs';
 import path from 'path';
+import type {
+  AssetLibraryItem,
+  WebsiteEditorDraft,
+  WebsiteEditorVersion,
+} from '../src/types.ts';
 
 export interface ClubSecretsRecord {
   adminEmail: string;
@@ -194,6 +199,9 @@ export interface ServerPersistedState {
   accessPasswords?: Array<Record<string, unknown>>;
   subscribers?: Array<Record<string, unknown>>;
   orders?: Array<Record<string, unknown>>;
+  websiteEditorDraft?: WebsiteEditorDraft | null;
+  websiteEditorVersions?: WebsiteEditorVersion[];
+  assetLibrary?: AssetLibraryItem[];
   updatedAt?: string;
 }
 

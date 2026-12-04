@@ -10,6 +10,7 @@ import {
   MessageCircle,
   X,
 } from 'lucide-react';
+import { normalizeWebsiteEditorConfig } from '../config/websiteEditorSchema.ts';
 import type { ClubOrder, ClubProduct, SizeOption } from '../types.ts';
 import { buildNardoCheckout } from '../lib/api.ts';
 import {
@@ -53,7 +54,13 @@ export function CheckoutModal({
   onClose,
 }: CheckoutModalProps) {
   const { state, placeOrder } = useClub();
-  const [selectedMethod, setSelectedMethod] = useState<CheckoutMethod>('nardo_pay');
+  const checkoutCfg = normalizeWebsiteEditorConfig(state.settings.siteEditor).checkoutAndStore;
+  const allowNardo = checkoutCfg.enableNardoPay !== false;
+  const allowWhatsApp = checkoutCfg.enableWhatsAppOrdering !== false;
+
+  const [selectedMethod, setSelectedMethod] = useState<CheckoutMethod>(() =>
+    !allowNardo && allowWhatsApp ? 'whatsapp' : 'nardo_pay'
+  );
   const [customerName, setCustomerName] = useState('');
   const [customerEmail, setCustomerEmail] = useState('');
   const [countryCode, setCountryCode] = useState('MA');
@@ -71,6 +78,13 @@ export function CheckoutModal({
     actionLabel: string;
     note: string;
   } | null>(null);
+
+  const effectiveMethod: CheckoutMethod =
+    selectedMethod === 'nardo_pay' && !allowNardo && allowWhatsApp
+      ? 'whatsapp'
+      : selectedMethod === 'whatsapp' && !allowWhatsApp && allowNardo
+      ? 'nardo_pay'
+      : selectedMethod;
 
   const currency = state.settings.currency || 'MAD';
   const selectedCountry = getCountryByCode(countryCode);
@@ -271,7 +285,8 @@ export function CheckoutModal({
   };
 
   const handlePrimarySubmit = () => {
-    if (selectedMethod === 'nardo_pay') {
+    if (!allowNardo && !allowWhatsApp) return;
+    if (effectiveMethod === 'nardo_pay') {
       void handleNardoPay();
     } else {
       void handleWhatsApp();
@@ -321,8 +336,13 @@ export function CheckoutModal({
             <div className="flex flex-col items-center gap-1.5 pb-5 border-b border-[#1E1E24]">
               <BrandLogo enableSecretAdminTap={false} heightClass="h-8" />
               <span className="text-[10px] uppercase tracking-[0.26em] text-[#888892]">
-                CHECKOUT
+                {checkoutCfg.checkoutHeading || 'CHECKOUT'}
               </span>
+              {checkoutCfg.checkoutSubtitle && (
+                <p className="text-[10px] text-[#7E7E8A] tracking-wide">
+                  {checkoutCfg.checkoutSubtitle}
+                </p>
+              )}
             </div>
 
             {completedOrder ? (
@@ -497,7 +517,7 @@ export function CheckoutModal({
                   </div>
                   {shippingCalc.isFree && (
                     <p className="text-[10px] text-emerald-400 uppercase tracking-wider pt-0.5 font-semibold">
-                      ✓ Free Worldwide Shipping Included
+                      {checkoutCfg.freeShippingBadgeText || '✓ Free Worldwide Shipping Included'}
                     </p>
                   )}
                 </div>
@@ -581,84 +601,94 @@ export function CheckoutModal({
                   />
                 </div>
 
-                {/* Method Selection: ONLY TWO OPTIONS (NARDOPAY & ORDER VIA WHATSAPP) */}
+                {/* Method Selection */}
                 <div className="space-y-2.5 pt-1">
                   <p className="text-[10px] uppercase tracking-[0.22em] text-[#888892]">
                     2. SELECT ORDERING METHOD
                   </p>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setSelectedMethod('nardo_pay');
-                        setError('');
-                      }}
-                      className={`text-left border p-3.5 transition-colors cursor-pointer ${
-                        selectedMethod === 'nardo_pay'
-                          ? 'border-white bg-white text-black'
-                          : 'border-[#26262C] bg-[#070709] text-white hover:border-[#6A6A76]'
-                      }`}
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <div className="flex items-center gap-2">
-                          <CreditCard className="h-4 w-4 shrink-0" />
-                          <span className="text-[11px] font-semibold uppercase tracking-[0.16em]">
-                            NARDOPAY
-                          </span>
-                        </div>
-                        {selectedMethod === 'nardo_pay' && (
-                          <Check className="h-3.5 w-3.5 shrink-0" />
-                        )}
-                      </div>
-                      <p
-                        className={`mt-1.5 text-[10px] uppercase tracking-[0.12em] ${
-                          selectedMethod === 'nardo_pay'
-                            ? 'text-black/75'
-                            : 'text-[#888892]'
-                        }`}
-                      >
-                        Secure Payment Page
-                      </p>
-                    </button>
+                  {!allowNardo && !allowWhatsApp ? (
+                    <div className="border border-red-900/60 bg-[#140A0A] px-3 py-2.5 text-[11px] text-red-300">
+                      Ordering methods are temporarily disabled by the store administrator.
+                    </div>
+                  ) : (
+                    <div className={`grid gap-2.5 ${allowNardo && allowWhatsApp ? 'grid-cols-1 sm:grid-cols-2' : 'grid-cols-1'}`}>
+                      {allowNardo && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSelectedMethod('nardo_pay');
+                            setError('');
+                          }}
+                          className={`text-left border p-3.5 transition-colors cursor-pointer ${
+                            effectiveMethod === 'nardo_pay'
+                              ? 'border-white bg-white text-black'
+                              : 'border-[#26262C] bg-[#070709] text-white hover:border-[#6A6A76]'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="flex items-center gap-2">
+                              <CreditCard className="h-4 w-4 shrink-0" />
+                              <span className="text-[11px] font-semibold uppercase tracking-[0.16em]">
+                                {checkoutCfg.nardoPayButtonLabel || 'NARDOPAY'}
+                              </span>
+                            </div>
+                            {effectiveMethod === 'nardo_pay' && (
+                              <Check className="h-3.5 w-3.5 shrink-0" />
+                            )}
+                          </div>
+                          <p
+                            className={`mt-1.5 text-[10px] uppercase tracking-[0.12em] ${
+                              effectiveMethod === 'nardo_pay'
+                                ? 'text-black/75'
+                                : 'text-[#888892]'
+                            }`}
+                          >
+                            Secure Payment Page
+                          </p>
+                        </button>
+                      )}
 
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setSelectedMethod('whatsapp');
-                        setError('');
-                      }}
-                      className={`text-left border p-3.5 transition-colors cursor-pointer ${
-                        selectedMethod === 'whatsapp'
-                          ? 'border-white bg-white text-black'
-                          : 'border-[#26262C] bg-[#070709] text-white hover:border-[#6A6A76]'
-                      }`}
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <div className="flex items-center gap-2">
-                          <MessageCircle className="h-4 w-4 shrink-0" />
-                          <span className="text-[11px] font-semibold uppercase tracking-[0.16em]">
-                            ORDER VIA WHATSAPP
-                          </span>
-                        </div>
-                        {selectedMethod === 'whatsapp' && (
-                          <Check className="h-3.5 w-3.5 shrink-0" />
-                        )}
-                      </div>
-                      <p
-                        className={`mt-1.5 text-[10px] uppercase tracking-[0.12em] ${
-                          selectedMethod === 'whatsapp'
-                            ? 'text-black/75'
-                            : 'text-[#888892]'
-                        }`}
-                      >
-                        Review & Send Direct Order
-                      </p>
-                    </button>
-                  </div>
+                      {allowWhatsApp && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSelectedMethod('whatsapp');
+                            setError('');
+                          }}
+                          className={`text-left border p-3.5 transition-colors cursor-pointer ${
+                            effectiveMethod === 'whatsapp'
+                              ? 'border-white bg-white text-black'
+                              : 'border-[#26262C] bg-[#070709] text-white hover:border-[#6A6A76]'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="flex items-center gap-2">
+                              <MessageCircle className="h-4 w-4 shrink-0" />
+                              <span className="text-[11px] font-semibold uppercase tracking-[0.16em]">
+                                {checkoutCfg.whatsappOrderButtonLabel || 'ORDER VIA WHATSAPP'}
+                              </span>
+                            </div>
+                            {effectiveMethod === 'whatsapp' && (
+                              <Check className="h-3.5 w-3.5 shrink-0" />
+                            )}
+                          </div>
+                          <p
+                            className={`mt-1.5 text-[10px] uppercase tracking-[0.12em] ${
+                              effectiveMethod === 'whatsapp'
+                                ? 'text-black/75'
+                                : 'text-[#888892]'
+                            }`}
+                          >
+                            {checkoutCfg.whatsappHelperNote || 'Review & Send Direct Order'}
+                          </p>
+                        </button>
+                      )}
+                    </div>
+                  )}
                 </div>
 
                 {/* WhatsApp Order Review Panel (shown when Order via WhatsApp is selected) */}
-                {selectedMethod === 'whatsapp' && (
+                {effectiveMethod === 'whatsapp' && allowWhatsApp && (
                   <div className="border border-[#26262C] bg-[#070709] p-3.5 space-y-2.5 text-[11px]">
                     <div className="flex items-center justify-between border-b border-[#1A1A22] pb-2">
                       <span className="text-[10px] uppercase tracking-[0.18em] text-white font-semibold">
@@ -739,19 +769,20 @@ export function CheckoutModal({
                   <button
                     type="button"
                     disabled={
+                      (!allowNardo && !allowWhatsApp) ||
                       submitting !== null ||
-                      (selectedMethod === 'whatsapp' && !configuredWhatsAppDigits)
+                      (effectiveMethod === 'whatsapp' && !configuredWhatsAppDigits)
                     }
                     onClick={handlePrimarySubmit}
                     className="w-full flex items-center justify-center gap-2 bg-white hover:bg-[#E5E5E5] text-black py-3.5 px-5 text-xs font-bold uppercase tracking-[0.18em] transition-colors disabled:opacity-50 cursor-pointer"
                   >
-                    {selectedMethod === 'nardo_pay' ? (
+                    {effectiveMethod === 'nardo_pay' ? (
                       <>
                         <CreditCard className="h-4 w-4" />
                         <span>
                           {submitting === 'nardo_pay'
                             ? 'OPENING NARDOPAY...'
-                            : 'CONTINUE TO NARDOPAY'}
+                            : `CONTINUE TO ${checkoutCfg.nardoPayButtonLabel || 'NARDOPAY'}`}
                         </span>
                       </>
                     ) : (
@@ -760,7 +791,7 @@ export function CheckoutModal({
                         <span>
                           {submitting === 'whatsapp'
                             ? 'PREPARING WHATSAPP ORDER...'
-                            : 'ORDER VIA WHATSAPP'}
+                            : checkoutCfg.whatsappOrderButtonLabel || 'ORDER VIA WHATSAPP'}
                         </span>
                       </>
                     )}
@@ -779,3 +810,4 @@ export function CheckoutModal({
     </>
   );
 }
+

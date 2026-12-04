@@ -65,6 +65,7 @@ import {
   STOREFRONT_CONFIG,
   type FooterRegionOption,
 } from '../config/storefrontConfig.ts';
+import { normalizeWebsiteEditorConfig } from '../config/websiteEditorSchema.ts';
 import {
   INITIAL_PRODUCTS,
   createDefaultClubState,
@@ -201,6 +202,7 @@ function mergeStoreSettings(
           })(),
         }
       : structuredClone(STOREFRONT_CONFIG.footer),
+    siteEditor: normalizeWebsiteEditorConfig(raw.siteEditor || fallback.siteEditor),
     // Worldwide Free Shipping enforced uniformly
     shippingFee: 0,
     shippingRatesByCountry: {},
@@ -380,11 +382,32 @@ interface ClubContextValue {
   markAllNotificationsRead: () => Promise<void>;
   removeNotification: (id: string) => Promise<void>;
   refreshOrdersAndStaffData: () => Promise<void>;
+  refreshClubState: () => Promise<void>;
   resetDemoCatalog: () => Promise<{ ok: boolean; error?: string }>;
   syncAllToD1: () => Promise<{ ok: boolean; message?: string }>;
 }
 
 const ClubContext = createContext<ClubContextValue | null>(null);
+const ClubPreviewOverrideContext = createContext<{
+  overrideSettings: StoreSettings;
+  previewCanAccessStore?: boolean;
+} | null>(null);
+
+export function ClubPreviewOverrideProvider({
+  overrideSettings,
+  previewCanAccessStore,
+  children,
+}: {
+  overrideSettings: StoreSettings;
+  previewCanAccessStore?: boolean;
+  children: React.ReactNode;
+}) {
+  return (
+    <ClubPreviewOverrideContext.Provider value={{ overrideSettings, previewCanAccessStore }}>
+      {children}
+    </ClubPreviewOverrideContext.Provider>
+  );
+}
 
 export function ClubProvider({ children }: { children: React.ReactNode }) {
   const { path } = useRouter();
@@ -2347,6 +2370,7 @@ export function ClubProvider({ children }: { children: React.ReactNode }) {
         markAllNotificationsRead,
         removeNotification,
         refreshOrdersAndStaffData: refreshStaffBackendData,
+        refreshClubState: refreshClubBackendState,
         resetDemoCatalog,
         syncAllToD1,
       }}
@@ -2359,5 +2383,20 @@ export function ClubProvider({ children }: { children: React.ReactNode }) {
 export function useClub() {
   const ctx = useContext(ClubContext);
   if (!ctx) throw new Error('useClub must be used inside ClubProvider');
-  return ctx;
+  const preview = useContext(ClubPreviewOverrideContext);
+  if (!preview) return ctx;
+
+  const fallback = createDefaultClubState();
+  const mergedSettings = mergeStoreSettings(fallback.settings, preview.overrideSettings);
+  return {
+    ...ctx,
+    canAccessStore:
+      typeof preview.previewCanAccessStore === 'boolean'
+        ? preview.previewCanAccessStore
+        : ctx.canAccessStore,
+    state: {
+      ...ctx.state,
+      settings: mergedSettings,
+    },
+  };
 }

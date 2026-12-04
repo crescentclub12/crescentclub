@@ -1,5 +1,7 @@
 import { recordApiFailure } from './telemetry.ts';
 import type {
+  AssetLibraryItem,
+  AssetUsageRef,
   ClubOrder,
   ClubProduct,
   EarlyAccessDeliverySchedule,
@@ -14,6 +16,7 @@ import type {
   SchedulerStateResponse,
   StoreSettings,
   TestOrderRecord,
+  WebsiteEditorVersion,
 } from '../types.ts';
 
 let memoryAdminToken: string | null = null;
@@ -44,7 +47,7 @@ export function getEarlyAccessToken(): string | null {
   return memoryEarlyAccessToken;
 }
 
-const API_BASE = (import.meta.env.VITE_API_URL || '').replace(/\/$/, '');
+const API_BASE = (import.meta.env?.VITE_API_URL || '').replace(/\/$/, '');
 
 async function apiFetch<T>(
   url: string,
@@ -1370,3 +1373,120 @@ export async function apiDeleteSubscriber(
     roleToken
   );
 }
+
+// =========================================================================
+// WEBSITE EDITOR (DRAFT / PUBLISH / VERSION HISTORY) & R2 ASSET LIBRARY API
+// =========================================================================
+
+export interface WebsiteEditorStateResponse {
+  ok?: boolean;
+  publishedSettings?: Partial<StoreSettings> | null;
+  draftSettings?: Partial<StoreSettings> | null;
+  hasDraft?: boolean;
+  updatedAt?: string | null;
+  updatedBy?: string | null;
+  versions?: WebsiteEditorVersion[];
+  error?: string;
+}
+
+export async function fetchWebsiteEditorState() {
+  return apiFetch<WebsiteEditorStateResponse>(
+    '/api/club/admin/website-editor',
+    { method: 'GET' },
+    'admin'
+  );
+}
+
+export async function saveWebsiteEditorDraft(settings: Partial<StoreSettings>) {
+  return apiFetch<{
+    ok?: boolean;
+    draftSettings?: Partial<StoreSettings>;
+    updatedAt?: string;
+    updatedBy?: string;
+    error?: string;
+  }>(
+    '/api/club/admin/website-editor/draft',
+    {
+      method: 'PUT',
+      body: JSON.stringify({ settings }),
+    },
+    'admin'
+  );
+}
+
+export async function discardWebsiteEditorDraft() {
+  return apiFetch<{ ok?: boolean; discarded?: boolean; error?: string }>(
+    '/api/club/admin/website-editor/draft',
+    { method: 'DELETE' },
+    'admin'
+  );
+}
+
+export async function publishWebsiteEditorChanges(
+  settings: Partial<StoreSettings>,
+  note?: string
+) {
+  return apiFetch<{
+    ok?: boolean;
+    settings?: StoreSettings;
+    version?: WebsiteEditorVersion;
+    versions?: WebsiteEditorVersion[];
+    error?: string;
+  }>(
+    '/api/club/admin/website-editor/publish',
+    {
+      method: 'POST',
+      body: JSON.stringify({ settings, note }),
+    },
+    'admin'
+  );
+}
+
+export async function restoreWebsiteEditorVersion(
+  versionId: string,
+  mode: 'publish' | 'draft' = 'publish'
+) {
+  return apiFetch<{
+    ok?: boolean;
+    mode?: 'publish' | 'draft';
+    settings?: StoreSettings;
+    draftSettings?: Partial<StoreSettings>;
+    version?: WebsiteEditorVersion;
+    versions?: WebsiteEditorVersion[];
+    restoredFromVersion?: number;
+    error?: string;
+  }>(
+    `/api/club/admin/website-editor/restore/${encodeURIComponent(versionId)}`,
+    {
+      method: 'POST',
+      body: JSON.stringify({ mode }),
+    },
+    'admin'
+  );
+}
+
+export async function fetchAdminAssets() {
+  return apiFetch<{
+    ok?: boolean;
+    provider?: 'r2' | 'local' | 'none';
+    assets?: AssetLibraryItem[];
+    error?: string;
+  }>('/api/club/admin/assets', { method: 'GET' }, 'admin');
+}
+
+export async function deleteAdminAsset(filename: string, force = false) {
+  const qs = force ? '?force=true' : '';
+  return apiFetch<{
+    ok?: boolean;
+    deletedFilename?: string;
+    inUse?: boolean;
+    usageRefs?: AssetUsageRef[];
+    forced?: boolean;
+    error?: string;
+  }>(
+    `/api/club/admin/assets/${encodeURIComponent(filename)}${qs}`,
+    { method: 'DELETE' },
+    'admin'
+  );
+}
+

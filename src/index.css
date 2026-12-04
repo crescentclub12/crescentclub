@@ -117,3 +117,40 @@
     animation: none;
   }
 }
+
+/* Scoped Public Storefront Theme Bridge (isolated from /admin & /owner) */
+.crescent-public-theme-root {
+  background-color: var(--cc-bg, #070709);
+  color: var(--cc-text, #ffffff);
+  font-family: var(--cc-font-sans, 'DM Sans', 'Helvetica Neue', Helvetica, Arial, sans-serif);
+  font-size: var(--cc-font-size-mobile, 15px);
+}
+
+@media (min-width: 640px) {
+  .crescent-public-theme-root {
+    font-size: var(--cc-font-size-desktop, 16px);
+  }
+}
+
+.crescent-public-theme-root[data-animations='off'] *,
+.crescent-public-theme-root[data-animations='off'] *::before,
+.crescent-public-theme-root[data-animations='off'] *::after {
+  animation-duration: 0.001ms !important;
+  transition-duration: 0.001ms !important;
+}
+
+.crescent-store-grid {
+  display: grid;
+  grid-template-columns: repeat(var(--cc-grid-cols-active, var(--cc-grid-cols-mobile, 2)), minmax(0, 1fr));
+  column-gap: var(--cc-grid-gap-active, var(--cc-grid-gap-mobile, 16px));
+  row-gap: calc(var(--cc-grid-gap-active, var(--cc-grid-gap-mobile, 16px)) * 2.5);
+}
+
+@media (min-width: 640px) {
+  .crescent-store-grid {
+    grid-template-columns: repeat(var(--cc-grid-cols-active, var(--cc-grid-cols-desktop, 3)), minmax(0, 1fr));
+    column-gap: var(--cc-grid-gap-active, var(--cc-grid-gap-desktop, 40px));
+    row-gap: calc(var(--cc-grid-gap-active, var(--cc-grid-gap-desktop, 40px)) * 1.5);
+  }
+}
+

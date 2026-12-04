@@ -11,6 +11,7 @@ import {
   normalizeProductCategory,
   resolveStorefrontProductImage,
 } from '../lib/clubData.ts';
+import { normalizeWebsiteEditorConfig } from '../config/websiteEditorSchema.ts';
 import { useClub } from '../lib/authContext.tsx';
 import { isReducedMotionPreferred } from '../lib/introSession.ts';
 import {
@@ -566,6 +567,11 @@ interface Boutique3DProps {
 
 export function Boutique3D({ onEnterStore }: Boutique3DProps) {
   const { state, activeFooterRegion } = useClub();
+  const b3d = normalizeWebsiteEditorConfig(state.settings.siteEditor).boutique3d;
+  const stageCaptionsList =
+    Array.isArray(b3d.stageCaptions) && b3d.stageCaptions.length > 0
+      ? b3d.stageCaptions
+      : ['CRESCENT CLUB', 'NOT MADE TO BLEND', 'FLAGSHIP SHOWROOM', 'ENTERING COLLECTION'];
 
   const mountRef = useRef<HTMLDivElement | null>(null);
   const onEnterStoreRef = useRef(onEnterStore);
@@ -588,7 +594,7 @@ export function Boutique3D({ onEnterStore }: Boutique3DProps) {
       (typeof navigator !== 'undefined' &&
         Boolean((navigator as Navigator & { connection?: { saveData?: boolean } }).connection?.saveData))
   );
-  const [stageCaption, setStageCaption] = useState('CRESCENT CLUB');
+  const [stageCaption, setStageCaption] = useState(stageCaptionsList[0] || 'CRESCENT CLUB');
   const [webglUnavailable, setWebglUnavailable] = useState(false);
   const [sceneEntered, setSceneEntered] = useState(false);
   const [transitioningOut, setTransitioningOut] = useState(false);
@@ -677,9 +683,14 @@ export function Boutique3D({ onEnterStore }: Boutique3DProps) {
       return;
     }
 
+    const defaultRatioCap = isMobileViewport ? 1.5 : 2;
+    const configuredRatioCap = isMobileViewport
+      ? b3d.mobilePixelRatioCap || defaultRatioCap
+      : b3d.desktopPixelRatioCap || defaultRatioCap;
+
     renderer.setSize(width, height);
     renderer.setPixelRatio(
-      isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, isMobileViewport ? 1.5 : 2)
+      isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, configuredRatioCap)
     );
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -709,7 +720,9 @@ export function Boutique3D({ onEnterStore }: Boutique3DProps) {
     disposables.push(envTarget);
 
     const aspect = width / height;
-    const camera = new THREE.PerspectiveCamera(aspect < 0.85 ? 54 : 44, aspect, 0.1, 65);
+    const mobileFov = b3d.mobileFov || 54;
+    const desktopFov = b3d.desktopFov || 44;
+    const camera = new THREE.PerspectiveCamera(aspect < 0.85 ? mobileFov : desktopFov, aspect, 0.1, 65);
 
     // Procedural PBR Textures (zero external 404s, scaled for mobile VRAM)
     const wallTexRes = isMobileViewport || isSoftwareGl ? 256 : 512;
@@ -737,8 +750,21 @@ export function Boutique3D({ onEnterStore }: Boutique3DProps) {
       dustTex
     );
 
+    const wallTint = new THREE.Color(0xffffff).lerp(
+      new THREE.Color(b3d.wallTintColor || '#101014'),
+      b3d.wallTintColor && b3d.wallTintColor !== '#101014' ? 0.65 : 0
+    );
+    const floorTint = new THREE.Color(0xffffff).lerp(
+      new THREE.Color(b3d.floorTintColor || '#0B0B0E'),
+      b3d.floorTintColor && b3d.floorTintColor !== '#0B0B0E' ? 0.65 : 0
+    );
+    const alcoveTint = new THREE.Color(0xffffff).lerp(
+      new THREE.Color(b3d.alcoveTintColor || '#181B18'),
+      b3d.alcoveTintColor && b3d.alcoveTintColor !== '#181B18' ? 0.65 : 0
+    );
+
     const concreteWallMat = new THREE.MeshStandardMaterial({
-      color: 0xffffff,
+      color: wallTint,
       map: wallConcrete.map,
       roughnessMap: wallConcrete.roughnessMap,
       bumpMap: wallConcrete.bumpMap,
@@ -747,7 +773,7 @@ export function Boutique3D({ onEnterStore }: Boutique3DProps) {
       metalness: 0.04,
     });
     const concreteFacadeMat = new THREE.MeshStandardMaterial({
-      color: 0xffffff,
+      color: wallTint,
       map: facadeConcrete.map,
       roughnessMap: facadeConcrete.roughnessMap,
       bumpMap: facadeConcrete.bumpMap,
@@ -756,7 +782,7 @@ export function Boutique3D({ onEnterStore }: Boutique3DProps) {
       metalness: 0.05,
     });
     const camoAlcoveMat = new THREE.MeshStandardMaterial({
-      color: 0xffffff,
+      color: alcoveTint,
       map: alcoveCamo.map,
       roughnessMap: alcoveCamo.roughnessMap,
       bumpMap: alcoveCamo.bumpMap,
@@ -765,7 +791,7 @@ export function Boutique3D({ onEnterStore }: Boutique3DProps) {
       metalness: 0.06,
     });
     const plinthConcreteMat = new THREE.MeshStandardMaterial({
-      color: 0xffffff,
+      color: wallTint,
       map: facadeConcrete.map,
       roughnessMap: facadeConcrete.roughnessMap,
       bumpMap: facadeConcrete.bumpMap,
@@ -774,7 +800,7 @@ export function Boutique3D({ onEnterStore }: Boutique3DProps) {
       metalness: 0.08,
     });
     const plinthCamoInsetMat = new THREE.MeshStandardMaterial({
-      color: 0xffffff,
+      color: alcoveTint,
       map: plinthCamo.map,
       roughnessMap: plinthCamo.roughnessMap,
       bumpMap: plinthCamo.bumpMap,
@@ -783,7 +809,7 @@ export function Boutique3D({ onEnterStore }: Boutique3DProps) {
       metalness: 0.08,
     });
     const floorMat = new THREE.MeshPhysicalMaterial({
-      color: 0xffffff,
+      color: floorTint,
       map: floorTex.map,
       roughnessMap: floorTex.roughnessMap,
       bumpMap: floorTex.bumpMap,
@@ -807,7 +833,8 @@ export function Boutique3D({ onEnterStore }: Boutique3DProps) {
       metalness: 0.78,
       roughness: 0.42,
     });
-    const useGlassTransmission = !isSoftwareGl && !isMobileViewport;
+    const useGlassTransmission =
+      !isSoftwareGl && !isMobileViewport && b3d.enableGlassTransmission !== false;
     const doorGlassMat = new THREE.MeshPhysicalMaterial({
       color: 0x14171e,
       metalness: useGlassTransmission ? 0.04 : 0.22,
@@ -1185,7 +1212,9 @@ export function Boutique3D({ onEnterStore }: Boutique3DProps) {
     dustGeo.setAttribute('position', new THREE.BufferAttribute(dustPositions, 3));
     disposables.push(dustGeo);
     const dustPoints = new THREE.Points(dustGeo, dustMat);
-    scene.add(dustPoints);
+    if (b3d.showDustMotes !== false) {
+      scene.add(dustPoints);
+    }
 
     // 5. Recessed Backlit Camo Wall Shelving Alcoves (Left & Right Gallery)
     for (const side of [-1, 1] as const) {
@@ -1215,7 +1244,7 @@ export function Boutique3D({ onEnterStore }: Boutique3DProps) {
     );
     leftRack.group.rotation.y = Math.PI / 2;
     leftRack.group.position.set(-4.5, 0, 0.3);
-    scene.add(leftRack.group);
+    if (b3d.showGarmentRacks !== false) scene.add(leftRack.group);
     disposables.push(...leftRack.disposables);
 
     const rightRack = buildGarmentRack(
@@ -1229,7 +1258,7 @@ export function Boutique3D({ onEnterStore }: Boutique3DProps) {
     );
     rightRack.group.rotation.y = -Math.PI / 2;
     rightRack.group.position.set(4.5, 0, 0.3);
-    scene.add(rightRack.group);
+    if (b3d.showGarmentRacks !== false) scene.add(rightRack.group);
     disposables.push(...rightRack.disposables);
 
     // 7. Monumental Back Wall Recessed Camo + Steel Showcase Behind Hero 3D Emblem
@@ -1387,7 +1416,9 @@ export function Boutique3D({ onEnterStore }: Boutique3DProps) {
       rim.position.set(xToe, 0.048, 0);
       plinthGroup.add(rim);
     }
-    scene.add(plinthGroup);
+    if (b3d.showCenterPlinth !== false) {
+      scene.add(plinthGroup);
+    }
 
     // 9. Sculptural Obsidian & Wool Boucle Boutique Bench on Promenade
     const benchGroup = new THREE.Group();
@@ -1429,7 +1460,9 @@ export function Boutique3D({ onEnterStore }: Boutique3DProps) {
     benchCushion.castShadow = true;
     benchCushion.receiveShadow = true;
     benchGroup.add(benchCushion);
-    scene.add(benchGroup);
+    if (b3d.showBench !== false) {
+      scene.add(benchGroup);
+    }
 
     // Dynamic Gallery Totem Stations Group (synced live with real Admin activeProducts)
     const stationsGroup = new THREE.Group();
@@ -1437,24 +1470,29 @@ export function Boutique3D({ onEnterStore }: Boutique3DProps) {
     stationsGroupRef.current = stationsGroup;
 
     // 10. Architectural Lighting Rig
-    const hemiLight = new THREE.HemisphereLight(0xd2dcff, 0x1a1714, 0.34);
+    const warmHex = new THREE.Color(b3d.warmSpotColor || '#f5ebe0').getHex();
+    const coolHex = new THREE.Color(b3d.coolRimColor || '#dce6f2').getHex();
+    const ambientMul = Math.max(0.2, Math.min(2, b3d.ambientLightIntensity || 0.75)) / 0.75;
+    const warmMul = Math.max(0.2, Math.min(3, b3d.warmSpotIntensity || 1.55)) / 1.55;
+
+    const hemiLight = new THREE.HemisphereLight(coolHex, 0x1a1714, 0.34 * ambientMul);
     scene.add(hemiLight);
 
-    const entranceSpot = new THREE.SpotLight(0xfff1dc, 6, 18, Math.PI / 3.4, 0.58, 1.2);
+    const entranceSpot = new THREE.SpotLight(warmHex, 6 * warmMul, 18, Math.PI / 3.4, 0.58, 1.2);
     entranceSpot.position.set(0, 4.75, 9.2);
     entranceSpot.target.position.set(0, 3.9, 6.2);
     scene.add(entranceSpot);
     scene.add(entranceSpot.target);
 
     const shadowMapDim = isMobileViewport ? 512 : 1024;
-    const logoSpot = new THREE.SpotLight(0xfff1dc, 8, 22, Math.PI / 4, 0.48, 1.4);
+    const logoSpot = new THREE.SpotLight(warmHex, 8 * warmMul, 22, Math.PI / 4, 0.48, 1.4);
     logoSpot.position.set(0, 4.75, -3.0);
     logoSpot.target.position.set(0, 2.9, -7.2);
     logoSpot.castShadow = false;
     scene.add(logoSpot);
     scene.add(logoSpot.target);
 
-    const keyDir = new THREE.DirectionalLight(0xffe9cf, 0.42);
+    const keyDir = new THREE.DirectionalLight(warmHex, 0.42 * warmMul);
     keyDir.position.set(2.5, 4.8, 3.5);
     keyDir.castShadow = !isSoftwareGl;
     keyDir.shadow.mapSize.set(shadowMapDim, shadowMapDim);
@@ -1468,22 +1506,22 @@ export function Boutique3D({ onEnterStore }: Boutique3DProps) {
     keyDir.shadow.normalBias = 0.02;
     scene.add(keyDir);
 
-    const leftAccent = new THREE.PointLight(0xcdd9ff, 2, 14, 1.3);
+    const leftAccent = new THREE.PointLight(coolHex, 2, 14, 1.3);
     leftAccent.position.set(-3.2, 3.6, 0.5);
     scene.add(leftAccent);
 
-    const rightAccent = new THREE.PointLight(0xffe6cc, 2, 14, 1.3);
+    const rightAccent = new THREE.PointLight(warmHex, 2 * warmMul, 14, 1.3);
     rightAccent.position.set(3.2, 3.6, 0.5);
     scene.add(rightAccent);
 
     if (!isSoftwareGl && !isMobileViewport) {
       RectAreaLightUniformsLib.init();
-      const overheadSoftboxA = new THREE.RectAreaLight(0xfff4e6, 2.0, 7.2, 0.45);
+      const overheadSoftboxA = new THREE.RectAreaLight(warmHex, 2.0 * warmMul, 7.2, 0.45);
       overheadSoftboxA.position.set(0, 4.76, -1.2);
       overheadSoftboxA.lookAt(0, 0, -1.2);
       scene.add(overheadSoftboxA);
 
-      const overheadSoftboxB = new THREE.RectAreaLight(0xeef2ff, 1.6, 7.2, 0.45);
+      const overheadSoftboxB = new THREE.RectAreaLight(coolHex, 1.6 * ambientMul, 7.2, 0.45);
       overheadSoftboxB.position.set(0, 4.76, 2.8);
       overheadSoftboxB.lookAt(0, 0, 2.8);
       scene.add(overheadSoftboxB);
@@ -1495,14 +1533,15 @@ export function Boutique3D({ onEnterStore }: Boutique3DProps) {
     let vitrineCrestGroup: THREE.Group | null = null;
     let entranceLogoGroup: THREE.Group | null = null;
 
+    const lScale = Math.max(0.5, Math.min(1.6, b3d.logoScale || 1));
     const lightweightLogo = isMobileViewport || isSoftwareGl;
     const logoSliceCount = lightweightLogo ? 1 : 2;
     Promise.all([
-      buildCrescentLogo3D({ logoUrl, renderer, targetWidth: 2.55, depth: 0.14, finish: 'chrome', texW: lightweightLogo ? 320 : 512, gridW: lightweightLogo ? 76 : 112, sliceCount: logoSliceCount, lightweight: lightweightLogo }),
-      buildCrescentLogo3D({ logoUrl, renderer, targetWidth: 4.9, depth: 0.24, finish: 'chrome', texW: lightweightLogo ? 384 : 640, gridW: lightweightLogo ? 88 : 132, sliceCount: logoSliceCount, lightweight: lightweightLogo }),
-      buildCrescentLogo3D({ logoUrl, renderer, targetWidth: 1.45, depth: 0.08, finish: 'chrome', texW: lightweightLogo ? 256 : 512, gridW: lightweightLogo ? 64 : 96, sliceCount: logoSliceCount, lightweight: lightweightLogo }),
-      buildCrescentLogo3D({ logoUrl, renderer, targetWidth: 0.5, depth: 0.05, finish: 'chrome', texW: 256, gridW: 64, sliceCount: 1, lightweight: lightweightLogo }),
-      buildCrescentLogo3D({ logoUrl, renderer, targetWidth: 2.0, depth: 0.1, finish: 'obsidian-silver', texW: lightweightLogo ? 320 : 512, gridW: lightweightLogo ? 72 : 108, sliceCount: logoSliceCount, lightweight: lightweightLogo }),
+      buildCrescentLogo3D({ logoUrl, renderer, targetWidth: 2.55 * lScale, depth: 0.14, finish: 'chrome', texW: lightweightLogo ? 320 : 512, gridW: lightweightLogo ? 76 : 112, sliceCount: logoSliceCount, lightweight: lightweightLogo }),
+      buildCrescentLogo3D({ logoUrl, renderer, targetWidth: 4.9 * lScale, depth: 0.24, finish: 'chrome', texW: lightweightLogo ? 384 : 640, gridW: lightweightLogo ? 88 : 132, sliceCount: logoSliceCount, lightweight: lightweightLogo }),
+      buildCrescentLogo3D({ logoUrl, renderer, targetWidth: 1.45 * lScale, depth: 0.08, finish: 'chrome', texW: lightweightLogo ? 256 : 512, gridW: lightweightLogo ? 64 : 96, sliceCount: logoSliceCount, lightweight: lightweightLogo }),
+      buildCrescentLogo3D({ logoUrl, renderer, targetWidth: 0.5 * lScale, depth: 0.05, finish: 'chrome', texW: 256, gridW: 64, sliceCount: 1, lightweight: lightweightLogo }),
+      buildCrescentLogo3D({ logoUrl, renderer, targetWidth: 2.0 * lScale, depth: 0.1, finish: 'obsidian-silver', texW: lightweightLogo ? 320 : 512, gridW: lightweightLogo ? 72 : 108, sliceCount: logoSliceCount, lightweight: lightweightLogo }),
     ])
       .then(([entranceLogo, mainWallLogo, plinthLogo, vitrineLogo, sideWallLogo]) => {
         if (disposed || !ctxGuard.isContextAlive()) {
@@ -1514,32 +1553,42 @@ export function Boutique3D({ onEnterStore }: Boutique3DProps) {
           return;
         }
         entranceLogo.group.position.set(0, 4.2, 6.46);
-        scene.add(entranceLogo.group);
-        entranceLogoGroup = entranceLogo.group;
+        if (b3d.showEntranceLogo !== false) {
+          scene.add(entranceLogo.group);
+          entranceLogoGroup = entranceLogo.group;
+        }
         disposables.push(entranceLogo);
 
         mainWallLogo.group.position.set(0, 2.98, -7.14);
-        scene.add(mainWallLogo.group);
+        if (b3d.showMainWallLogo !== false) {
+          scene.add(mainWallLogo.group);
+        }
         disposables.push(mainWallLogo);
 
         plinthLogo.group.position.set(0, 0.24, -2.18);
-        scene.add(plinthLogo.group);
+        if (b3d.showPlinthLogo !== false && b3d.showCenterPlinth !== false) {
+          scene.add(plinthLogo.group);
+        }
         disposables.push(plinthLogo);
 
         vitrineLogo.group.position.set(0, 0.78, -2.85);
-        scene.add(vitrineLogo.group);
-        vitrineCrestGroup = vitrineLogo.group;
+        if (b3d.showVitrineLogo !== false && b3d.showCenterPlinth !== false) {
+          scene.add(vitrineLogo.group);
+          vitrineCrestGroup = vitrineLogo.group;
+        }
         disposables.push(vitrineLogo);
 
-        sideWallLogo.group.rotation.y = -Math.PI / 2;
-        sideWallLogo.group.position.set(5.84, 3.05, 0.3);
-        scene.add(sideWallLogo.group);
-        disposables.push(sideWallLogo);
+        if (b3d.showSideWallLogos !== false) {
+          sideWallLogo.group.rotation.y = -Math.PI / 2;
+          sideWallLogo.group.position.set(5.84, 3.05, 0.3);
+          scene.add(sideWallLogo.group);
 
-        const leftWallLogoGroup = sideWallLogo.group.clone();
-        leftWallLogoGroup.rotation.y = Math.PI / 2;
-        leftWallLogoGroup.position.set(-5.84, 3.05, 0.3);
-        scene.add(leftWallLogoGroup);
+          const leftWallLogoGroup = sideWallLogo.group.clone();
+          leftWallLogoGroup.rotation.y = Math.PI / 2;
+          leftWallLogoGroup.position.set(-5.84, 3.05, 0.3);
+          scene.add(leftWallLogoGroup);
+        }
+        disposables.push(sideWallLogo);
 
         if (!isSoftwareGl && ctxGuard.isContextAlive()) {
           renderer.compile(scene, camera);
@@ -1553,13 +1602,14 @@ export function Boutique3D({ onEnterStore }: Boutique3DProps) {
       });
 
     // 12. Automated Fashion-Commercial Camera Trajectory (Camera-Locked)
+    const camZOff = Math.max(-2, Math.min(2, b3d.cameraZoomOffset || 0));
     const posCurve = new THREE.CatmullRomCurve3([
-      new THREE.Vector3(0, 3.9, 9.6),       // Phase 1: Exterior 3D CRESCENT crest reveal
-      new THREE.Vector3(0, 2.35, 8.2),      // Phase 2: Lights cascade & smoked doors part
-      new THREE.Vector3(0, 1.85, 5.15),     // Phase 2: Crossing chrome sill threshold
+      new THREE.Vector3(0, 3.9, 9.6 + camZOff),       // Phase 1: Exterior 3D CRESCENT crest reveal
+      new THREE.Vector3(0, 2.35, 8.2 + camZOff * 0.7),      // Phase 2: Lights cascade & smoked doors part
+      new THREE.Vector3(0, 1.85, 5.15 + camZOff * 0.4),     // Phase 2: Crossing chrome sill threshold
       new THREE.Vector3(-0.95, 1.82, 2.35), // Phase 3: Sweep past concrete pilasters, racks & totes
       new THREE.Vector3(0.85, 1.78, 0.15),  // Phase 3: Glide past boucle bench, alcoves & product totems
-      new THREE.Vector3(0, 2.1, -1.55),     // Phase 4: Centerpiece crest vitrine & monolith finale
+      new THREE.Vector3(0, 2.1, -1.55 + camZOff * 0.3),     // Phase 4: Centerpiece crest vitrine & monolith finale
     ]);
 
     const lookCurve = new THREE.CatmullRomCurve3([
@@ -1578,11 +1628,16 @@ export function Boutique3D({ onEnterStore }: Boutique3DProps) {
       const nextAspect = w / h;
       const mobileNow =
         w < 768 || /iPhone|iPad|iPod|Android/i.test(navigator.userAgent || '');
-      camera.fov = nextAspect < 0.85 ? 54 : 44;
+      camera.fov = nextAspect < 0.85 ? mobileFov : desktopFov;
       camera.aspect = nextAspect;
       camera.updateProjectionMatrix();
       renderer.setPixelRatio(
-        isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, mobileNow ? 1.5 : 2)
+        isSoftwareGl
+          ? 1
+          : Math.min(
+              window.devicePixelRatio,
+              mobileNow ? b3d.mobilePixelRatioCap || 1.5 : b3d.desktopPixelRatioCap || 2
+            )
       );
       renderer.setSize(w, h);
     };
@@ -1590,9 +1645,10 @@ export function Boutique3D({ onEnterStore }: Boutique3DProps) {
     window.addEventListener('orientationchange', onResize);
     window.visualViewport?.addEventListener('resize', onResize);
 
-    const TOUR_DURATION = 7.8;
+    const TOUR_DURATION = Math.max(4, Math.min(40, b3d.tourDurationSeconds || 7.8));
+    const doorSpeedMul = Math.max(0.4, Math.min(2.5, b3d.doorOpenSpeed || 1));
     let elapsed = 0;
-    let lastCaption = 'CRESCENT CLUB';
+    let lastCaption = stageCaptionsList[0] || 'CRESCENT CLUB';
     let lastTimestamp = performance.now();
     let hiddenPaused = document.hidden;
 
@@ -1635,14 +1691,14 @@ export function Boutique3D({ onEnterStore }: Boutique3DProps) {
       const interiorWake = smoothstep(0.18, 0.45, rawT);
       const finaleCrescendo = smoothstep(0.84, 1.0, rawT);
 
-      entranceSpot.intensity = 6 + entranceBloom * 36;
-      hemiLight.intensity = 0.34 + interiorWake * 0.32;
-      keyDir.intensity = 0.42 + interiorWake * 1.18;
-      logoSpot.intensity = 8 + interiorWake * 48 + finaleCrescendo * 16;
+      entranceSpot.intensity = (6 + entranceBloom * 36) * warmMul;
+      hemiLight.intensity = (0.34 + interiorWake * 0.32) * ambientMul;
+      keyDir.intensity = (0.42 + interiorWake * 1.18) * warmMul;
+      logoSpot.intensity = (8 + interiorWake * 48 + finaleCrescendo * 16) * warmMul;
       leftAccent.intensity = 2 + interiorWake * 14;
-      rightAccent.intensity = 2 + interiorWake * 14;
+      rightAccent.intensity = (2 + interiorWake * 14) * warmMul;
 
-      const doorOpen = smoothstep(0.18, 0.39, rawT);
+      const doorOpen = smoothstep(0.18, Math.max(0.24, 0.39 / doorSpeedMul), rawT);
       const openAngle = doorOpen * (Math.PI * 0.48);
       leftDoorPivot.rotation.y = -openAngle;
       rightDoorPivot.rotation.y = openAngle;
@@ -1666,13 +1722,13 @@ export function Boutique3D({ onEnterStore }: Boutique3DProps) {
       camera.position.lerp(_camPos, dampAlpha);
       camera.lookAt(_lookAtPos);
 
-      let nextCaption = 'CRESCENT CLUB';
+      let nextCaption = stageCaptionsList[0] || 'CRESCENT CLUB';
       if (rawT >= 0.2 && rawT < 0.4) {
-        nextCaption = 'NOT MADE TO BLEND';
+        nextCaption = stageCaptionsList[1] || 'NOT MADE TO BLEND';
       } else if (rawT >= 0.4 && rawT < 0.72) {
-        nextCaption = 'FLAGSHIP SHOWROOM';
+        nextCaption = stageCaptionsList[2] || 'FLAGSHIP SHOWROOM';
       } else if (rawT >= 0.72) {
-        nextCaption = 'ENTERING COLLECTION';
+        nextCaption = stageCaptionsList[3] || 'ENTERING COLLECTION';
       }
       if (nextCaption !== lastCaption) {
         lastCaption = nextCaption;
@@ -1950,7 +2006,7 @@ export function Boutique3D({ onEnterStore }: Boutique3DProps) {
             onClick={() => beginExitToStore(280)}
             className="inline-flex items-center gap-2 border border-white/25 bg-black/70 hover:border-white hover:bg-white hover:text-black px-4 py-2 text-[10px] font-semibold uppercase tracking-[0.2em] text-white transition-colors cursor-pointer"
           >
-            <span>Skip Intro</span>
+            <span>{b3d.skipButtonText || 'Skip Intro'}</span>
             <ArrowRight className="h-3.5 w-3.5" />
           </button>
         </div>
@@ -2013,7 +2069,7 @@ export function Boutique3D({ onEnterStore }: Boutique3DProps) {
           onClick={() => beginExitToStore(320)}
           className="pointer-events-auto inline-flex items-center gap-2 border border-white/25 bg-[#07070B]/88 hover:border-white hover:bg-white hover:text-black px-5 py-2 text-[10px] font-semibold uppercase tracking-[0.24em] text-white transition-colors cursor-pointer"
         >
-          <span>Skip Intro</span>
+          <span>{b3d.skipButtonText || 'Skip Intro'}</span>
           <ArrowRight className="h-3.5 w-3.5" />
         </button>
       </div>

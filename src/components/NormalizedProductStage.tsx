@@ -1,11 +1,14 @@
 import React, { useMemo, useState } from 'react';
+import { normalizeWebsiteEditorConfig } from '../config/websiteEditorSchema.ts';
+import { useClub } from '../lib/authContext.tsx';
 import type { ClubProduct } from '../types.ts';
 
 const TALL_GARMENT_PATTERN =
   /\b(pant|pants|trouser|trousers|cargo|denim|jeans|sweatpant|sweatpants|jogger|joggers|shorts)\b/i;
 
 export function resolveProductImageScale(
-  product: Pick<ClubProduct, 'imageScale' | 'mysteryConfig'>
+  product: Pick<ClubProduct, 'imageScale' | 'mysteryConfig'>,
+  defaultScaleFallback = 1
 ): number {
   const raw =
     typeof product.imageScale === 'number' && Number.isFinite(product.imageScale)
@@ -13,7 +16,7 @@ export function resolveProductImageScale(
       : typeof product.mysteryConfig?.imageScale === 'number' &&
         Number.isFinite(product.mysteryConfig.imageScale)
       ? product.mysteryConfig.imageScale
-      : 1;
+      : defaultScaleFallback;
   return Math.max(0.65, Math.min(1.25, raw));
 }
 
@@ -66,6 +69,8 @@ export function NormalizedProductStage({
   displayBackImg = '',
   isAboveFold = false,
 }: NormalizedProductStageProps) {
+  const { state } = useClub();
+  const storefront = normalizeWebsiteEditorConfig(state.settings.siteEditor).storefront;
   const [measuredRatio, setMeasuredRatio] = useState<number | null>(null);
 
   const effectiveRatio = useMemo(
@@ -73,11 +78,15 @@ export function NormalizedProductStage({
     [measuredRatio, product]
   );
 
-  const manualScale = resolveProductImageScale(product);
+  const manualScale = resolveProductImageScale(product, storefront.defaultImageScale);
   const stagePct = computeNormalizedStagePct(effectiveRatio, manualScale);
+  const stagePadding = Math.max(8, Math.min(40, storefront.cardStagePaddingPx ?? 20));
 
   return (
-    <div className="relative aspect-[4/5] w-full flex items-center justify-center p-4 sm:p-5 overflow-hidden">
+    <div
+      className="relative aspect-[4/5] w-full flex items-center justify-center overflow-hidden"
+      style={{ padding: `${stagePadding}px` }}
+    >
       {/* Soft floor light pool + grounded shadow */}
       <div
         aria-hidden="true"

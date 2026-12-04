@@ -66,6 +66,18 @@ import {
   updateTestOrderRecord,
   upsertPushSubscription,
 } from './server/notificationStore.ts';
+import {
+  buildDynamicSitemapXml,
+  buildPublishedVersionRecord,
+  findAssetUsageRefs,
+  isValidAssetFilename,
+} from './server/websiteEditorHelpers.ts';
+import type {
+  AssetLibraryItem,
+  StoreSettings,
+  WebsiteEditorDraft,
+  WebsiteEditorVersion,
+} from './src/types.ts';
 
 const PORT = Number(process.env.PORT) || 3000;
 
@@ -864,6 +876,303 @@ async function startServer() {
     res.json({ ok: true, settings: merged });
   });
 
+  app.get('/api/club/sitemap.xml', (req, res) => {
+    const fileData = loadClubStateFile();
+    const originFallback = `${req.protocol}://${req.get('host') || 'localhost:3000'}`;
+    const xml = buildDynamicSitemapXml(
+      originFallback,
+      fileData?.settings as Partial<StoreSettings> | undefined
+    );
+    res.setHeader('Content-Type', 'application/xml; charset=utf-8');
+    res.setHeader('Cache-Control', 'public, max-age=300');
+    res.send(xml);
+  });
+
+  app.get('/api/club/admin/website-editor', requireAdmin, (_req, res) => {
+    const fileData = loadClubStateFile() ?? {};
+    const draft = fileData.websiteEditorDraft ?? null;
+    const versions = Array.isArray(fileData.websiteEditorVersions)
+      ? fileData.websiteEditorVersions
+      : [];
+    res.json({
+      ok: true,
+      publishedSettings: fileData.settings ?? null,
+      draftSettings: draft?.settings ?? null,
+      hasDraft: Boolean(draft?.settings),
+      updatedAt: draft?.updatedAt ?? null,
+      updatedBy: draft?.updatedBy ?? null,
+      versions,
+    });
+  });
+
+  app.put('/api/club/admin/website-editor/draft', requireAdmin, (req, res) => {
+    const body = req.body ?? {};
+    const rawSettings = (body.settings && typeof body.settings === 'object'
+      ? body.settings
+      : body) as Record<string, unknown>;
+    if (!rawSettings || typeof rawSettings !== 'object') {
+      res.status(400).json({ error: 'Valid draft settings object is required.' });
+      return;
+    }
+    const adminAuth = extractToken(req, ['admin']);
+    const sanitized = stripOwnerSettingsKeys(rawSettings);
+    const updatedAt = new Date().toISOString();
+    const draftRecord: WebsiteEditorDraft = {
+      settings: sanitized as Partial<StoreSettings>,
+      updatedAt,
+      updatedBy: adminAuth?.email || 'admin',
+    };
+    const existing = loadClubStateFile() ?? {};
+    saveClubStateFile({
+      ...existing,
+      websiteEditorDraft: draftRecord,
+      updatedAt,
+    });
+    res.json({
+      ok: true,
+      draftSettings: draftRecord.settings,
+      updatedAt,
+      updatedBy: draftRecord.updatedBy,
+    });
+  });
+
+  app.delete('/api/club/admin/website-editor/draft', requireAdmin, (_req, res) => {
+    const existing = loadClubStateFile() ?? {};
+    saveClubStateFile({
+      ...existing,
+      websiteEditorDraft: null,
+      updatedAt: new Date().toISOString(),
+    });
+    res.json({ ok: true, discarded: true });
+  });
+
+  app.post('/api/club/admin/website-editor/publish', requireAdmin, (req, res) => {
+    const body = (req.body ?? {}) as { settings?: Record<string, unknown>; note?: string };
+    const existing = loadClubStateFile() ?? {};
+    const candidate =
+      body.settings && typeof body.settings === 'object'
+        ? body.settings
+        : (existing.websiteEditorDraft?.settings as Record<string, unknown> | undefined);
+    if (!candidate) {
+      res.status(400).json({ error: 'No draft or settings payload found to publish.' });
+      return;
+    }
+
+    const adminAuth = extractToken(req, ['admin']);
+    const mergedSettings = mergeAdminSettingsPreservingOwner(
+      existing.settings as Record<string, unknown> | undefined,
+      candidate
+    ) as unknown as StoreSettings;
+
+    const existingVersions = Array.isArray(existing.websiteEditorVersions)
+      ? existing.websiteEditorVersions
+      : [];
+    const nextVersion = buildPublishedVersionRecord({
+      previousLive: existing.settings as Partial<StoreSettings> | undefined,
+      nextLive: mergedSettings,
+      existingVersions,
+      publishedBy: adminAuth?.email || 'admin',
+      note: body.note,
+    });
+    const nextVersions = [nextVersion, ...existingVersions].slice(0, 25);
+
+    saveClubStateFile({
+      ...existing,
+      initialized: true,
+      settings: mergedSettings as unknown as Record<string, unknown>,
+      websiteEditorVersions: nextVersions,
+      websiteEditorDraft: null,
+      updatedAt: new Date().toISOString(),
+    });
+
+    res.json({
+      ok: true,
+      settings: mergedSettings,
+      version: nextVersion,
+      versions: nextVersions,
+    });
+  });
+
+  app.post('/api/club/admin/website-editor/restore/:versionId', requireAdmin, (req, res) => {
+    const versionId = decodeURIComponent(String(req.params.versionId || '')).trim();
+    const body = (req.body ?? {}) as { mode?: 'publish' | 'draft' };
+    const restoreMode = body.mode === 'draft' ? 'draft' : 'publish';
+    const existing = loadClubStateFile() ?? {};
+    const existingVersions = Array.isArray(existing.websiteEditorVersions)
+      ? existing.websiteEditorVersions
+      : [];
+    const target = existingVersions.find((v) => v.id === versionId);
+    if (!target) {
+      res.status(404).json({ error: 'Version snapshot not found.' });
+      return;
+    }
+
+    const adminAuth = extractToken(req, ['admin']);
+    if (restoreMode === 'draft') {
+      const sanitized = stripOwnerSettingsKeys(
+        target.snapshot as unknown as Record<string, unknown>
+      );
+      const draftRecord: WebsiteEditorDraft = {
+        settings: sanitized as Partial<StoreSettings>,
+        updatedAt: new Date().toISOString(),
+        updatedBy: adminAuth?.email || 'admin',
+      };
+      saveClubStateFile({
+        ...existing,
+        websiteEditorDraft: draftRecord,
+        updatedAt: new Date().toISOString(),
+      });
+      res.json({
+        ok: true,
+        mode: 'draft',
+        draftSettings: draftRecord.settings,
+        restoredFromVersion: target.versionNumber,
+      });
+      return;
+    }
+
+    const mergedSettings = mergeAdminSettingsPreservingOwner(
+      existing.settings as Record<string, unknown> | undefined,
+      target.snapshot as unknown as Record<string, unknown>
+    ) as unknown as StoreSettings;
+
+    const restoredVersion = buildPublishedVersionRecord({
+      previousLive: existing.settings as Partial<StoreSettings> | undefined,
+      nextLive: mergedSettings,
+      existingVersions,
+      publishedBy: adminAuth?.email || 'admin',
+      note: `Restored from v${target.versionNumber}`,
+    });
+    const nextVersions = [restoredVersion, ...existingVersions].slice(0, 25);
+
+    saveClubStateFile({
+      ...existing,
+      initialized: true,
+      settings: mergedSettings as unknown as Record<string, unknown>,
+      websiteEditorVersions: nextVersions,
+      websiteEditorDraft: null,
+      updatedAt: new Date().toISOString(),
+    });
+
+    res.json({
+      ok: true,
+      mode: 'publish',
+      settings: mergedSettings,
+      version: restoredVersion,
+      versions: nextVersions,
+    });
+  });
+
+  app.get('/api/club/admin/assets', requireAdmin, (_req, res) => {
+    const existing = loadClubStateFile() ?? {};
+    const products = Array.isArray(existing.products) ? existing.products : [];
+    const publishedSettings = existing.settings as Partial<StoreSettings> | undefined;
+    const draftSettings = existing.websiteEditorDraft?.settings;
+    const indexed = Array.isArray(existing.assetLibrary) ? existing.assetLibrary : [];
+    const byFilename = new Map<string, AssetLibraryItem>();
+
+    for (const item of indexed) {
+      if (item?.filename) byFilename.set(item.filename, item);
+    }
+
+    if (fs.existsSync(UPLOADS_DIR)) {
+      const files = fs.readdirSync(UPLOADS_DIR);
+      for (const fname of files) {
+        if (!isValidAssetFilename(fname)) continue;
+        const full = path.resolve(UPLOADS_DIR, fname);
+        if (!full.startsWith(UPLOADS_DIR + path.sep)) continue;
+        const stat = fs.statSync(full);
+        const prev = byFilename.get(fname);
+        byFilename.set(fname, {
+          key: fname,
+          filename: fname,
+          url: `/api/uploads/${fname}`,
+          size: stat.size,
+          contentType:
+            prev?.contentType ||
+            (fname.endsWith('.png')
+              ? 'image/png'
+              : fname.endsWith('.webp')
+              ? 'image/webp'
+              : 'image/jpeg'),
+          uploadedAt: prev?.uploadedAt || stat.mtime.toISOString(),
+          provider: 'local',
+          inUse: false,
+          usageRefs: [],
+        });
+      }
+    }
+
+    const assets: AssetLibraryItem[] = Array.from(byFilename.values())
+      .map((item) => {
+        const usageRefs = findAssetUsageRefs(
+          item.filename,
+          products,
+          publishedSettings,
+          draftSettings
+        );
+        return {
+          ...item,
+          inUse: usageRefs.length > 0,
+          usageRefs,
+        };
+      })
+      .sort((a, b) => Date.parse(b.uploadedAt || '') - Date.parse(a.uploadedAt || ''));
+
+    res.json({ ok: true, provider: 'local', assets });
+  });
+
+  app.delete('/api/club/admin/assets/:filename', requireAdmin, (req, res) => {
+    const filename = decodeURIComponent(String(req.params.filename || '')).trim();
+    if (!isValidAssetFilename(filename)) {
+      res.status(400).json({ error: 'Invalid asset filename.' });
+      return;
+    }
+
+    const resolved = path.resolve(UPLOADS_DIR, filename);
+    if (!resolved.startsWith(UPLOADS_DIR + path.sep)) {
+      res.status(400).json({ error: 'Invalid asset path.' });
+      return;
+    }
+
+    const force = String(req.query.force || '') === 'true';
+    const existing = loadClubStateFile() ?? {};
+    const products = Array.isArray(existing.products) ? existing.products : [];
+    const usageRefs = findAssetUsageRefs(
+      filename,
+      products,
+      existing.settings as Partial<StoreSettings> | undefined,
+      existing.websiteEditorDraft?.settings
+    );
+
+    if (usageRefs.length > 0 && !force) {
+      res.status(409).json({
+        ok: false,
+        inUse: true,
+        usageRefs,
+        error:
+          'Asset is currently referenced in active products or website settings. Confirm force deletion to remove it.',
+      });
+      return;
+    }
+
+    if (fs.existsSync(resolved)) {
+      fs.unlinkSync(resolved);
+    }
+    const existingLibrary = Array.isArray(existing.assetLibrary) ? existing.assetLibrary : [];
+    saveClubStateFile({
+      ...existing,
+      assetLibrary: existingLibrary.filter((item) => item.filename !== filename),
+      updatedAt: new Date().toISOString(),
+    });
+
+    res.json({
+      ok: true,
+      deletedFilename: filename,
+      forced: force && usageRefs.length > 0,
+    });
+  });
+
   app.post('/api/club/admin/sync-state', requireAdmin, (req, res) => {
     const { settings, integrations, products, accessPasswords, subscribers, orders } = req.body ?? {};
     const existing = loadClubStateFile() ?? {};
@@ -1487,6 +1796,28 @@ async function startServer() {
       return;
     }
     fs.writeFileSync(target, buffer);
+    const existingState = loadClubStateFile() ?? {};
+    const existingLibrary = Array.isArray(existingState.assetLibrary)
+      ? existingState.assetLibrary
+      : [];
+    const assetEntry: AssetLibraryItem = {
+      key: filename,
+      filename,
+      url: `/api/uploads/${filename}`,
+      size: buffer.length,
+      contentType: `image/${ext === 'jpg' ? 'jpeg' : ext}`,
+      uploadedAt: new Date().toISOString(),
+      provider: 'local',
+      inUse: false,
+      usageRefs: [],
+    };
+    saveClubStateFile({
+      ...existingState,
+      assetLibrary: [
+        assetEntry,
+        ...existingLibrary.filter((i) => i.filename !== filename),
+      ].slice(0, 250),
+    });
     res.json({ ok: true, url: `/api/uploads/${filename}`, filename, size: buffer.length });
   });
 

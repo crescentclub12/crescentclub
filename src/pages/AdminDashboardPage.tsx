@@ -11,8 +11,10 @@ import {
   Download,
   ExternalLink,
   Eye,
+  FolderOpen,
   ImagePlus,
   KeyRound,
+  Layout,
   Lock,
   LogOut,
   Mail,
@@ -34,6 +36,7 @@ import {
   Users,
   X,
 } from 'lucide-react';
+import { AssetLibraryModal } from '../components/AssetLibraryModal.tsx';
 import { BrandLogo } from '../components/BrandLogo.tsx';
 import { CrescentBackdrop } from '../components/CrescentBackdrop.tsx';
 import { EarlyAccessSchedulerPanel } from '../components/EarlyAccessSchedulerPanel.tsx';
@@ -46,6 +49,7 @@ import {
 import { NotificationCenter } from '../components/NotificationCenter.tsx';
 import { OrderReceiptModal } from '../components/OrderReceiptModal.tsx';
 import { StorefrontFeatureSettingsPanel } from '../components/StorefrontFeatureSettingsPanel.tsx';
+import { WebsiteEditorPanel } from '../components/WebsiteEditorPanel.tsx';
 import {
   fetchAdminIntegrations,
   sendResendEmail,
@@ -74,7 +78,13 @@ import type {
   StoreSettings,
 } from '../types.ts';
 
-type AdminTab = 'settings' | 'early_access' | 'products' | 'orders' | 'integrations';
+type AdminTab =
+  | 'settings'
+  | 'website_editor'
+  | 'early_access'
+  | 'products'
+  | 'orders'
+  | 'integrations';
 type AdminOrderFilter =
   | 'all'
   | 'pending_verification'
@@ -188,6 +198,9 @@ export function AdminDashboardPage({ initialMode }: { initialMode?: 'login' | 'c
   const [uploadingImage, setUploadingImage] = useState(false);
   const [uploadProgress, setUploadProgress] = useState<number | null>(null);
   const [uploadError, setUploadError] = useState<string>('');
+  const [productAssetTarget, setProductAssetTarget] = useState<'front' | 'back' | 'gallery' | null>(
+    null
+  );
 
   // Staged Store Settings & Integrations drafts with explicit Save Changes
   const [draftSettings, setDraftSettings] = useState<StoreSettings>(() => state.settings);
@@ -288,6 +301,7 @@ export function AdminDashboardPage({ initialMode }: { initialMode?: 'login' | 'c
 
     if (
       tabParam === 'settings' ||
+      tabParam === 'website_editor' ||
       tabParam === 'early_access' ||
       tabParam === 'products' ||
       tabParam === 'orders' ||
@@ -1174,10 +1188,11 @@ export function AdminDashboardPage({ initialMode }: { initialMode?: 'login' | 'c
           </div>
         </div>
 
-        {/* 5 Navigation Tabs */}
+        {/* 6 Navigation Tabs */}
         <div className="border-t border-[#18181F] overflow-x-auto">
           <div className="mx-auto max-w-6xl px-4 sm:px-6 flex items-center gap-1 sm:gap-2">
             {[
+              { id: 'website_editor' as AdminTab, label: 'WEBSITE EDITOR', icon: Layout },
               { id: 'settings' as AdminTab, label: 'Store & Visuals', icon: Settings },
               { id: 'early_access' as AdminTab, label: 'Early Access & Passwords', icon: KeyRound },
               { id: 'products' as AdminTab, label: 'Products Manager', icon: Package },
@@ -1216,6 +1231,14 @@ export function AdminDashboardPage({ initialMode }: { initialMode?: 'login' | 'c
 
       {/* Main Content */}
       <main className="no-print flex-1 mx-auto w-full max-w-6xl px-4 sm:px-6 py-8">
+        {/* TAB 0: WEBSITE EDITOR */}
+        {activeTab === 'website_editor' && (
+          <WebsiteEditorPanel
+            onShowToast={showToast}
+            onJumpToAdminTab={(tab) => setActiveTab(tab)}
+          />
+        )}
+
         {/* TAB 1: STORE SETTINGS & 3D / CAMO VISUALS */}
         {activeTab === 'settings' && (
           <form onSubmit={handleSaveSettings} className="space-y-8">
@@ -1225,10 +1248,18 @@ export function AdminDashboardPage({ initialMode }: { initialMode?: 'login' | 'c
                   Store Settings & Visuals
                 </h1>
                 <p className="mt-1.5 text-xs text-[#8E8E99]">
-                  Control Store Open/Closed status, Early Access gate lock, 3D logo animation, Crescent Moon Camo texture, countdown timer, currency, and worldwide shipping.
+                  Control Early Access gate lock, 3D logo animation, Crescent Moon Camo texture, countdown timer, currency, and worldwide shipping.
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('website_editor')}
+                  className="inline-flex items-center gap-1.5 border border-[#282832] hover:border-white px-3.5 py-2.5 text-[10px] uppercase tracking-[0.18em] text-white cursor-pointer"
+                >
+                  <Layout className="h-3.5 w-3.5" />
+                  <span>OPEN WEBSITE EDITOR</span>
+                </button>
                 {hasUnsavedSettings ? (
                   <span className="text-[10px] uppercase tracking-[0.18em] text-[#C26B6E]">
                     UNSAVED CHANGES
@@ -3355,6 +3386,14 @@ export function AdminDashboardPage({ initialMode }: { initialMode?: 'login' | 'c
                         className="hidden"
                       />
                     </label>
+                    <button
+                      type="button"
+                      onClick={() => setProductAssetTarget('front')}
+                      className="inline-flex items-center gap-1.5 border border-[#282832] hover:border-white px-3 py-2.5 text-[10px] uppercase tracking-[0.18em] text-[#D4D4DC] hover:text-white cursor-pointer"
+                    >
+                      <FolderOpen className="h-3.5 w-3.5" />
+                      <span>LIBRARY</span>
+                    </button>
                   </div>
                 </div>
 
@@ -3390,6 +3429,14 @@ export function AdminDashboardPage({ initialMode }: { initialMode?: 'login' | 'c
                         className="hidden"
                       />
                     </label>
+                    <button
+                      type="button"
+                      onClick={() => setProductAssetTarget('back')}
+                      className="inline-flex items-center gap-1.5 border border-[#282832] hover:border-white px-3 py-2.5 text-[10px] uppercase tracking-[0.18em] text-[#D4D4DC] hover:text-white cursor-pointer"
+                    >
+                      <FolderOpen className="h-3.5 w-3.5" />
+                      <span>LIBRARY</span>
+                    </button>
                   </div>
                 </div>
 
@@ -3400,17 +3447,27 @@ export function AdminDashboardPage({ initialMode }: { initialMode?: 'login' | 'c
                       PRODUCT GALLERY ({editorAllPhotos.length} PHOTO
                       {editorAllPhotos.length === 1 ? '' : 'S'})
                     </label>
-                    <label className="inline-flex items-center gap-1.5 border border-white/60 hover:border-white px-3 py-1.5 text-[10px] uppercase tracking-[0.16em] text-white cursor-pointer">
-                      <ImagePlus className="h-3.5 w-3.5" />
-                      <span>{uploadingImage ? 'UPLOADING...' : 'UPLOAD MORE PHOTOS'}</span>
-                      <input
-                        type="file"
-                        multiple
-                        accept="image/png,image/jpeg,image/webp"
-                        onChange={(e) => void handleMultipleGalleryUpload(e)}
-                        className="hidden"
-                      />
-                    </label>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setProductAssetTarget('gallery')}
+                        className="inline-flex items-center gap-1.5 border border-[#282832] hover:border-white px-3 py-1.5 text-[10px] uppercase tracking-[0.16em] text-[#D4D4DC] hover:text-white cursor-pointer"
+                      >
+                        <FolderOpen className="h-3.5 w-3.5" />
+                        <span>PICK FROM R2</span>
+                      </button>
+                      <label className="inline-flex items-center gap-1.5 border border-white/60 hover:border-white px-3 py-1.5 text-[10px] uppercase tracking-[0.16em] text-white cursor-pointer">
+                        <ImagePlus className="h-3.5 w-3.5" />
+                        <span>{uploadingImage ? 'UPLOADING...' : 'UPLOAD MORE PHOTOS'}</span>
+                        <input
+                          type="file"
+                          multiple
+                          accept="image/png,image/jpeg,image/webp"
+                          onChange={(e) => void handleMultipleGalleryUpload(e)}
+                          className="hidden"
+                        />
+                      </label>
+                    </div>
                   </div>
 
                   <div className="flex flex-wrap gap-2">
@@ -3984,6 +4041,48 @@ export function AdminDashboardPage({ initialMode }: { initialMode?: 'login' | 'c
         onResendCustomer={handleResendCustomer}
         onResendOwner={handleResendOwner}
         busyAction={busyOrderAction}
+      />
+
+      {/* R2 Asset Library Picker for Product Images */}
+      <AssetLibraryModal
+        open={productAssetTarget !== null}
+        title={
+          productAssetTarget === 'back'
+            ? 'SELECT BACK PHOTO FROM R2'
+            : productAssetTarget === 'gallery'
+            ? 'ADD GALLERY PHOTO FROM R2'
+            : 'SELECT FRONT PHOTO FROM R2'
+        }
+        currentUrl={
+          productAssetTarget === 'back'
+            ? editingProduct?.backImageUrl || ''
+            : productAssetTarget === 'front'
+            ? editingProduct?.imageUrl || ''
+            : ''
+        }
+        uploadPrefix={`product-${productAssetTarget || 'front'}`}
+        onClose={() => setProductAssetTarget(null)}
+        onSelect={(url) => {
+          if (!editingProduct || !productAssetTarget) return;
+          if (productAssetTarget === 'front') {
+            setEditingProduct({
+              ...editingProduct,
+              imageUrl: url,
+              gallery: Array.from(new Set([url, ...(editingProduct.gallery || [])])),
+            });
+          } else if (productAssetTarget === 'back') {
+            setEditingProduct({
+              ...editingProduct,
+              backImageUrl: url,
+            });
+          } else {
+            setEditingProduct({
+              ...editingProduct,
+              gallery: Array.from(new Set([...(editingProduct.gallery || []), url])),
+            });
+          }
+          setProductAssetTarget(null);
+        }}
       />
     </CrescentBackdrop>
   );

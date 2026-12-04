@@ -12,6 +12,29 @@ const RouterContext = createContext<RouterContextValue>({
   navigate: () => {},
 });
 
+const PreviewRouterOverrideContext = createContext<RouterContextValue | null>(null);
+
+export function PreviewRouterOverrideProvider({
+  previewPath,
+  onPreviewNavigate,
+  children,
+}: {
+  previewPath: string;
+  onPreviewNavigate: (to: string) => void;
+  children: React.ReactNode;
+}) {
+  const value: RouterContextValue = {
+    path: previewPath,
+    search: '',
+    navigate: (to) => onPreviewNavigate(to),
+  };
+  return (
+    <PreviewRouterOverrideContext.Provider value={value}>
+      {children}
+    </PreviewRouterOverrideContext.Provider>
+  );
+}
+
 function normalizePath(raw: string): string {
   if (!raw) return '/';
   const [pathname] = raw.split('?');
@@ -61,7 +84,9 @@ export function RouterProvider({ children }: { children: React.ReactNode }) {
 }
 
 export function useRouter() {
-  return useContext(RouterContext);
+  const previewCtx = useContext(PreviewRouterOverrideContext);
+  const mainCtx = useContext(RouterContext);
+  return previewCtx || mainCtx;
 }
 
 export function Link({

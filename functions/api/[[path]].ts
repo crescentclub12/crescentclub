@@ -7,6 +7,18 @@ import {
   sendWebPushNotification,
   type WebPushPayload,
 } from '../../server/webPush.ts';
+import {
+  buildDynamicSitemapXml,
+  buildPublishedVersionRecord,
+  findAssetUsageRefs,
+  isValidAssetFilename,
+} from '../../server/websiteEditorHelpers.ts';
+import type {
+  AssetLibraryItem,
+  StoreSettings,
+  WebsiteEditorDraft,
+  WebsiteEditorVersion,
+} from '../../src/types.ts';
 
 export interface D1PreparedStatement {
   bind(...values: unknown[]): D1PreparedStatement;
@@ -55,6 +67,21 @@ export interface R2Bucket {
   get(key: string): Promise<R2ObjectBody | null>;
   delete(key: string | string[]): Promise<void>;
   head(key: string): Promise<{ size: number; etag: string; httpMetadata?: { contentType?: string } } | null>;
+  list?(options?: {
+    prefix?: string;
+    limit?: number;
+    cursor?: string;
+  }): Promise<{
+    objects: Array<{
+      key: string;
+      size: number;
+      uploaded?: Date;
+      etag?: string;
+      httpMetadata?: { contentType?: string };
+    }>;
+    truncated: boolean;
+    cursor?: string;
+  }>;
 }
 
 export interface Env {
@@ -836,6 +863,10 @@ async function setD1Setting(db: D1Database, key: string, value: unknown): Promis
     )
     .bind(key, JSON.stringify(value), now)
     .run();
+}
+
+async function deleteD1Setting(db: D1Database, key: string): Promise<void> {
+  await db.prepare('DELETE FROM club_settings WHERE key = ?').bind(key).run();
 }
 
 async function markD1CatalogInitialized(db: D1Database): Promise<void> {
@@ -1826,6 +1857,7 @@ export async function onRequest(context: {
 
     if (env.IMAGES_BUCKET) {
       try {
+        const uploadedAt = new Date().toISOString();
         await env.IMAGES_BUCKET.put(filename, binaryData, {
           httpMetadata: {
             contentType: mime,
@@ -1833,9 +1865,38 @@ export async function onRequest(context: {
           },
           customMetadata: {
             uploader: staffAuth.email,
-            uploadedAt: new Date().toISOString(),
+            uploadedAt,
           },
         });
+        if (env.DB) {
+          try {
+            const existingLibrary = await getD1Setting<AssetLibraryItem[]>(
+              env.DB,
+              'asset_library',
+              []
+            );
+            const nextEntry: AssetLibraryItem = {
+              key: filename,
+              filename,
+              url: `/api/uploads/${filename}`,
+              size: binaryData.length,
+              contentType: mime,
+              uploadedAt,
+              provider: 'r2',
+              inUse: false,
+              usageRefs: [],
+            };
+            const deduped = [
+              nextEntry,
+              ...(Array.isArray(existingLibrary)
+                ? existingLibrary.filter((item) => item.filename !== filename)
+                : []),
+            ].slice(0, 250);
+            await setD1Setting(env.DB, 'asset_library', deduped);
+          } catch {
+            // Non-fatal metadata index update
+          }
+        }
         return jsonResponse(request, {
           ok: true,
           url: `/api/uploads/${filename}`,
@@ -1977,6 +2038,398 @@ export async function onRequest(context: {
     await setD1Setting(env.DB, 'general', mergedSettings);
     await markD1CatalogInitialized(env.DB);
     return jsonResponse(request, { ok: true, settings: mergedSettings });
+  }
+
+  // =========================================================================
+  // 2B. WEBSITE EDITOR DRAFT / PUBLISH / VERSION HISTORY & R2 ASSET LIBRARY
+  // =========================================================================
+  if (path === '/api/club/sitemap.xml' && method === 'GET') {
+    const reqOrigin = new URL(request.url).origin;
+    const settings = env.DB
+      ? await getD1Setting<Partial<StoreSettings> | null>(env.DB, 'general', null)
+      : null;
+    const xml = buildDynamicSitemapXml(reqOrigin, settings);
+    return new Response(xml, {
+      status: 200,
+      headers: {
+        'Content-Type': 'application/xml; charset=utf-8',
+        'Cache-Control': 'public, max-age=300',
+        ...buildSameOriginCorsHeaders(request),
+      },
+    });
+  }
+
+  if (path === '/api/club/admin/website-editor' && method === 'GET') {
+    const adminCheck = await authenticateRole(request, ['admin'], secret);
+    if ('error' in adminCheck) return adminCheck.error;
+    if (!env.DB) {
+      return jsonResponse(request, { error: 'Cloudflare D1 binding DB is not bound.' }, 503);
+    }
+    const publishedSettings = await getD1Setting<Partial<StoreSettings> | null>(
+      env.DB,
+      'general',
+      null
+    );
+    const draftRecord = await getD1Setting<WebsiteEditorDraft | null>(
+      env.DB,
+      'website_editor_draft',
+      null
+    );
+    const versions = await getD1Setting<WebsiteEditorVersion[]>(
+      env.DB,
+      'website_editor_versions',
+      []
+    );
+    return jsonResponse(request, {
+      ok: true,
+      publishedSettings,
+      draftSettings: draftRecord?.settings ?? null,
+      hasDraft: Boolean(draftRecord?.settings),
+      updatedAt: draftRecord?.updatedAt ?? null,
+      updatedBy: draftRecord?.updatedBy ?? null,
+      versions: Array.isArray(versions) ? versions : [],
+    });
+  }
+
+  if (path === '/api/club/admin/website-editor/draft' && method === 'PUT') {
+    const adminCheck = await authenticateRole(request, ['admin'], secret);
+    if ('error' in adminCheck) return adminCheck.error;
+    if (!env.DB) {
+      return jsonResponse(request, { error: 'Cloudflare D1 binding DB is not bound.' }, 503);
+    }
+    const body = (await request.json().catch(() => ({}))) as {
+      settings?: Record<string, unknown>;
+    };
+    const rawSettings = body.settings || (body as Record<string, unknown>);
+    if (!rawSettings || typeof rawSettings !== 'object') {
+      return jsonResponse(request, { error: 'Valid draft settings object is required.' }, 400);
+    }
+    const sanitizedDraft = stripOwnerSettingsKeys(rawSettings);
+    const updatedAt = new Date().toISOString();
+    const draftRecord: WebsiteEditorDraft = {
+      settings: sanitizedDraft as Partial<StoreSettings>,
+      updatedAt,
+      updatedBy: adminCheck.auth.email,
+    };
+    await setD1Setting(env.DB, 'website_editor_draft', draftRecord);
+    return jsonResponse(request, {
+      ok: true,
+      draftSettings: draftRecord.settings,
+      updatedAt,
+      updatedBy: draftRecord.updatedBy,
+    });
+  }
+
+  if (path === '/api/club/admin/website-editor/draft' && method === 'DELETE') {
+    const adminCheck = await authenticateRole(request, ['admin'], secret);
+    if ('error' in adminCheck) return adminCheck.error;
+    if (!env.DB) {
+      return jsonResponse(request, { error: 'Cloudflare D1 binding DB is not bound.' }, 503);
+    }
+    await deleteD1Setting(env.DB, 'website_editor_draft');
+    return jsonResponse(request, { ok: true, discarded: true });
+  }
+
+  if (path === '/api/club/admin/website-editor/publish' && method === 'POST') {
+    const adminCheck = await authenticateRole(request, ['admin'], secret);
+    if ('error' in adminCheck) return adminCheck.error;
+    if (!env.DB) {
+      return jsonResponse(request, { error: 'Cloudflare D1 binding DB is not bound.' }, 503);
+    }
+    const body = (await request.json().catch(() => ({}))) as {
+      settings?: Record<string, unknown>;
+      note?: string;
+    };
+    const draftRecord = await getD1Setting<WebsiteEditorDraft | null>(
+      env.DB,
+      'website_editor_draft',
+      null
+    );
+    const candidateSettings =
+      body.settings && typeof body.settings === 'object'
+        ? body.settings
+        : (draftRecord?.settings as Record<string, unknown> | undefined);
+    if (!candidateSettings) {
+      return jsonResponse(
+        request,
+        { error: 'No draft or settings payload found to publish.' },
+        400
+      );
+    }
+    const existingSettings = await getD1Setting<Record<string, unknown> | null>(
+      env.DB,
+      'general',
+      null
+    );
+    const mergedSettings = mergeAdminSettingsPreservingOwner(
+      existingSettings,
+      candidateSettings
+    ) as unknown as StoreSettings;
+
+    const existingVersions = await getD1Setting<WebsiteEditorVersion[]>(
+      env.DB,
+      'website_editor_versions',
+      []
+    );
+    const nextVersion = buildPublishedVersionRecord({
+      previousLive: existingSettings as Partial<StoreSettings> | null,
+      nextLive: mergedSettings,
+      existingVersions: Array.isArray(existingVersions) ? existingVersions : [],
+      publishedBy: adminCheck.auth.email,
+      note: body.note,
+    });
+    const nextVersions = [
+      nextVersion,
+      ...(Array.isArray(existingVersions) ? existingVersions : []),
+    ].slice(0, 25);
+
+    await setD1Setting(env.DB, 'general', mergedSettings);
+    await setD1Setting(env.DB, 'website_editor_versions', nextVersions);
+    await deleteD1Setting(env.DB, 'website_editor_draft');
+    await markD1CatalogInitialized(env.DB);
+
+    return jsonResponse(request, {
+      ok: true,
+      settings: mergedSettings,
+      version: nextVersion,
+      versions: nextVersions,
+    });
+  }
+
+  if (path.startsWith('/api/club/admin/website-editor/restore/') && method === 'POST') {
+    const adminCheck = await authenticateRole(request, ['admin'], secret);
+    if ('error' in adminCheck) return adminCheck.error;
+    if (!env.DB) {
+      return jsonResponse(request, { error: 'Cloudflare D1 binding DB is not bound.' }, 503);
+    }
+    const versionId = decodeURIComponent(
+      path.slice('/api/club/admin/website-editor/restore/'.length)
+    ).trim();
+    const versions = await getD1Setting<WebsiteEditorVersion[]>(
+      env.DB,
+      'website_editor_versions',
+      []
+    );
+    const target = (Array.isArray(versions) ? versions : []).find((v) => v.id === versionId);
+    if (!target) {
+      return jsonResponse(request, { error: 'Version snapshot not found.' }, 404);
+    }
+    const body = (await request.json().catch(() => ({}))) as {
+      mode?: 'publish' | 'draft';
+    };
+    const restoreMode = body.mode === 'draft' ? 'draft' : 'publish';
+
+    if (restoreMode === 'draft') {
+      const sanitized = stripOwnerSettingsKeys(
+        target.snapshot as unknown as Record<string, unknown>
+      );
+      const draftRecord: WebsiteEditorDraft = {
+        settings: sanitized as Partial<StoreSettings>,
+        updatedAt: new Date().toISOString(),
+        updatedBy: adminCheck.auth.email,
+      };
+      await setD1Setting(env.DB, 'website_editor_draft', draftRecord);
+      return jsonResponse(request, {
+        ok: true,
+        mode: 'draft',
+        draftSettings: draftRecord.settings,
+        restoredFromVersion: target.versionNumber,
+      });
+    }
+
+    const existingSettings = await getD1Setting<Record<string, unknown> | null>(
+      env.DB,
+      'general',
+      null
+    );
+    const mergedSettings = mergeAdminSettingsPreservingOwner(
+      existingSettings,
+      target.snapshot as unknown as Record<string, unknown>
+    ) as unknown as StoreSettings;
+
+    const restoredVersion = buildPublishedVersionRecord({
+      previousLive: existingSettings as Partial<StoreSettings> | null,
+      nextLive: mergedSettings,
+      existingVersions: versions,
+      publishedBy: adminCheck.auth.email,
+      note: `Restored from v${target.versionNumber}`,
+    });
+    const nextVersions = [restoredVersion, ...versions].slice(0, 25);
+
+    await setD1Setting(env.DB, 'general', mergedSettings);
+    await setD1Setting(env.DB, 'website_editor_versions', nextVersions);
+    await deleteD1Setting(env.DB, 'website_editor_draft');
+    await markD1CatalogInitialized(env.DB);
+
+    return jsonResponse(request, {
+      ok: true,
+      mode: 'publish',
+      settings: mergedSettings,
+      version: restoredVersion,
+      versions: nextVersions,
+    });
+  }
+
+  if (path === '/api/club/admin/assets' && method === 'GET') {
+    const adminCheck = await authenticateRole(request, ['admin'], secret);
+    if ('error' in adminCheck) return adminCheck.error;
+    if (!env.DB) {
+      return jsonResponse(request, { error: 'Cloudflare D1 binding DB is not bound.' }, 503);
+    }
+
+    const productRows = await env.DB.prepare('SELECT * FROM products').all<
+      Record<string, unknown>
+    >();
+    const allProducts = (productRows.results || []).map(d1RowToProduct);
+    const publishedSettings = await getD1Setting<Partial<StoreSettings> | null>(
+      env.DB,
+      'general',
+      null
+    );
+    const draftRecord = await getD1Setting<WebsiteEditorDraft | null>(
+      env.DB,
+      'website_editor_draft',
+      null
+    );
+    const indexedAssets = await getD1Setting<AssetLibraryItem[]>(
+      env.DB,
+      'asset_library',
+      []
+    );
+
+    const byFilename = new Map<string, AssetLibraryItem>();
+    for (const item of Array.isArray(indexedAssets) ? indexedAssets : []) {
+      if (item?.filename) {
+        byFilename.set(item.filename, item);
+      }
+    }
+
+    if (env.IMAGES_BUCKET && typeof env.IMAGES_BUCKET.list === 'function') {
+      try {
+        const listed = await env.IMAGES_BUCKET.list({ limit: 250 });
+        for (const obj of listed.objects || []) {
+          const filename = obj.key;
+          if (!isValidAssetFilename(filename)) continue;
+          const prev = byFilename.get(filename);
+          byFilename.set(filename, {
+            key: obj.key,
+            filename,
+            url: `/api/uploads/${filename}`,
+            size: obj.size ?? prev?.size ?? 0,
+            contentType:
+              obj.httpMetadata?.contentType ||
+              prev?.contentType ||
+              (filename.endsWith('.png')
+                ? 'image/png'
+                : filename.endsWith('.webp')
+                ? 'image/webp'
+                : 'image/jpeg'),
+            uploadedAt: obj.uploaded
+              ? obj.uploaded.toISOString()
+              : prev?.uploadedAt || new Date().toISOString(),
+            provider: 'r2',
+            inUse: false,
+            usageRefs: [],
+          });
+        }
+      } catch {
+        // Fallback to D1 asset_library index if list fails
+      }
+    }
+
+    const assets: AssetLibraryItem[] = Array.from(byFilename.values())
+      .map((item) => {
+        const usageRefs = findAssetUsageRefs(
+          item.filename,
+          allProducts as unknown as Array<Record<string, unknown>>,
+          publishedSettings,
+          draftRecord?.settings
+        );
+        return {
+          ...item,
+          inUse: usageRefs.length > 0,
+          usageRefs,
+        };
+      })
+      .sort(
+        (a, b) => Date.parse(b.uploadedAt || '') - Date.parse(a.uploadedAt || '')
+      );
+
+    return jsonResponse(request, {
+      ok: true,
+      provider: env.IMAGES_BUCKET ? 'r2' : 'none',
+      assets,
+    });
+  }
+
+  if (path.startsWith('/api/club/admin/assets/') && method === 'DELETE') {
+    const adminCheck = await authenticateRole(request, ['admin'], secret);
+    if ('error' in adminCheck) return adminCheck.error;
+    if (!env.DB) {
+      return jsonResponse(request, { error: 'Cloudflare D1 binding DB is not bound.' }, 503);
+    }
+
+    const filename = decodeURIComponent(
+      path.slice('/api/club/admin/assets/'.length)
+    ).trim();
+    if (!isValidAssetFilename(filename)) {
+      return jsonResponse(request, { error: 'Invalid asset filename.' }, 400);
+    }
+
+    const force = url.searchParams.get('force') === 'true';
+    const productRows = await env.DB.prepare('SELECT * FROM products').all<
+      Record<string, unknown>
+    >();
+    const allProducts = (productRows.results || []).map(d1RowToProduct);
+    const publishedSettings = await getD1Setting<Partial<StoreSettings> | null>(
+      env.DB,
+      'general',
+      null
+    );
+    const draftRecord = await getD1Setting<WebsiteEditorDraft | null>(
+      env.DB,
+      'website_editor_draft',
+      null
+    );
+
+    const usageRefs = findAssetUsageRefs(
+      filename,
+      allProducts as unknown as Array<Record<string, unknown>>,
+      publishedSettings,
+      draftRecord?.settings
+    );
+    if (usageRefs.length > 0 && !force) {
+      return jsonResponse(
+        request,
+        {
+          ok: false,
+          inUse: true,
+          usageRefs,
+          error:
+            'Asset is currently referenced in active products or website settings. Confirm force deletion to remove it.',
+        },
+        409
+      );
+    }
+
+    if (env.IMAGES_BUCKET) {
+      await env.IMAGES_BUCKET.delete(filename);
+    }
+    const existingLibrary = await getD1Setting<AssetLibraryItem[]>(
+      env.DB,
+      'asset_library',
+      []
+    );
+    const filteredLibrary = (Array.isArray(existingLibrary) ? existingLibrary : []).filter(
+      (item) => item.filename !== filename
+    );
+    await setD1Setting(env.DB, 'asset_library', filteredLibrary);
+
+    return jsonResponse(request, {
+      ok: true,
+      deletedFilename: filename,
+      forced: force && usageRefs.length > 0,
+    });
   }
 
   if (path === '/api/club/admin/sync-state' && method === 'POST') {

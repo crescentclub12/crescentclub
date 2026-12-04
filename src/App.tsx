@@ -1,4 +1,9 @@
 import React, { Suspense, lazy, useEffect } from 'react';
+import { ThemeStyleBridge } from './components/ThemeStyleBridge.tsx';
+import {
+  normalizeWebsiteEditorConfig,
+  sanitizeSafeUrl,
+} from './config/websiteEditorSchema.ts';
 import { ClubProvider, useClub } from './lib/authContext.tsx';
 import { RouterProvider, useRouter } from './lib/router.tsx';
 import { HomePage } from './pages/HomePage.tsx';
@@ -29,6 +34,23 @@ function RouteLoadingShell() {
   );
 }
 
+function upsertMeta(attr: 'name' | 'property', key: string, content: string) {
+  if (typeof document === 'undefined') return;
+  let el = document.querySelector<HTMLMetaElement>(`meta[${attr}="${key}"]`);
+  if (!content) {
+    if (el) el.removeAttribute('content');
+    return;
+  }
+  if (!el) {
+    el = document.createElement('meta');
+    el.setAttribute(attr, key);
+    document.head.appendChild(el);
+  }
+  if (el.getAttribute('content') !== content) {
+    el.setAttribute('content', content);
+  }
+}
+
 function AppRoutes() {
   const { path } = useRouter();
   const { state } = useClub();
@@ -36,8 +58,16 @@ function AppRoutes() {
   useEffect(() => {
     const brand = state.settings.brandName || 'CRESCENT CLUB®';
     const tagline = state.settings.brandTagline || 'NOT MADE TO BLEND.';
+    const editor = normalizeWebsiteEditorConfig(state.settings.siteEditor);
+    const { branding, seo } = editor;
     const isAdminRoute = path === '/admin' || path === '/admin/login' || path === '/admin/setup';
     const isOwnerRoute = path === '/owner' || path === '/owner/login' || path === '/owner/setup';
+
+    const formatPattern = (pageName: string) =>
+      (branding.storePageTitlePattern || '{brand} | {page}')
+        .replace(/\{brand\}/g, brand)
+        .replace(/\{page\}/g, pageName)
+        .replace(/\{tagline\}/g, tagline);
 
     if (isAdminRoute) {
       document.title =
@@ -46,14 +76,17 @@ function AppRoutes() {
       document.title =
         path === '/owner/login' ? 'CRESCENT OWNER | Sign In' : 'CRESCENT OWNER | Command App';
     } else if (path === '/closed') {
-      document.title = `${brand} | Store Closed`;
+      document.title = formatPattern('Store Closed');
     } else if (path === '/boutique') {
-      document.title = `${brand} | 3D Boutique`;
+      document.title = formatPattern('3D Boutique');
     } else if (path === '/store') {
-      document.title = `${brand} | Streetwear Store`;
+      document.title = branding.storeBrowserTitle?.trim() || formatPattern('Streetwear Store');
     } else {
-      document.title = `${brand} | ${tagline}`;
+      document.title = seo.metaTitle?.trim() || `${brand} | ${tagline}`;
     }
+
+    const customFavicon = sanitizeSafeUrl(branding.faviconUrl);
+    const customApple = sanitizeSafeUrl(branding.appleTouchIconUrl);
 
     const manifestHref = isAdminRoute
       ? '/manifest-admin.json'
@@ -64,17 +97,17 @@ function AppRoutes() {
       ? '/apple-touch-icon-admin.png'
       : isOwnerRoute
       ? '/apple-touch-icon-owner.png'
-      : '/apple-touch-icon.png';
+      : customApple || '/apple-touch-icon.png';
     const faviconHref = isAdminRoute
       ? '/pwa-admin-192x192.png'
       : isOwnerRoute
       ? '/pwa-owner-192x192.png'
-      : '/pwa-192x192.png';
+      : customFavicon || '/pwa-192x192.png';
     const appTitle = isAdminRoute
       ? 'CRESCENT ADMIN'
       : isOwnerRoute
       ? 'CRESCENT OWNER'
-      : 'CRESCENT';
+      : brand.slice(0, 24) || 'CRESCENT';
 
     const manifestEl = document.querySelector<HTMLLinkElement>('link[rel="manifest"]');
     if (manifestEl && manifestEl.getAttribute('href') !== manifestHref) {
@@ -94,7 +127,35 @@ function AppRoutes() {
     if (appleTitleMeta && appleTitleMeta.getAttribute('content') !== appTitle) {
       appleTitleMeta.setAttribute('content', appTitle);
     }
-  }, [path, state.settings.brandName, state.settings.brandTagline]);
+
+    if (!isAdminRoute && !isOwnerRoute) {
+      const desc = (seo.metaDescription || branding.brandDescription || '').trim();
+      const ogTitle = (seo.ogTitle || document.title).trim();
+      const ogDesc = (seo.ogDescription || desc).trim();
+      const ogImage = sanitizeSafeUrl(seo.ogImageUrl || branding.socialShareImageUrl);
+      const canonical = sanitizeSafeUrl(seo.canonicalUrl);
+      const robots = `${seo.robotsIndex ? 'index' : 'noindex'},${seo.robotsFollow ? 'follow' : 'nofollow'}`;
+
+      upsertMeta('name', 'description', desc);
+      upsertMeta('name', 'keywords', seo.keywords?.trim() || '');
+      upsertMeta('name', 'robots', robots);
+      upsertMeta('property', 'og:title', ogTitle);
+      upsertMeta('property', 'og:description', ogDesc);
+      if (ogImage) {
+        upsertMeta('property', 'og:image', ogImage);
+      }
+
+      if (canonical) {
+        let canonicalEl = document.querySelector<HTMLLinkElement>('link[rel="canonical"]');
+        if (!canonicalEl) {
+          canonicalEl = document.createElement('link');
+          canonicalEl.setAttribute('rel', 'canonical');
+          document.head.appendChild(canonicalEl);
+        }
+        canonicalEl.setAttribute('href', canonical);
+      }
+    }
+  }, [path, state.settings.brandName, state.settings.brandTagline, state.settings.siteEditor]);
 
   if (path === '/admin' || path === '/admin/login' || path === '/admin/setup') {
     return (
@@ -116,26 +177,36 @@ function AppRoutes() {
   }
   if (path === '/closed') {
     return (
-      <Suspense fallback={<RouteLoadingShell />}>
-        <ClosedPage />
-      </Suspense>
+      <ThemeStyleBridge settings={state.settings}>
+        <Suspense fallback={<RouteLoadingShell />}>
+          <ClosedPage />
+        </Suspense>
+      </ThemeStyleBridge>
     );
   }
   if (path === '/boutique') {
     return (
-      <Suspense fallback={<RouteLoadingShell />}>
-        <BoutiquePage />
-      </Suspense>
+      <ThemeStyleBridge settings={state.settings}>
+        <Suspense fallback={<RouteLoadingShell />}>
+          <BoutiquePage />
+        </Suspense>
+      </ThemeStyleBridge>
     );
   }
   if (path === '/store') {
     return (
-      <Suspense fallback={<RouteLoadingShell />}>
-        <StorePage />
-      </Suspense>
+      <ThemeStyleBridge settings={state.settings}>
+        <Suspense fallback={<RouteLoadingShell />}>
+          <StorePage />
+        </Suspense>
+      </ThemeStyleBridge>
     );
   }
-  return <HomePage />;
+  return (
+    <ThemeStyleBridge settings={state.settings}>
+      <HomePage />
+    </ThemeStyleBridge>
+  );
 }
 
 export default function App() {

@@ -20,10 +20,12 @@ export function NavLogo3D({ className = '', onReload }: NavLogo3DProps) {
 
   const logoUrl = state.settings.brandLogoUrl || DEFAULT_BRAND_LOGO_URL;
   const show3D = state.settings.show3DHomeLogo !== false;
+  const clickableReload = state.settings.siteEditor?.branding?.navLogoClickableReload !== false;
   const useLightweightFallback = !show3D;
 
   const handleClick = (e: React.MouseEvent) => {
     e.preventDefault();
+    if (!clickableReload) return;
     if (onReload) {
       onReload();
     } else {

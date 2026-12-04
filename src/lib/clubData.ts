@@ -4,6 +4,7 @@ import {
   type DiscountShowcaseItemConfig,
   type FooterRegionOption,
 } from '../config/storefrontConfig.ts';
+import { createDefaultWebsiteEditorConfig } from '../config/websiteEditorSchema.ts';
 import type { ClubProduct, ClubState, SizeOption } from '../types.ts';
 
 export const DEFAULT_BRAND_LOGO_URL =
@@ -287,6 +288,7 @@ export function createDefaultClubState(): ClubState {
       showCountdown: false,
       countdownTargetIso: getDefaultCountdownTargetIso(),
       countdownTimezone: 'Morocco/Casablanca',
+      siteEditor: createDefaultWebsiteEditorConfig(),
     },
     integrations: {
       whatsappNumber: '212600000000',

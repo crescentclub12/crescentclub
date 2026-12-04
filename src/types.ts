@@ -2,6 +2,7 @@ import type {
   DiscountShowcaseConfig,
   FooterFeatureConfig,
 } from './config/storefrontConfig.ts';
+import type { WebsiteEditorConfig } from './config/websiteEditorSchema.ts';
 
 export type SizeOption = 'S' | 'M' | 'L' | 'XL' | 'XXL';
 
@@ -72,6 +73,41 @@ export interface StoreSettings {
   showCountdown: boolean;
   countdownTargetIso: string;
   countdownTimezone: string;
+  siteEditor?: WebsiteEditorConfig;
+}
+
+export interface WebsiteEditorDraft {
+  settings: Partial<StoreSettings>;
+  updatedAt: string;
+  updatedBy: string;
+}
+
+export interface WebsiteEditorVersion {
+  id: string;
+  versionNumber: number;
+  publishedAt: string;
+  publishedBy: string;
+  note: string;
+  summary: string[];
+  snapshot: StoreSettings;
+}
+
+export interface AssetUsageRef {
+  kind: 'product' | 'published_setting' | 'draft_setting';
+  label: string;
+  targetId?: string;
+}
+
+export interface AssetLibraryItem {
+  key: string;
+  filename: string;
+  url: string;
+  size: number;
+  contentType: string;
+  uploadedAt: string;
+  provider: 'r2' | 'local';
+  inUse: boolean;
+  usageRefs: AssetUsageRef[];
 }
 
 export interface IntegrationsConfig {
