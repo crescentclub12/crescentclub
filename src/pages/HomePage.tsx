@@ -195,6 +195,9 @@ export function HomePage() {
                     <img
                       src={heroDesktopOverride}
                       alt={settings.brandName || 'CRESCENT CLUB®'}
+                      loading="eager"
+                      fetchPriority="high"
+                      decoding="async"
                       className="max-h-[210px] w-auto object-contain"
                     />
                   </picture>

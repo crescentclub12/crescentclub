@@ -64,7 +64,13 @@ export function ScheduledPromoBanner({
       {bannerImg && (
         <picture className="pointer-events-none absolute inset-0 opacity-25">
           {bannerMobileImg && <source media="(max-width: 639px)" srcSet={bannerMobileImg} />}
-          <img src={bannerImg} alt="" className="h-full w-full object-cover" />
+          <img
+            src={bannerImg}
+            alt=""
+            loading="lazy"
+            decoding="async"
+            className="h-full w-full object-cover"
+          />
         </picture>
       )}
       <div className="relative z-10 space-y-2">
