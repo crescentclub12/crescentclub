@@ -1463,8 +1463,8 @@ async function startServer() {
 
       if (isPreOrderProduct) {
         const availability = getPreOrderAvailability(
-          { preOrder: normalizedPre, stock: Number(product.stock) || 0 },
-          ownerPreOrderPolicy
+          normalizedPre,
+          ownerPreOrderPolicy.preOrdersEnabledGlobally
         );
         if (!availability.canOrder || quantity > availability.remaining) {
           res.status(400).json({
@@ -1682,7 +1682,7 @@ async function startServer() {
   });
 
   function releaseLocalPreOrderCapacityOnce(
-    state: Record<string, unknown>,
+    state: { products?: Array<Record<string, unknown>> },
     order: Record<string, unknown>
   ): { released: boolean; order: Record<string, unknown> } {
     if (!Boolean(order.isPreOrder) || order.preorderCapacityState !== 'reserved') {
@@ -1692,7 +1692,7 @@ async function startServer() {
       ? (order.items as Array<{ productId?: string; id?: string; quantity?: number; isPreOrder?: boolean }>)
       : [];
     if (Array.isArray(state.products)) {
-      state.products = (state.products as Array<Record<string, unknown>>).map((p) => {
+      state.products = state.products.map((p) => {
         const matched = items.filter(
           (i) => i.isPreOrder !== false && String(i.productId || i.id || '') === String(p.id || '')
         );
@@ -2213,6 +2213,25 @@ async function startServer() {
       actorEmail: staffToken.email,
       details: `Order updated (${prevStatus}/${prevFulfillment} -> ${nextStatus}/${nextFulfillment}).`,
     });
+
+    if (
+      Boolean(orders[idx].isPreOrder) &&
+      prevFulfillment !== 'shipped' &&
+      nextFulfillment === 'shipped'
+    ) {
+      const orderNum = String(orders[idx].orderNumber || orderId);
+      emitOwnerNotification({
+        type: 'preorder_shipped',
+        category: 'orders',
+        title: `Pre-Order Shipped — ${orderNum}`,
+        description: `${String(orders[idx].customerName || 'Customer')} • Marked Shipped by ${staffToken.role}`,
+        orderId: String(orders[idx].id || orderId),
+        orderNumber: orderNum,
+        customerLabel: String(orders[idx].customerName || ''),
+        targetSection: 'preorders',
+        dedupeKey: `preorder-shipped:${orderNum}`,
+      });
+    }
 
     res.json({ ok: true, order: orders[idx] });
   });

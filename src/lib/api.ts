@@ -312,6 +312,9 @@ export interface OwnerSettingsPayload {
   closedMessage?: string;
   ownerEmail?: string;
   supportEmail?: string;
+  ownerSocialLinks?: import('../types.ts').OwnerSocialLinkEntry[];
+  ownerNotificationPrefs?: import('../types.ts').OwnerNotificationPreferences;
+  ownerPreOrderSettings?: import('../types.ts').OwnerPreOrderSettings;
 }
 
 export async function apiFetchOwnerSettings() {

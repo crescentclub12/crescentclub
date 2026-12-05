@@ -5,6 +5,10 @@ import {
   type PaymentMethodIconId,
 } from '../config/storefrontConfig.ts';
 import {
+  normalizeOwnerSocialLinks,
+  sanitizeOwnerSocialUrl,
+} from '../config/ownerControlsSchema.ts';
+import {
   normalizeWebsiteEditorConfig,
   sanitizeSafeUrl,
 } from '../config/websiteEditorSchema.ts';
@@ -53,9 +57,25 @@ export function StoreFooterExtras() {
   const showRegion = footerConfig.showRegionSelector && regions.length > 0;
   const showPayments = footerConfig.showPaymentIcons && activeMethods.length > 0;
 
-  const visibleSocials = (nav.socialLinks || [])
-    .map((item) => ({ ...item, safeUrl: sanitizeSafeUrl(item.url) }))
+  const ownerSocials = normalizeOwnerSocialLinks(state.settings.ownerSocialLinks)
+    .map((item) => ({
+      id: `owner-${item.platform}`,
+      label: item.label,
+      safeUrl: sanitizeOwnerSocialUrl(item.url, item.platform),
+      enabled: item.enabled,
+    }))
+    .filter((item) => item.enabled && item.label.trim() && item.safeUrl);
+
+  const editorSocials = (nav.socialLinks || [])
+    .map((item) => ({
+      id: item.id,
+      label: item.label,
+      safeUrl: sanitizeSafeUrl(item.url),
+      visible: item.visible,
+    }))
     .filter((item) => item.visible && item.label.trim() && item.safeUrl);
+
+  const visibleSocials = ownerSocials.length > 0 ? ownerSocials : editorSocials;
 
   const hasCustomFooterMeta = Boolean(
     nav.footerAboutText.trim() ||
@@ -98,7 +118,7 @@ export function StoreFooterExtras() {
           </div>
 
           {visibleSocials.length > 0 && (
-            <div className="flex flex-wrap items-center justify-center gap-3">
+            <div className="flex flex-wrap items-center justify-center gap-2.5">
               {visibleSocials.map((soc) => (
                 <a
                   key={soc.id}

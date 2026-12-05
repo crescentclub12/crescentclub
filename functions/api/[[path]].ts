@@ -13,6 +13,13 @@ import {
   findAssetUsageRefs,
   isValidAssetFilename,
 } from '../../server/websiteEditorHelpers.ts';
+import {
+  getPreOrderAvailability,
+  normalizeOwnerNotificationPrefs,
+  normalizeOwnerPreOrderSettings,
+  normalizeOwnerSocialLinks,
+  normalizeProductPreOrderConfig,
+} from '../../src/config/ownerControlsSchema.ts';
 import type {
   AssetLibraryItem,
   StoreSettings,
@@ -415,7 +422,15 @@ async function authenticateRole(
   };
 }
 
-const OWNER_SETTING_KEYS = ['storeOpen', 'closedMessage', 'ownerEmail', 'supportEmail'] as const;
+const OWNER_SETTING_KEYS = [
+  'storeOpen',
+  'closedMessage',
+  'ownerEmail',
+  'supportEmail',
+  'ownerSocialLinks',
+  'ownerNotificationPrefs',
+  'ownerPreOrderSettings',
+] as const;
 
 function extractOwnerSettingsSlice(settings: Record<string, unknown> | null | undefined) {
   return {
@@ -423,6 +438,9 @@ function extractOwnerSettingsSlice(settings: Record<string, unknown> | null | un
     closedMessage: typeof settings?.closedMessage === 'string' ? settings.closedMessage : '',
     ownerEmail: typeof settings?.ownerEmail === 'string' ? settings.ownerEmail : '',
     supportEmail: typeof settings?.supportEmail === 'string' ? settings.supportEmail : '',
+    ownerSocialLinks: normalizeOwnerSocialLinks(settings?.ownerSocialLinks),
+    ownerNotificationPrefs: normalizeOwnerNotificationPrefs(settings?.ownerNotificationPrefs),
+    ownerPreOrderSettings: normalizeOwnerPreOrderSettings(settings?.ownerPreOrderSettings),
   };
 }
 
@@ -778,22 +796,23 @@ mystery_config_json TEXT NOT NULL DEFAULT '{}',
     (prodColsRes.results || []).map((c) => c.name)
   );
 
-  if (!prodColNames.has('active')) {
-    await db.prepare(
-      'ALTER TABLE products ADD COLUMN active INTEGER NOT NULL DEFAULT 1'
-    ).run();
-  }
+  const additiveProductCols: Array<{ name: string; sql: string }> = [
+    { name: 'active', sql: 'ALTER TABLE products ADD COLUMN active INTEGER NOT NULL DEFAULT 1' },
+    { name: 'is_mystery', sql: 'ALTER TABLE products ADD COLUMN is_mystery INTEGER NOT NULL DEFAULT 0' },
+    { name: 'mystery_config_json', sql: `ALTER TABLE products ADD COLUMN mystery_config_json TEXT NOT NULL DEFAULT '{}'` },
+    { name: 'pre_order_enabled', sql: 'ALTER TABLE products ADD COLUMN pre_order_enabled INTEGER NOT NULL DEFAULT 0' },
+    { name: 'pre_order_max', sql: 'ALTER TABLE products ADD COLUMN pre_order_max INTEGER NOT NULL DEFAULT 0' },
+    { name: 'pre_order_reserved', sql: 'ALTER TABLE products ADD COLUMN pre_order_reserved INTEGER NOT NULL DEFAULT 0' },
+    { name: 'pre_order_start_at', sql: 'ALTER TABLE products ADD COLUMN pre_order_start_at TEXT' },
+    { name: 'pre_order_end_at', sql: 'ALTER TABLE products ADD COLUMN pre_order_end_at TEXT' },
+    { name: 'pre_order_ship_date', sql: 'ALTER TABLE products ADD COLUMN pre_order_ship_date TEXT' },
+    { name: 'pre_order_owner_locked', sql: 'ALTER TABLE products ADD COLUMN pre_order_owner_locked INTEGER NOT NULL DEFAULT 0' },
+  ];
 
-  if (!prodColNames.has('is_mystery')) {
-    await db.prepare(
-      'ALTER TABLE products ADD COLUMN is_mystery INTEGER NOT NULL DEFAULT 0'
-    ).run();
-  }
-
-  if (!prodColNames.has('mystery_config_json')) {
-    await db.prepare(
-      `ALTER TABLE products ADD COLUMN mystery_config_json TEXT NOT NULL DEFAULT '{}'`
-    ).run();
+  for (const col of additiveProductCols) {
+    if (!prodColNames.has(col.name)) {
+      await db.prepare(col.sql).run();
+    }
   }
 
   // Check existing orders columns before applying upgrades.
@@ -818,6 +837,13 @@ mystery_config_json TEXT NOT NULL DEFAULT '{}',
     { name: 'cancelled_by', sql: 'ALTER TABLE orders ADD COLUMN cancelled_by TEXT' },
     { name: 'cancellation_reason', sql: 'ALTER TABLE orders ADD COLUMN cancellation_reason TEXT' },
     { name: 'inventory_restored', sql: 'ALTER TABLE orders ADD COLUMN inventory_restored INTEGER NOT NULL DEFAULT 0' },
+    { name: 'is_preorder', sql: 'ALTER TABLE orders ADD COLUMN is_preorder INTEGER NOT NULL DEFAULT 0' },
+    { name: 'expected_shipping_date', sql: 'ALTER TABLE orders ADD COLUMN expected_shipping_date TEXT' },
+    { name: 'fulfillment_status', sql: `ALTER TABLE orders ADD COLUMN fulfillment_status TEXT NOT NULL DEFAULT 'pending'` },
+    { name: 'transfer_reference', sql: 'ALTER TABLE orders ADD COLUMN transfer_reference TEXT' },
+    { name: 'payment_rejected_reason', sql: 'ALTER TABLE orders ADD COLUMN payment_rejected_reason TEXT' },
+    { name: 'payment_rejected_at', sql: 'ALTER TABLE orders ADD COLUMN payment_rejected_at TEXT' },
+    { name: 'preorder_capacity_state', sql: `ALTER TABLE orders ADD COLUMN preorder_capacity_state TEXT NOT NULL DEFAULT 'none'` },
   ];
 
   for (const col of additiveOrderCols) {
@@ -908,6 +934,15 @@ function d1RowToProduct(row: Record<string, unknown>) {
     isMystery: Number(row.is_mystery) === 1,
     imageScale: storedScale,
     mysteryConfig: parsedMysteryConfig,
+    preOrder: {
+      enabled: Boolean(row.pre_order_enabled),
+      maxPreOrders: Math.max(0, Number(row.pre_order_max) || 0),
+      reservedCount: Math.max(0, Number(row.pre_order_reserved) || 0),
+      startDate: row.pre_order_start_at ? String(row.pre_order_start_at) : '',
+      endDate: row.pre_order_end_at ? String(row.pre_order_end_at) : '',
+      expectedShippingDate: row.pre_order_ship_date ? String(row.pre_order_ship_date) : '',
+      ownerLocked: Boolean(row.pre_order_owner_locked),
+    },
     active: row.active === undefined || row.active === null ? true : Boolean(row.active),
     createdAt: String(row.created_at || ''),
   };
@@ -937,11 +972,18 @@ function d1RowToOrder(r: Record<string, unknown>) {
     paymentStatus: String(r.payment_status),
     paymentVerifiedAt: r.payment_verified_at ? String(r.payment_verified_at) : undefined,
     paymentReference: r.payment_reference ? String(r.payment_reference) : undefined,
+    transferReference: r.transfer_reference ? String(r.transfer_reference) : undefined,
+    paymentRejectionReason: r.payment_rejected_reason ? String(r.payment_rejected_reason) : undefined,
+    paymentRejectedAt: r.payment_rejected_at ? String(r.payment_rejected_at) : undefined,
     customerReceiptStatus: String(r.customer_receipt_status || 'not_sent'),
     customerReceiptError: r.customer_receipt_error ? String(r.customer_receipt_error) : undefined,
     ownerReceiptStatus: String(r.owner_receipt_status || 'not_sent'),
     ownerReceiptError: r.owner_receipt_error ? String(r.owner_receipt_error) : undefined,
     status: String(r.status || 'pending'),
+    fulfillmentStatus: r.fulfillment_status ? String(r.fulfillment_status) : 'pending',
+    isPreOrder: Boolean(r.is_preorder),
+    expectedShippingDate: r.expected_shipping_date ? String(r.expected_shipping_date) : undefined,
+    preorderCapacityState: r.preorder_capacity_state ? String(r.preorder_capacity_state) : 'none',
     inventoryDeducted: Boolean(r.inventory_deducted),
     inventoryRestored: Boolean(r.inventory_restored),
     cancelledAt: r.cancelled_at ? String(r.cancelled_at) : undefined,
@@ -1577,6 +1619,56 @@ async function appendD1OrderHistory(
     .run();
 }
 
+async function releaseD1PreOrderCapacityOnce(
+  db: D1Database,
+  orderId: string,
+  actor: { role: string; email?: string }
+): Promise<boolean> {
+  const now = new Date().toISOString();
+  const claim = await db
+    .prepare(
+      `UPDATE orders
+       SET preorder_capacity_state = 'released', updated_at = ?
+       WHERE id = ? AND is_preorder = 1 AND preorder_capacity_state = 'reserved'`
+    )
+    .bind(now, orderId)
+    .run();
+  if ((claim.meta?.changes || 0) !== 1) return false;
+
+  const row = await db
+    .prepare('SELECT id, order_number, items_json FROM orders WHERE id = ?')
+    .bind(orderId)
+    .first<{ id: string; order_number: string; items_json: string }>();
+  if (!row) return false;
+
+  const items = safeJsonParse<
+    Array<{ productId?: string; id?: string; quantity?: number; isPreOrder?: boolean }>
+  >(row.items_json, []);
+  for (const item of items) {
+    if (item.isPreOrder === false) continue;
+    const pid = String(item.productId || item.id || '').trim();
+    const qty = Math.max(0, Math.floor(Number(item.quantity) || 0));
+    if (pid && qty > 0) {
+      await db
+        .prepare(
+          'UPDATE products SET pre_order_reserved = MAX(0, pre_order_reserved - ?), updated_at = ? WHERE id = ?'
+        )
+        .bind(qty, now, pid)
+        .run();
+    }
+  }
+
+  await appendD1OrderHistory(db, {
+    orderId: row.id,
+    orderNumber: row.order_number,
+    eventType: 'preorder_capacity_released',
+    actorRole: actor.role,
+    actorEmail: actor.email,
+    details: 'Released reserved pre-order slot(s) back to availability.',
+  });
+  return true;
+}
+
 async function cancelD1OrderAtomically(
   db: D1Database,
   env: Env,
@@ -1612,6 +1704,7 @@ async function cancelD1OrderAtomically(
     .prepare(
       `UPDATE orders
        SET status = 'cancelled',
+           fulfillment_status = 'cancelled',
            cancelled_at = ?,
            cancelled_by = ?,
            cancellation_reason = ?,
@@ -1620,6 +1713,8 @@ async function cancelD1OrderAtomically(
     )
     .bind(now, actor.email || actor.role, cleanReason, now, orderId)
     .run();
+
+  await releaseD1PreOrderCapacityOnce(db, orderId, actor);
 
   // Atomically restore product stock exactly ONCE only if inventory_deducted = 1 AND inventory_restored = 0
   let inventoryRestoredNow = false;
@@ -1634,11 +1729,11 @@ async function cancelD1OrderAtomically(
 
   if ((restoreClaim.meta?.changes || 0) === 1) {
     inventoryRestoredNow = true;
-    const items = safeJsonParse<Array<{ productId?: string; id?: string; quantity?: number }>>(
-      existingRow.items_json,
-      []
-    );
+    const items = safeJsonParse<
+      Array<{ productId?: string; id?: string; quantity?: number; isPreOrder?: boolean }>
+    >(existingRow.items_json, []);
     for (const item of items) {
+      if (item.isPreOrder) continue;
       const pid = String(item.productId || item.id || '').trim();
       const qty = Math.max(0, Math.floor(Number(item.quantity) || 0));
       if (pid && qty > 0) {
@@ -1684,7 +1779,7 @@ async function cancelD1OrderAtomically(
       orderId,
       orderNumber,
       customerLabel: String(existingRow.customer_name || ''),
-      targetSection: 'orders',
+      targetSection: Boolean(existingRow.is_preorder) ? 'preorders' : 'orders',
       dedupeKey: `order_cancelled:${orderNumber}:${now.slice(0, 16)}`,
     },
     waitUntil
@@ -1994,6 +2089,16 @@ export async function onRequest(context: {
       const isGated = storeOpen === false || lockStorefront === true;
       const redactProducts = isGated && !accessAuth;
 
+      const publicSettings = settings
+        ? staffAuth
+          ? settings
+          : (() => {
+              const copy = { ...settings };
+              delete copy.ownerNotificationPrefs;
+              return copy;
+            })()
+        : null;
+
       return jsonResponse(request, {
         ok: true,
         source: 'cloudflare_d1',
@@ -2002,7 +2107,7 @@ export async function onRequest(context: {
         locked: lockStorefront,
         storeOpen,
         productsRedacted: redactProducts,
-        settings,
+        settings: publicSettings,
         integrations,
         products: redactProducts ? [] : visibleProducts,
         accessPasswords,
@@ -2461,6 +2566,16 @@ export async function onRequest(context: {
       await setD1Setting(env.DB, 'integrations', body.integrations);
     }
 
+    const currentSettingsForSync = await getD1Setting<Record<string, unknown> | null>(
+      env.DB,
+      'general',
+      null
+    );
+    const globalPreOrderLockedForSync = Boolean(
+      normalizeOwnerPreOrderSettings(currentSettingsForSync?.ownerPreOrderSettings)
+        .ownerLockProductPreOrderEdits
+    );
+
     let productCount = 0;
     if (Array.isArray(body.products) && body.products.length > 0) {
       const stmts: D1PreparedStatement[] = [];
@@ -2471,23 +2586,31 @@ export async function onRequest(context: {
           : [];
         const imgUrl = String(p.imageUrl || '').trim() || gallery[0] || '';
         const sizes = Array.isArray(p.sizes) ? p.sizes : ['S', 'M', 'L', 'XL'];
+        const incomingPre = normalizeProductPreOrderConfig(p.preOrder);
         stmts.push(
           env.DB.prepare(
             `INSERT INTO products (
-       id, title, category, description, image_url, back_image_url, gallery_json,
-price, on_sale, old_price, sale_price, sizes_json, stock, featured, active,
-is_mystery, mystery_config_json, created_at, updated_at
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-ON CONFLICT(id) DO UPDATE SET
-  title = excluded.title, category = excluded.category, description = excluded.description,
-  image_url = excluded.image_url, back_image_url = excluded.back_image_url, gallery_json = excluded.gallery_json,
-  price = excluded.price, on_sale = excluded.on_sale, old_price = excluded.old_price, sale_price = excluded.sale_price,
-  sizes_json = excluded.sizes_json, stock = excluded.stock, featured = excluded.featured,
-  active = excluded.active,
-  is_mystery = excluded.is_mystery,
-  mystery_config_json = excluded.mystery_config_json,
-  updated_at = excluded.updated_at`
-).bind(
+              id, title, category, description, image_url, back_image_url, gallery_json,
+              price, on_sale, old_price, sale_price, sizes_json, stock, featured, active,
+              is_mystery, mystery_config_json,
+              pre_order_enabled, pre_order_max, pre_order_reserved, pre_order_start_at, pre_order_end_at, pre_order_ship_date, pre_order_owner_locked,
+              created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, 0, ?, ?)
+            ON CONFLICT(id) DO UPDATE SET
+              title = excluded.title, category = excluded.category, description = excluded.description,
+              image_url = excluded.image_url, back_image_url = excluded.back_image_url, gallery_json = excluded.gallery_json,
+              price = excluded.price, on_sale = excluded.on_sale, old_price = excluded.old_price, sale_price = excluded.sale_price,
+              sizes_json = excluded.sizes_json, stock = excluded.stock, featured = excluded.featured,
+              active = excluded.active,
+              is_mystery = excluded.is_mystery,
+              mystery_config_json = excluded.mystery_config_json,
+              pre_order_enabled = CASE WHEN (? = 1 OR products.pre_order_owner_locked = 1) THEN products.pre_order_enabled ELSE excluded.pre_order_enabled END,
+              pre_order_max = CASE WHEN (? = 1 OR products.pre_order_owner_locked = 1) THEN products.pre_order_max ELSE excluded.pre_order_max END,
+              pre_order_start_at = CASE WHEN (? = 1 OR products.pre_order_owner_locked = 1) THEN products.pre_order_start_at ELSE excluded.pre_order_start_at END,
+              pre_order_end_at = CASE WHEN (? = 1 OR products.pre_order_owner_locked = 1) THEN products.pre_order_end_at ELSE excluded.pre_order_end_at END,
+              pre_order_ship_date = CASE WHEN (? = 1 OR products.pre_order_owner_locked = 1) THEN products.pre_order_ship_date ELSE excluded.pre_order_ship_date END,
+              updated_at = excluded.updated_at`
+          ).bind(
             String(p.id),
             String(p.title).trim(),
             String(p.category || 'SHELLS'),
@@ -2504,14 +2627,24 @@ ON CONFLICT(id) DO UPDATE SET
             p.featured ? 1 : 0,
             p.active !== false ? 1 : 0,
             p.isMystery ? 1 : 0,
-JSON.stringify({
-  ...(p.mysteryConfig && typeof p.mysteryConfig === 'object' ? p.mysteryConfig : {}),
-  ...(typeof p.imageScale === 'number' && Number.isFinite(p.imageScale)
-    ? { imageScale: p.imageScale }
-    : {}),
-}),
+            JSON.stringify({
+              ...(p.mysteryConfig && typeof p.mysteryConfig === 'object' ? p.mysteryConfig : {}),
+              ...(typeof p.imageScale === 'number' && Number.isFinite(p.imageScale)
+                ? { imageScale: p.imageScale }
+                : {}),
+            }),
+            incomingPre.enabled ? 1 : 0,
+            incomingPre.maxPreOrders,
+            incomingPre.startDate || null,
+            incomingPre.endDate || null,
+            incomingPre.expectedShippingDate || null,
             String(p.createdAt || now),
-            now
+            now,
+            globalPreOrderLockedForSync ? 1 : 0,
+            globalPreOrderLockedForSync ? 1 : 0,
+            globalPreOrderLockedForSync ? 1 : 0,
+            globalPreOrderLockedForSync ? 1 : 0,
+            globalPreOrderLockedForSync ? 1 : 0
           )
         );
       }
@@ -2581,6 +2714,11 @@ JSON.stringify({
       return jsonResponse(request, { error: 'Products payload is required.' }, 400);
     }
 
+    const currentSettings = await getD1Setting<Record<string, unknown> | null>(env.DB, 'general', null);
+    const globalPreOrderLocked = Boolean(
+      normalizeOwnerPreOrderSettings(currentSettings?.ownerPreOrderSettings)
+        .ownerLockProductPreOrderEdits
+    );
     const now = new Date().toISOString();
     const stmts: D1PreparedStatement[] = [];
     const lowStockList: Array<{ id: string; title: string; stock: number }> = [];
@@ -2596,55 +2734,72 @@ JSON.stringify({
       const sizes = Array.isArray(p.sizes) && p.sizes.length > 0 ? p.sizes : ['S', 'M', 'L', 'XL'];
       const cleanStock = Math.max(0, Math.floor(Number(p.stock) || 0));
       const isActive = p.active !== false ? 1 : 0;
+      const incomingPre = normalizeProductPreOrderConfig(p.preOrder);
 
       if (isActive && cleanStock <= 3) {
         lowStockList.push({ id: pid, title, stock: cleanStock });
       }
 
-    stmts.push(
-  env.DB.prepare(
-    `INSERT INTO products (
-      id, title, category, description, image_url, back_image_url, gallery_json,
-      price, on_sale, old_price, sale_price, sizes_json, stock, featured, active,
-      is_mystery, mystery_config_json, created_at, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    ON CONFLICT(id) DO UPDATE SET
-      title = excluded.title, category = excluded.category, description = excluded.description,
-      image_url = excluded.image_url, back_image_url = excluded.back_image_url, gallery_json = excluded.gallery_json,
-      price = excluded.price, on_sale = excluded.on_sale, old_price = excluded.old_price, sale_price = excluded.sale_price,
-      sizes_json = excluded.sizes_json, stock = excluded.stock, featured = excluded.featured,
-      active = excluded.active,
-      is_mystery = excluded.is_mystery,
-      mystery_config_json = excluded.mystery_config_json,
-      updated_at = excluded.updated_at`
-  ).bind(
-    pid,
-    title,
-    String(p.category || 'SHELLS'),
-    String(p.description || ''),
-    imgUrl,
-    p.backImageUrl ? String(p.backImageUrl) : null,
-    JSON.stringify(gallery.length > 0 ? gallery : imgUrl ? [imgUrl] : []),
-    Math.max(0, Number(p.price) || 0),
-    p.onSale ? 1 : 0,
-    Math.max(0, Number(p.oldPrice) || 0),
-    Math.max(0, Number(p.salePrice) || 0),
-    JSON.stringify(sizes),
-    cleanStock,
-    p.featured ? 1 : 0,
-    isActive,
-    p.isMystery ? 1 : 0,
-    JSON.stringify({
-      ...(p.mysteryConfig && typeof p.mysteryConfig === 'object' ? p.mysteryConfig : {}),
-      ...(typeof p.imageScale === 'number' && Number.isFinite(p.imageScale)
-        ? { imageScale: p.imageScale }
-        : {}),
-    }),
-    String(p.createdAt || now),
-    now
-  )
-);
-
+      stmts.push(
+        env.DB.prepare(
+          `INSERT INTO products (
+            id, title, category, description, image_url, back_image_url, gallery_json,
+            price, on_sale, old_price, sale_price, sizes_json, stock, featured, active,
+            is_mystery, mystery_config_json,
+            pre_order_enabled, pre_order_max, pre_order_reserved, pre_order_start_at, pre_order_end_at, pre_order_ship_date, pre_order_owner_locked,
+            created_at, updated_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, 0, ?, ?)
+          ON CONFLICT(id) DO UPDATE SET
+            title = excluded.title, category = excluded.category, description = excluded.description,
+            image_url = excluded.image_url, back_image_url = excluded.back_image_url, gallery_json = excluded.gallery_json,
+            price = excluded.price, on_sale = excluded.on_sale, old_price = excluded.old_price, sale_price = excluded.sale_price,
+            sizes_json = excluded.sizes_json, stock = excluded.stock, featured = excluded.featured,
+            active = excluded.active,
+            is_mystery = excluded.is_mystery,
+            mystery_config_json = excluded.mystery_config_json,
+            pre_order_enabled = CASE WHEN (? = 1 OR products.pre_order_owner_locked = 1) THEN products.pre_order_enabled ELSE excluded.pre_order_enabled END,
+            pre_order_max = CASE WHEN (? = 1 OR products.pre_order_owner_locked = 1) THEN products.pre_order_max ELSE excluded.pre_order_max END,
+            pre_order_start_at = CASE WHEN (? = 1 OR products.pre_order_owner_locked = 1) THEN products.pre_order_start_at ELSE excluded.pre_order_start_at END,
+            pre_order_end_at = CASE WHEN (? = 1 OR products.pre_order_owner_locked = 1) THEN products.pre_order_end_at ELSE excluded.pre_order_end_at END,
+            pre_order_ship_date = CASE WHEN (? = 1 OR products.pre_order_owner_locked = 1) THEN products.pre_order_ship_date ELSE excluded.pre_order_ship_date END,
+            updated_at = excluded.updated_at`
+        ).bind(
+          pid,
+          title,
+          String(p.category || 'SHELLS'),
+          String(p.description || ''),
+          imgUrl,
+          p.backImageUrl ? String(p.backImageUrl) : null,
+          JSON.stringify(gallery.length > 0 ? gallery : imgUrl ? [imgUrl] : []),
+          Math.max(0, Number(p.price) || 0),
+          p.onSale ? 1 : 0,
+          Math.max(0, Number(p.oldPrice) || 0),
+          Math.max(0, Number(p.salePrice) || 0),
+          JSON.stringify(sizes),
+          cleanStock,
+          p.featured ? 1 : 0,
+          isActive,
+          p.isMystery ? 1 : 0,
+          JSON.stringify({
+            ...(p.mysteryConfig && typeof p.mysteryConfig === 'object' ? p.mysteryConfig : {}),
+            ...(typeof p.imageScale === 'number' && Number.isFinite(p.imageScale)
+              ? { imageScale: p.imageScale }
+              : {}),
+          }),
+          incomingPre.enabled ? 1 : 0,
+          incomingPre.maxPreOrders,
+          incomingPre.startDate || null,
+          incomingPre.endDate || null,
+          incomingPre.expectedShippingDate || null,
+          String(p.createdAt || now),
+          now,
+          globalPreOrderLocked ? 1 : 0,
+          globalPreOrderLocked ? 1 : 0,
+          globalPreOrderLocked ? 1 : 0,
+          globalPreOrderLocked ? 1 : 0,
+          globalPreOrderLocked ? 1 : 0
+        )
+      );
     }
 
     if (stmts.length > 0) {
@@ -2740,14 +2895,35 @@ JSON.stringify({
     }
 
     const settings = await getD1Setting<Record<string, unknown> | null>(env.DB, 'general', null);
+    const rawOwnerPrePolicy = await getD1Setting<Record<string, unknown> | null>(
+      env.DB,
+      'ownerPreOrderSettings',
+      null
+    );
+    const ownerPreOrderPolicy = normalizeOwnerPreOrderSettings(rawOwnerPrePolicy);
     const verifiedItems: Array<Record<string, unknown>> = [];
+    const reservedPreOrderSlots: Array<{ productId: string; quantity: number }> = [];
     let serverSubtotal = 0;
+    let hasPreOrderItem = false;
+    let orderExpectedShipDate = '';
+
+    const rollbackReservedSlots = async () => {
+      const rollbackTime = new Date().toISOString();
+      for (const slot of reservedPreOrderSlots) {
+        await env.DB!.prepare(
+          'UPDATE products SET pre_order_reserved = MAX(0, pre_order_reserved - ?), updated_at = ? WHERE id = ?'
+        )
+          .bind(slot.quantity, rollbackTime, slot.productId)
+          .run();
+      }
+    };
 
     for (const rawItem of rawItems as Array<Record<string, unknown>>) {
       const productId = String(rawItem.productId || rawItem.id || '').trim();
       const quantity = Math.floor(Number(rawItem.quantity) || 0);
       const size = String(rawItem.size || 'M').trim() || 'M';
       if (!productId || quantity < 1) {
+        await rollbackReservedSlots();
         return jsonResponse(request, { error: 'Invalid order item or quantity.' }, 400);
       }
 
@@ -2755,10 +2931,54 @@ JSON.stringify({
         .bind(productId)
         .first<Record<string, unknown>>();
       if (!row) {
+        await rollbackReservedSlots();
         return jsonResponse(request, { error: `Product not found in catalog (${productId}).` }, 400);
       }
       const product = d1RowToProduct(row);
-      if (product.stock < quantity) {
+      const isPreOrderProduct = Boolean(product.preOrder?.enabled);
+
+      if (isPreOrderProduct) {
+        const availability = getPreOrderAvailability(
+          product.preOrder,
+          ownerPreOrderPolicy.preOrdersEnabledGlobally
+        );
+        if (!availability.canOrder || quantity > availability.remaining) {
+          await rollbackReservedSlots();
+          return jsonResponse(
+            request,
+            {
+              error:
+                availability.reason ||
+                `Pre-order limit reached for ${product.title} (${availability.remaining} slot(s) remaining).`,
+            },
+            400
+          );
+        }
+
+        const reserveRes = await env.DB.prepare(
+          `UPDATE products
+           SET pre_order_reserved = pre_order_reserved + ?, updated_at = ?
+           WHERE id = ? AND pre_order_enabled = 1 AND (pre_order_max - pre_order_reserved) >= ?`
+        )
+          .bind(quantity, new Date().toISOString(), product.id, quantity)
+          .run();
+
+        if ((reserveRes.meta?.changes || 0) !== 1) {
+          await rollbackReservedSlots();
+          return jsonResponse(
+            request,
+            { error: `Pre-order capacity changed for ${product.title}. Please refresh and try again.` },
+            409
+          );
+        }
+
+        reservedPreOrderSlots.push({ productId: product.id, quantity });
+        hasPreOrderItem = true;
+        if (!orderExpectedShipDate && product.preOrder.expectedShippingDate) {
+          orderExpectedShipDate = product.preOrder.expectedShippingDate;
+        }
+      } else if (product.stock < quantity) {
+        await rollbackReservedSlots();
         return jsonResponse(
           request,
           { error: `Insufficient stock for ${product.title} (${product.stock} remaining).` },
@@ -2775,6 +2995,8 @@ JSON.stringify({
         quantity,
         unitPrice,
         imageUrl: product.imageUrl,
+        isPreOrder: isPreOrderProduct,
+        expectedShippingDate: isPreOrderProduct ? product.preOrder.expectedShippingDate || undefined : undefined,
       });
     }
 
@@ -2784,7 +3006,16 @@ JSON.stringify({
     const total = serverSubtotal;
     const currency = String(settings?.currency || body.currency || 'MAD');
     const paymentMethod = body.paymentMethod === 'nardo_pay' ? 'nardo_pay' : 'whatsapp';
-    const paymentStatus = paymentMethod === 'nardo_pay' ? 'pending_verification' : 'whatsapp_order';
+    const paymentStatus =
+      paymentMethod === 'nardo_pay'
+        ? 'pending_verification'
+        : hasPreOrderItem
+        ? 'awaiting_bank_transfer'
+        : 'whatsapp_order';
+    const transferReference =
+      typeof body.transferReference === 'string' && body.transferReference.trim()
+        ? body.transferReference.trim().slice(0, 120)
+        : null;
 
     const id = String(body.id || `ord-${Date.now()}-${Math.floor(100 + Math.random() * 900)}`);
     const orderNumber = String(body.orderNumber || `CC-${Math.floor(100000 + Math.random() * 900000)}`);
@@ -2794,8 +3025,10 @@ JSON.stringify({
       `INSERT INTO orders (
         id, order_number, customer_name, customer_email, phone, country, country_code, dial_code,
         city, state_region, postal_code, address, items_json, subtotal, shipping_fee, discount_amount,
-        total, currency, payment_method, payment_status, status, inventory_deducted, updated_at, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)`
+        total, currency, payment_method, payment_status, status, inventory_deducted,
+        is_preorder, expected_shipping_date, fulfillment_status, transfer_reference, preorder_capacity_state,
+        updated_at, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?)`
     )
       .bind(
         id,
@@ -2819,6 +3052,11 @@ JSON.stringify({
         paymentMethod,
         paymentStatus,
         'pending',
+        hasPreOrderItem ? 1 : 0,
+        orderExpectedShipDate || null,
+        'pending',
+        transferReference,
+        hasPreOrderItem ? 'reserved' : 'none',
         now,
         now
       )
@@ -2834,24 +3072,34 @@ JSON.stringify({
       eventType: 'order_created',
       actorRole: 'customer',
       actorEmail: body.customerEmail ? String(body.customerEmail).trim() : undefined,
-      details: `${customerName} placed ${paymentMethod === 'nardo_pay' ? 'NardoPay' : 'WhatsApp'} order for ${total} ${currency} (${verifiedItems.length} item(s)).`,
+      details: `${customerName} placed ${hasPreOrderItem ? 'pre-order ' : ''}${
+        paymentMethod === 'nardo_pay'
+          ? 'NardoPay'
+          : hasPreOrderItem
+          ? 'WhatsApp Bank Transfer'
+          : 'WhatsApp'
+      } order for ${total} ${currency} (${verifiedItems.length} item(s)).`,
     });
 
     await createD1Notification(
       env.DB,
       env,
       {
-        type: 'order_new',
+        type: hasPreOrderItem ? 'preorder_new' : 'order_new',
         category: 'orders',
-        title: `New Order — ${orderNumber}`,
+        title: hasPreOrderItem ? `New Pre-Order — ${orderNumber}` : `New Order — ${orderNumber}`,
         description: `${customerName} • ${total} ${currency} • ${
-          paymentMethod === 'nardo_pay' ? 'NardoPay Pending' : 'WhatsApp Order'
+          paymentMethod === 'nardo_pay'
+            ? 'NardoPay Pending'
+            : hasPreOrderItem
+            ? 'Awaiting Bank Transfer'
+            : 'WhatsApp Order'
         }`,
         orderId: id,
         orderNumber,
         customerLabel: customerName,
-        targetSection: 'orders',
-        dedupeKey: `order_new:${orderNumber}`,
+        targetSection: hasPreOrderItem ? 'preorders' : 'orders',
+        dedupeKey: `${hasPreOrderItem ? 'preorder_new' : 'order_new'}:${orderNumber}`,
       },
       waitUntil
     );
@@ -2861,6 +3109,116 @@ JSON.stringify({
       id,
       orderNumber,
       order: savedRow ? d1RowToOrder(savedRow) : null,
+    });
+  }
+
+  if (
+    path.startsWith('/api/club/orders/') &&
+    path.endsWith('/transfer-reference') &&
+    method === 'POST'
+  ) {
+    if (!env.DB) {
+      return jsonResponse(request, { error: 'Cloudflare D1 binding DB is not bound.' }, 503);
+    }
+    const orderNumberParam = decodeURIComponent(
+      path.replace('/api/club/orders/', '').replace('/transfer-reference', '').trim()
+    );
+    const body = (await request.json().catch(() => ({}))) as {
+      transferReference?: string;
+      phone?: string;
+      customerEmail?: string;
+    };
+    const transferReference = String(body.transferReference || '').trim().slice(0, 120);
+    if (!orderNumberParam || !transferReference) {
+      return jsonResponse(request, { error: 'Order number and transfer reference are required.' }, 400);
+    }
+
+    const existingRow = await env.DB.prepare(
+      'SELECT * FROM orders WHERE order_number = ? OR id = ?'
+    )
+      .bind(orderNumberParam, orderNumberParam)
+      .first<Record<string, unknown>>();
+    if (!existingRow) {
+      return jsonResponse(request, { error: 'Order not found.' }, 404);
+    }
+
+    const phoneMatch =
+      typeof body.phone === 'string' &&
+      body.phone.trim().length > 0 &&
+      body.phone.trim() === String(existingRow.phone || '').trim();
+    const emailMatch =
+      typeof body.customerEmail === 'string' &&
+      body.customerEmail.trim().length > 0 &&
+      body.customerEmail.trim().toLowerCase() ===
+        String(existingRow.customer_email || '').trim().toLowerCase();
+    if (!phoneMatch && !emailMatch) {
+      return jsonResponse(
+        request,
+        { error: 'Verification failed: phone or email does not match order.' },
+        403
+      );
+    }
+    if (String(existingRow.payment_method || '') === 'nardo_pay') {
+      return jsonResponse(
+        request,
+        { error: 'Transfer references apply to manual bank transfer orders only.' },
+        400
+      );
+    }
+    if (
+      String(existingRow.status || '') === 'cancelled' ||
+      String(existingRow.payment_status || '') === 'verified_paid'
+    ) {
+      return jsonResponse(
+        request,
+        { error: 'Transfer reference can no longer be updated on this order.' },
+        400
+      );
+    }
+
+    const now = new Date().toISOString();
+    const resolvedId = String(existingRow.id);
+    const resolvedOrderNum = String(existingRow.order_number || orderNumberParam);
+    await env.DB.prepare(
+      `UPDATE orders
+       SET transfer_reference = ?, payment_status = 'payment_submitted', updated_at = ?
+       WHERE id = ?`
+    )
+      .bind(transferReference, now, resolvedId)
+      .run();
+
+    await appendD1OrderHistory(env.DB, {
+      orderId: resolvedId,
+      orderNumber: resolvedOrderNum,
+      eventType: 'transfer_reference_submitted',
+      actorRole: 'customer',
+      actorEmail: existingRow.customer_email ? String(existingRow.customer_email) : undefined,
+      details: `Customer submitted transfer reference "${transferReference}" for manual verification.`,
+    });
+
+    await createD1Notification(
+      env.DB,
+      env,
+      {
+        type: 'payment_submitted',
+        category: 'payments',
+        title: `Transfer Reference Submitted — ${resolvedOrderNum}`,
+        description: `${String(existingRow.customer_name || 'Customer')} • Ref: ${transferReference} • Verify bank account manually`,
+        orderId: resolvedId,
+        orderNumber: resolvedOrderNum,
+        customerLabel: String(existingRow.customer_name || ''),
+        targetSection: Boolean(existingRow.is_preorder) ? 'preorders' : 'orders',
+        dedupeKey: `payment_submitted:${resolvedOrderNum}:${now.slice(0, 16)}`,
+      },
+      waitUntil
+    );
+
+    const updatedRow = await env.DB.prepare('SELECT * FROM orders WHERE id = ?')
+      .bind(resolvedId)
+      .first<Record<string, unknown>>();
+    return jsonResponse(request, {
+      ok: true,
+      order: updatedRow ? d1RowToOrder(updatedRow) : null,
     });
   }
 
@@ -2928,8 +3286,10 @@ JSON.stringify({
     }
 
     const now = new Date().toISOString();
-    await env.DB.prepare('UPDATE orders SET status = ?, updated_at = ? WHERE id = ?')
-      .bind('confirmed', now, String(existingRow.id))
+    const isPreOrder = Boolean(existingRow.is_preorder);
+    const nextFulfillment = isPreOrder ? 'preorder_confirmed' : 'confirmed';
+    await env.DB.prepare('UPDATE orders SET status = ?, fulfillment_status = ?, updated_at = ? WHERE id = ?')
+      .bind('confirmed', nextFulfillment, now, String(existingRow.id))
       .run();
 
     await appendD1OrderHistory(env.DB, {
@@ -2952,7 +3312,7 @@ JSON.stringify({
         orderId: String(existingRow.id),
         orderNumber: String(existingRow.order_number),
         customerLabel: String(existingRow.customer_name || ''),
-        targetSection: 'orders',
+        targetSection: isPreOrder ? 'preorders' : 'orders',
         dedupeKey: `order_confirmed:${String(existingRow.order_number)}:${now.slice(0, 16)}`,
       },
       waitUntil
@@ -2995,6 +3355,236 @@ JSON.stringify({
     });
   }
 
+  if (
+    path.startsWith('/api/club/admin/orders/') &&
+    path.endsWith('/verify-manual-payment') &&
+    method === 'POST'
+  ) {
+    const staffAuth = await extractAuth(request, ['admin', 'owner'], secret);
+    if (!staffAuth) return jsonResponse(request, { error: 'Authentication required.' }, 401);
+    if (!env.DB) return jsonResponse(request, { error: 'Cloudflare D1 binding DB is not bound.' }, 503);
+
+    const orderId = decodeURIComponent(
+      path.replace('/api/club/admin/orders/', '').replace('/verify-manual-payment', '').trim()
+    );
+    const body = (await request.json().catch(() => ({}))) as {
+      transferReference?: string;
+      note?: string;
+    };
+
+    const existingRow = await env.DB.prepare('SELECT * FROM orders WHERE id = ? OR order_number = ?')
+      .bind(orderId, orderId)
+      .first<Record<string, unknown>>();
+    if (!existingRow) {
+      return jsonResponse(request, { error: 'Order not found.' }, 404);
+    }
+    if (String(existingRow.payment_method || '') === 'nardo_pay') {
+      return jsonResponse(
+        request,
+        { error: 'NardoPay payments cannot be manually bypassed; verify through NardoPay.' },
+        400
+      );
+    }
+    if (String(existingRow.status || '') === 'cancelled') {
+      return jsonResponse(request, { error: 'Cancelled orders cannot be marked paid.' }, 400);
+    }
+    if (String(existingRow.payment_status || '') === 'payment_rejected') {
+      return jsonResponse(request, { error: 'Rejected payments cannot be marked paid.' }, 400);
+    }
+    if (String(existingRow.payment_status || '') === 'verified_paid') {
+      return jsonResponse(request, {
+        ok: true,
+        alreadyVerified: true,
+        order: d1RowToOrder(existingRow),
+      });
+    }
+
+    const now = new Date().toISOString();
+    const resolvedId = String(existingRow.id);
+    const resolvedOrderNum = String(existingRow.order_number || orderId);
+    const ref =
+      (typeof body.transferReference === 'string' && body.transferReference.trim()) ||
+      (existingRow.transfer_reference ? String(existingRow.transfer_reference) : '') ||
+      `BANK-${resolvedOrderNum}`;
+    const isPreOrder = Boolean(existingRow.is_preorder);
+
+    const stockClaim = await env.DB.prepare(
+      'UPDATE orders SET inventory_deducted = 1, updated_at = ? WHERE id = ? AND inventory_deducted = 0'
+    )
+      .bind(now, resolvedId)
+      .run();
+    if ((stockClaim.meta?.changes || 0) === 1) {
+      const items = safeJsonParse<
+        Array<{ productId?: string; id?: string; quantity?: number; isPreOrder?: boolean }>
+      >(existingRow.items_json, []);
+      for (const item of items) {
+        if (item.isPreOrder) continue;
+        const pid = String(item.productId || item.id || '').trim();
+        const qty = Math.max(0, Math.floor(Number(item.quantity) || 0));
+        if (pid && qty > 0) {
+          await env.DB.prepare(
+            'UPDATE products SET stock = MAX(0, stock - ?), updated_at = ? WHERE id = ?'
+          )
+            .bind(qty, now, pid)
+            .run();
+        }
+      }
+    }
+
+    const currentFulfillment = String(existingRow.fulfillment_status || 'pending');
+    const nextFulfillment =
+      !currentFulfillment || currentFulfillment === 'pending'
+        ? isPreOrder
+          ? 'preorder_confirmed'
+          : 'confirmed'
+        : currentFulfillment;
+    const nextStatus =
+      String(existingRow.status || 'pending') === 'pending' ? 'paid' : String(existingRow.status);
+
+    await env.DB.prepare(
+      `UPDATE orders
+       SET payment_status = 'verified_paid',
+           payment_verified_at = ?,
+           payment_reference = ?,
+           transfer_reference = ?,
+           status = ?,
+           fulfillment_status = ?,
+           updated_at = ?
+       WHERE id = ?`
+    )
+      .bind(now, ref, ref, nextStatus, nextFulfillment, now, resolvedId)
+      .run();
+
+    await appendD1OrderHistory(env.DB, {
+      orderId: resolvedId,
+      orderNumber: resolvedOrderNum,
+      eventType: 'manual_payment_verified',
+      actorRole: staffAuth.role,
+      actorEmail: staffAuth.email,
+      details: `Bank transfer payment manually verified by ${staffAuth.email || staffAuth.role} (Ref: ${ref}).${
+        typeof body.note === 'string' && body.note.trim() ? ` Note: ${body.note.trim()}` : ''
+      }`,
+    });
+
+    await createD1Notification(
+      env.DB,
+      env,
+      {
+        type: 'payment_verified',
+        category: 'payments',
+        title: `Manual Payment Verified — ${resolvedOrderNum}`,
+        description: `${String(existingRow.customer_name || 'Customer')} • Ref ${ref} • Verified by ${staffAuth.role}`,
+        orderId: resolvedId,
+        orderNumber: resolvedOrderNum,
+        customerLabel: String(existingRow.customer_name || ''),
+        targetSection: isPreOrder ? 'preorders' : 'orders',
+        dedupeKey: `manual_payment_verified:${resolvedOrderNum}`,
+      },
+      waitUntil
+    );
+
+    const updatedRow = await env.DB.prepare('SELECT * FROM orders WHERE id = ?')
+      .bind(resolvedId)
+      .first<Record<string, unknown>>();
+    return jsonResponse(request, {
+      ok: true,
+      order: updatedRow ? d1RowToOrder(updatedRow) : null,
+    });
+  }
+
+  if (
+    path.startsWith('/api/club/admin/orders/') &&
+    path.endsWith('/reject-payment') &&
+    method === 'POST'
+  ) {
+    const staffAuth = await extractAuth(request, ['admin', 'owner'], secret);
+    if (!staffAuth) return jsonResponse(request, { error: 'Authentication required.' }, 401);
+    if (!env.DB) return jsonResponse(request, { error: 'Cloudflare D1 binding DB is not bound.' }, 503);
+
+    const orderId = decodeURIComponent(
+      path.replace('/api/club/admin/orders/', '').replace('/reject-payment', '').trim()
+    );
+    const body = (await request.json().catch(() => ({}))) as { reason?: string };
+    const cleanReason =
+      typeof body.reason === 'string' && body.reason.trim()
+        ? body.reason.trim().slice(0, 280)
+        : 'Bank transfer could not be verified.';
+
+    const existingRow = await env.DB.prepare('SELECT * FROM orders WHERE id = ? OR order_number = ?')
+      .bind(orderId, orderId)
+      .first<Record<string, unknown>>();
+    if (!existingRow) {
+      return jsonResponse(request, { error: 'Order not found.' }, 404);
+    }
+    if (String(existingRow.payment_status || '') === 'verified_paid') {
+      return jsonResponse(
+        request,
+        { error: 'Verified paid orders cannot have payment rejected.' },
+        400
+      );
+    }
+    if (String(existingRow.status || '') === 'cancelled') {
+      return jsonResponse(request, { error: 'Cancelled orders cannot be modified.' }, 400);
+    }
+
+    const now = new Date().toISOString();
+    const resolvedId = String(existingRow.id);
+    const resolvedOrderNum = String(existingRow.order_number || orderId);
+    const capacityReleased = await releaseD1PreOrderCapacityOnce(env.DB, resolvedId, {
+      role: staffAuth.role,
+      email: staffAuth.email,
+    });
+
+    await env.DB.prepare(
+      `UPDATE orders
+       SET payment_status = 'payment_rejected',
+           payment_rejected_reason = ?,
+           payment_rejected_at = ?,
+           fulfillment_status = 'pending',
+           updated_at = ?
+       WHERE id = ?`
+    )
+      .bind(cleanReason, now, now, resolvedId)
+      .run();
+
+    await appendD1OrderHistory(env.DB, {
+      orderId: resolvedId,
+      orderNumber: resolvedOrderNum,
+      eventType: 'payment_rejected',
+      actorRole: staffAuth.role,
+      actorEmail: staffAuth.email,
+      details: `Payment rejected by ${staffAuth.email || staffAuth.role}: ${cleanReason}${
+        capacityReleased ? ' • Pre-order slot released.' : ''
+      }`,
+    });
+
+    await createD1Notification(
+      env.DB,
+      env,
+      {
+        type: 'payment_rejected',
+        category: 'payments',
+        title: `Payment Rejected — ${resolvedOrderNum}`,
+        description: `${String(existingRow.customer_name || 'Customer')} • ${cleanReason}`,
+        orderId: resolvedId,
+        orderNumber: resolvedOrderNum,
+        customerLabel: String(existingRow.customer_name || ''),
+        targetSection: Boolean(existingRow.is_preorder) ? 'preorders' : 'orders',
+        dedupeKey: `payment_rejected:${resolvedOrderNum}:${now.slice(0, 16)}`,
+      },
+      waitUntil
+    );
+
+    const updatedRow = await env.DB.prepare('SELECT * FROM orders WHERE id = ?')
+      .bind(resolvedId)
+      .first<Record<string, unknown>>();
+    return jsonResponse(request, {
+      ok: true,
+      capacityReleased,
+      order: updatedRow ? d1RowToOrder(updatedRow) : null,
+    });
+  }
+
   if (path.startsWith('/api/club/admin/orders/') && method === 'PATCH') {
     const staffAuth = await extractAuth(request, ['admin', 'owner'], secret);
     if (!staffAuth) {
@@ -3004,8 +3594,17 @@ JSON.stringify({
       return jsonResponse(request, { error: 'Cloudflare D1 binding DB is not bound.' }, 503);
     }
     const orderId = decodeURIComponent(path.replace('/api/club/admin/orders/', '').trim());
-    const body = (await request.json().catch(() => ({}))) as { status?: string; reason?: string };
-    const allowed = new Set([
+    const body = (await request.json().catch(() => ({}))) as {
+      status?: string;
+      fulfillmentStatus?: string;
+      paymentStatus?: string;
+      transferReference?: string;
+      reason?: string;
+    };
+    const status = body.status ? String(body.status).trim() : '';
+    const fulfillmentStatus = body.fulfillmentStatus ? String(body.fulfillmentStatus).trim() : '';
+    const paymentStatus = body.paymentStatus ? String(body.paymentStatus).trim() : '';
+    const allowedStatus = new Set([
       'pending',
       'paid',
       'confirmed',
@@ -3014,11 +3613,57 @@ JSON.stringify({
       'completed',
       'cancelled',
     ]);
-    if (!body.status || !allowed.has(body.status)) {
+    const allowedFulfillment = new Set([
+      'pending',
+      'preorder_confirmed',
+      'preparing',
+      'ready_to_ship',
+      'confirmed',
+      'shipped',
+      'delivered',
+      'completed',
+      'cancelled',
+    ]);
+    const allowedPaymentPatch = new Set([
+      'awaiting_bank_transfer',
+      'payment_submitted',
+      'expired',
+      'refunded',
+      'payment_rejected',
+    ]);
+
+    if (
+      !status &&
+      !fulfillmentStatus &&
+      !paymentStatus &&
+      typeof body.transferReference !== 'string'
+    ) {
+      return jsonResponse(
+        request,
+        { error: 'Valid order status or fulfillmentStatus is required.' },
+        400
+      );
+    }
+    if (status && !allowedStatus.has(status)) {
       return jsonResponse(request, { error: 'Valid order status is required.' }, 400);
     }
+    if (fulfillmentStatus && !allowedFulfillment.has(fulfillmentStatus)) {
+      return jsonResponse(request, { error: 'Valid fulfillmentStatus is required.' }, 400);
+    }
+    if (paymentStatus) {
+      if (paymentStatus === 'verified_paid') {
+        return jsonResponse(
+          request,
+          { error: 'Use manual payment verification or NardoPay webhook to mark an order verified_paid.' },
+          400
+        );
+      }
+      if (!allowedPaymentPatch.has(paymentStatus)) {
+        return jsonResponse(request, { error: 'Invalid paymentStatus.' }, 400);
+      }
+    }
 
-    if (body.status === 'cancelled') {
+    if (status === 'cancelled' || fulfillmentStatus === 'cancelled') {
       const cancelRes = await cancelD1OrderAtomically(
         env.DB,
         env,
@@ -3037,15 +3682,13 @@ JSON.stringify({
       });
     }
 
-    const existing = await env.DB.prepare(
-      'SELECT id, order_number, status FROM orders WHERE id = ? OR order_number = ?'
-    )
+    const existing = await env.DB.prepare('SELECT * FROM orders WHERE id = ? OR order_number = ?')
       .bind(orderId, orderId)
-      .first<{ id: string; order_number: string; status: string }>();
+      .first<Record<string, unknown>>();
     if (!existing) {
       return jsonResponse(request, { error: 'Order not found.' }, 404);
     }
-    if (existing.status === 'cancelled') {
+    if (String(existing.status) === 'cancelled') {
       return jsonResponse(
         request,
         { error: 'Cancelled orders cannot be transitioned back to active fulfillment.' },
@@ -3053,21 +3696,71 @@ JSON.stringify({
       );
     }
 
-    await env.DB.prepare('UPDATE orders SET status = ?, updated_at = ? WHERE id = ?')
-      .bind(body.status, new Date().toISOString(), existing.id)
+    const now = new Date().toISOString();
+    const resolvedId = String(existing.id);
+    const resolvedOrderNum = String(existing.order_number || orderId);
+    const prevStatus = String(existing.status || 'pending');
+    const prevFulfillment = String(existing.fulfillment_status || 'pending');
+    const nextStatus = status || prevStatus;
+    const nextFulfillment =
+      fulfillmentStatus || (status && allowedFulfillment.has(status) ? status : prevFulfillment);
+    const nextPaymentStatus = paymentStatus || String(existing.payment_status || 'pending_verification');
+    const nextTransferRef =
+      typeof body.transferReference === 'string'
+        ? body.transferReference.trim().slice(0, 120) || null
+        : existing.transfer_reference
+        ? String(existing.transfer_reference)
+        : null;
+
+    if (nextPaymentStatus === 'expired' || nextPaymentStatus === 'payment_rejected') {
+      await releaseD1PreOrderCapacityOnce(env.DB, resolvedId, {
+        role: staffAuth.role,
+        email: staffAuth.email,
+      });
+    }
+
+    await env.DB.prepare(
+      `UPDATE orders
+       SET status = ?, fulfillment_status = ?, payment_status = ?, transfer_reference = ?, updated_at = ?
+       WHERE id = ?`
+    )
+      .bind(nextStatus, nextFulfillment, nextPaymentStatus, nextTransferRef, now, resolvedId)
       .run();
 
     await appendD1OrderHistory(env.DB, {
-      orderId: existing.id,
-      orderNumber: existing.order_number,
+      orderId: resolvedId,
+      orderNumber: resolvedOrderNum,
       eventType: 'status_updated',
       actorRole: staffAuth.role,
       actorEmail: staffAuth.email,
-      details: `Order status changed from ${existing.status} to ${body.status}.`,
+      details: `Order updated (${prevStatus}/${prevFulfillment} -> ${nextStatus}/${nextFulfillment}).`,
     });
 
+    if (
+      Boolean(existing.is_preorder) &&
+      prevFulfillment !== 'shipped' &&
+      nextFulfillment === 'shipped'
+    ) {
+      await createD1Notification(
+        env.DB,
+        env,
+        {
+          type: 'preorder_shipped',
+          category: 'orders',
+          title: `Pre-Order Shipped — ${resolvedOrderNum}`,
+          description: `${String(existing.customer_name || 'Customer')} • Marked Shipped by ${staffAuth.role}`,
+          orderId: resolvedId,
+          orderNumber: resolvedOrderNum,
+          customerLabel: String(existing.customer_name || ''),
+          targetSection: 'preorders',
+          dedupeKey: `preorder_shipped:${resolvedOrderNum}`,
+        },
+        waitUntil
+      );
+    }
+
     const updatedRow = await env.DB.prepare('SELECT * FROM orders WHERE id = ?')
-      .bind(existing.id)
+      .bind(resolvedId)
       .first<Record<string, unknown>>();
     return jsonResponse(request, {
       ok: true,
@@ -4079,6 +4772,15 @@ JSON.stringify({
     if (typeof payload.supportEmail === 'string') {
       prevSettings.supportEmail = payload.supportEmail.trim();
     }
+    if (payload.ownerSocialLinks !== undefined) {
+      prevSettings.ownerSocialLinks = normalizeOwnerSocialLinks(payload.ownerSocialLinks);
+    }
+    if (payload.ownerNotificationPrefs !== undefined) {
+      prevSettings.ownerNotificationPrefs = normalizeOwnerNotificationPrefs(payload.ownerNotificationPrefs);
+    }
+    if (payload.ownerPreOrderSettings !== undefined) {
+      prevSettings.ownerPreOrderSettings = normalizeOwnerPreOrderSettings(payload.ownerPreOrderSettings);
+    }
 
     await setD1Setting(env.DB, 'general', prevSettings);
     await markD1CatalogInitialized(env.DB);
@@ -4086,6 +4788,65 @@ JSON.stringify({
       ok: true,
       ownerSettings: extractOwnerSettingsSlice(prevSettings),
       settings: prevSettings,
+    });
+  }
+
+  if (
+    path.startsWith('/api/club/owner/products/') &&
+    path.endsWith('/preorder') &&
+    method === 'PUT'
+  ) {
+    const ownerCheck = await authenticateRole(request, ['owner'], secret);
+    if ('error' in ownerCheck) return ownerCheck.error;
+    if (!env.DB) {
+      return jsonResponse(request, { error: 'Cloudflare D1 binding DB is not bound.' }, 503);
+    }
+    const productId = decodeURIComponent(
+      path.replace('/api/club/owner/products/', '').replace('/preorder', '').trim()
+    );
+    if (!productId) {
+      return jsonResponse(request, { error: 'Product ID is required.' }, 400);
+    }
+    const existing = await env.DB.prepare('SELECT * FROM products WHERE id = ?')
+      .bind(productId)
+      .first<Record<string, unknown>>();
+    if (!existing) {
+      return jsonResponse(request, { error: 'Product not found.' }, 404);
+    }
+    const body = (await request.json().catch(() => ({}))) as { preOrder?: unknown };
+    const incoming = normalizeProductPreOrderConfig(
+      body.preOrder && typeof body.preOrder === 'object' ? body.preOrder : body
+    );
+    const now = new Date().toISOString();
+    await env.DB.prepare(
+      `UPDATE products
+       SET pre_order_enabled = ?,
+           pre_order_max = ?,
+           pre_order_start_at = ?,
+           pre_order_end_at = ?,
+           pre_order_ship_date = ?,
+           pre_order_owner_locked = ?,
+           updated_at = ?
+       WHERE id = ?`
+    )
+      .bind(
+        incoming.enabled ? 1 : 0,
+        incoming.maxPreOrders,
+        incoming.startDate || null,
+        incoming.endDate || null,
+        incoming.expectedShippingDate || null,
+        incoming.ownerLocked ? 1 : 0,
+        now,
+        productId
+      )
+      .run();
+
+    const updated = await env.DB.prepare('SELECT * FROM products WHERE id = ?')
+      .bind(productId)
+      .first<Record<string, unknown>>();
+    return jsonResponse(request, {
+      ok: true,
+      product: updated ? d1RowToProduct(updated) : null,
     });
   }
 
@@ -4598,6 +5359,7 @@ JSON.stringify({
 
       const webhookStatus = String(body.status || '').toLowerCase();
       if (webhookVerified && (webhookStatus === 'failed' || webhookStatus === 'cancelled')) {
+        await releaseD1PreOrderCapacityOnce(env.DB, String(orderRow.id), { role: 'nardopay_webhook' });
         await env.DB.prepare('UPDATE orders SET payment_status = ?, updated_at = ? WHERE id = ?')
           .bind('failed', verifiedAt, String(orderRow.id))
           .run();
@@ -4618,7 +5380,7 @@ JSON.stringify({
             description: `${String(orderRow.customer_name || 'Customer')} • NardoPay status: ${webhookStatus}.`,
             orderId: String(orderRow.id),
             orderNumber,
-            targetSection: 'orders',
+            targetSection: Boolean(orderRow.is_preorder) ? 'preorders' : 'orders',
           },
           waitUntil
         );
@@ -4715,6 +5477,14 @@ JSON.stringify({
         }
       }
 
+      const isPreOrder = Boolean(orderRow.is_preorder);
+      const nextFulfillment =
+        !orderRow.fulfillment_status || orderRow.fulfillment_status === 'pending'
+          ? isPreOrder
+            ? 'preorder_confirmed'
+            : 'confirmed'
+          : String(orderRow.fulfillment_status);
+
       // Atomically mark inventory_deducted = 1 only once
       const updateRes = await env.DB.prepare(
         `UPDATE orders
@@ -4722,20 +5492,22 @@ JSON.stringify({
              payment_verified_at = ?,
              payment_reference = ?,
              status = CASE WHEN status = 'pending' THEN 'paid' ELSE status END,
+             fulfillment_status = ?,
              inventory_deducted = 1,
              updated_at = ?
          WHERE order_number = ? AND inventory_deducted = 0`
       )
-        .bind(verifiedAt, ref, verifiedAt, orderNumber)
+        .bind(verifiedAt, ref, nextFulfillment, verifiedAt, orderNumber)
         .run();
 
       if ((updateRes.meta?.changes || 0) === 1) {
         inventoryDeductedNow = true;
-        const items = safeJsonParse<Array<{ productId?: string; id?: string; quantity?: number }>>(
+        const items = safeJsonParse<Array<{ productId?: string; id?: string; quantity?: number; isPreOrder?: boolean }>>(
           orderRow.items_json,
           []
         );
         for (const item of items) {
+          if (item.isPreOrder) continue;
           const pid = String(item.productId || item.id || '').trim();
           const qty = Math.max(0, Math.floor(Number(item.quantity) || 0));
           if (pid && qty > 0) {
@@ -4772,7 +5544,9 @@ JSON.stringify({
           eventType: 'payment_verified',
           actorRole: webhookVerified ? 'nardopay_webhook' : staffAuth?.role || 'system',
           actorEmail: staffAuth?.email,
-          details: `Payment verified (${verificationMode}, ref ${ref}) and inventory deducted once.`,
+          details: `Payment verified (${verificationMode}, ref ${ref}) and ${
+            isPreOrder ? 'pre-order confirmed' : 'inventory deducted once'
+          }.`,
         });
 
         await createD1Notification(
@@ -4788,7 +5562,7 @@ JSON.stringify({
             orderId: String(orderRow.id),
             orderNumber,
             customerLabel: String(orderRow.customer_name || ''),
-            targetSection: 'orders',
+            targetSection: isPreOrder ? 'preorders' : 'orders',
             dedupeKey: `payment_verified:${orderNumber}`,
           },
           waitUntil

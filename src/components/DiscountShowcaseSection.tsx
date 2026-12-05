@@ -3,6 +3,7 @@ import { STOREFRONT_CONFIG } from '../config/storefrontConfig.ts';
 import { useClub } from '../lib/authContext.tsx';
 import {
   formatMoneyInRegion,
+  getProductPurchaseInfo,
   resolveDiscountShowcaseItem,
   resolveStorefrontProductImage,
 } from '../lib/clubData.ts';
@@ -92,12 +93,19 @@ export function DiscountShowcaseSection({
             ? resolveStorefrontProductImage(product.backImageUrl)
             : '';
 
+          const purchaseInfo = getProductPurchaseInfo(product, settings);
+
           return (
             <article
               key={product.id}
               onClick={() => onSelectProduct(product)}
-              className="group cursor-pointer flex flex-col items-center text-center"
+              className="group relative cursor-pointer flex flex-col items-center text-center"
             >
+              {purchaseInfo.isPreOrder && (
+                <span className="absolute top-2 right-2 z-20 bg-white text-black px-2 py-0.5 text-[9px] font-bold uppercase tracking-[0.18em]">
+                  PRE-ORDER
+                </span>
+              )}
               <NormalizedProductStage
                 product={product}
                 displayImg={displayImg}
@@ -139,22 +147,34 @@ export function DiscountShowcaseSection({
                   )}
                 </div>
 
+                {purchaseInfo.isPreOrder && (
+                  <p className="text-[9px] uppercase tracking-[0.16em] text-[#9A9AA6]">
+                    Ships {purchaseInfo.expectedShippingDate || 'TBA'}
+                  </p>
+                )}
+
                 <div className="pt-1.5 w-full flex justify-center">
                   <button
                     type="button"
-                    disabled={product.stock <= 0}
+                    disabled={!purchaseInfo.canPurchase}
                     onClick={(e) => {
                       e.stopPropagation();
-                      if (product.stock <= 0) return;
+                      if (!purchaseInfo.canPurchase) return;
                       onQuickAddProduct(product);
                     }}
                     className={`w-full max-w-[168px] border py-2 px-3 text-[10px] font-semibold uppercase tracking-[0.22em] transition-colors ${
-                      product.stock <= 0
+                      !purchaseInfo.canPurchase
                         ? 'border-white/10 text-[#666670] cursor-not-allowed'
                         : 'border-white/30 bg-black/55 text-white hover:border-white hover:bg-white hover:text-black cursor-pointer'
                     }`}
                   >
-                    {product.stock <= 0 ? 'SOLD OUT' : 'ADD TO CART'}
+                    {!purchaseInfo.canPurchase
+                      ? purchaseInfo.isPreOrder
+                        ? 'PRE-ORDER FULL'
+                        : 'SOLD OUT'
+                      : purchaseInfo.isPreOrder
+                      ? 'PRE-ORDER NOW'
+                      : 'ADD TO CART'}
                   </button>
                 </div>
               </div>

@@ -9,7 +9,13 @@ import type {
   EarlyAccessSubscriber,
   IntegrationsConfig,
   NotificationCategory,
+  OrderFulfillmentStatus,
+  OrderHistoryEntry,
   OwnerNotification,
+  OwnerNotificationPreferences,
+  OwnerPreOrderSettings,
+  OwnerSocialLinkEntry,
+  ProductPreOrderConfig,
   SizeOption,
   StoreSettings,
 } from '../types.ts';
@@ -18,17 +24,23 @@ import {
   apiConfirmOrder,
   apiDeleteProduct,
   apiDeleteSubscriber,
+  apiFetchOrderHistory,
   apiFetchOrders,
   apiFetchSubscribers,
   apiPlaceOrder,
   apiRegisterSubscriber,
+  apiRejectPayment,
   apiSaveIntegrationsConfig,
   apiSaveOwnerSettings,
   apiSaveProducts,
   apiSaveSettings,
+  apiSubmitTransferReference,
+  apiUpdateOrderFulfillment,
   apiUpdateOrderStatus,
+  apiUpdateOwnerProductPreOrder,
   apiUpdateSubscriberStatus,
   apiUpsertSingleProduct,
+  apiVerifyManualPayment,
   claimAdminCredentials as apiClaimAdminCredentials,
   claimOwnerCredentials as apiClaimOwnerCredentials,
   deleteOwnerNotification,
@@ -67,16 +79,29 @@ import {
 } from '../config/storefrontConfig.ts';
 import { normalizeWebsiteEditorConfig } from '../config/websiteEditorSchema.ts';
 import {
+  normalizeOwnerNotificationPrefs,
+  normalizeOwnerPreOrderSettings,
+  normalizeOwnerSocialLinks,
+  normalizeProductPreOrderConfig,
+} from '../config/ownerControlsSchema.ts';
+import {
   INITIAL_PRODUCTS,
   createDefaultClubState,
   generateSecurePasscode,
   getEffectivePrice,
   getEffectiveProductWithShowcase,
+  getProductPurchaseInfo,
   normalizeProductCategory,
   renderResendTemplateHtml,
 } from './clubData.ts';
 import { getCountryByCode, validateInternationalPhone } from './countries.ts';
 import { useRouter } from './router.tsx';
+import {
+  attachAudioUnlockListeners,
+  loadOwnerPrefs,
+  playPresetSound,
+  saveOwnerPrefs,
+} from './soundEngine.ts';
 
 const CART_STORAGE_KEY = 'crescent_club_cart_v1';
 const LEGACY_STORAGE_KEY = 'crescent_club_state_v1';
@@ -118,11 +143,18 @@ function migrateOrders(rawOrders: unknown): ClubOrder[] {
             : 'pending_verification'),
     paymentVerifiedAt: o.paymentVerifiedAt,
     paymentReference: o.paymentReference,
+    transferReference: o.transferReference,
+    paymentRejectionReason: o.paymentRejectionReason,
+    paymentRejectedAt: o.paymentRejectedAt,
     customerReceiptStatus: o.customerReceiptStatus || 'not_sent',
     customerReceiptError: o.customerReceiptError,
     ownerReceiptStatus: o.ownerReceiptStatus || 'not_sent',
     ownerReceiptError: o.ownerReceiptError,
     status: o.status || 'pending',
+    fulfillmentStatus: o.fulfillmentStatus || (o.status as ClubOrder['fulfillmentStatus']) || 'pending',
+    isPreOrder: Boolean(o.isPreOrder),
+    expectedShippingDate: o.expectedShippingDate,
+    preorderCapacityState: o.preorderCapacityState,
     inventoryDeducted: Boolean(o.inventoryDeducted),
     inventoryRestored: Boolean(o.inventoryRestored),
     cancelledAt: o.cancelledAt,
@@ -160,6 +192,13 @@ function mergeStoreSettings(
   return {
     ...fallback,
     ...raw,
+    ownerSocialLinks: normalizeOwnerSocialLinks(raw.ownerSocialLinks || fallback.ownerSocialLinks),
+    ownerNotificationPrefs: normalizeOwnerNotificationPrefs(
+      raw.ownerNotificationPrefs || fallback.ownerNotificationPrefs
+    ),
+    ownerPreOrderSettings: normalizeOwnerPreOrderSettings(
+      raw.ownerPreOrderSettings || fallback.ownerPreOrderSettings
+    ),
     announcementText: raw.announcementText ?? fallback.announcementText,
     announcementEnabled:
       raw.announcementEnabled ?? STOREFRONT_CONFIG.announcementMarquee.enabled,
@@ -279,6 +318,9 @@ interface ClubContextValue {
     closedMessage?: string;
     ownerEmail?: string;
     supportEmail?: string;
+    ownerSocialLinks?: OwnerSocialLinkEntry[];
+    ownerNotificationPrefs?: OwnerNotificationPreferences;
+    ownerPreOrderSettings?: OwnerPreOrderSettings;
   }) => Promise<{ ok: boolean; error?: string }>;
   updateIntegrations: (patch: Partial<IntegrationsConfig>) => Promise<{ ok: boolean; error?: string }>;
   createAccessPassword: (options?: {
@@ -374,6 +416,30 @@ interface ClubContextValue {
     inventoryRestoredNow?: boolean;
     error?: string;
   }>;
+  verifyManualPayment: (
+    orderId: string,
+    opts?: { transferReference?: string; note?: string }
+  ) => Promise<{ ok: boolean; order?: ClubOrder | null; alreadyVerified?: boolean; error?: string }>;
+  rejectOrderPayment: (
+    orderId: string,
+    reason?: string
+  ) => Promise<{ ok: boolean; order?: ClubOrder | null; capacityReleased?: boolean; error?: string }>;
+  updateOrderFulfillment: (
+    orderId: string,
+    fulfillmentStatus: OrderFulfillmentStatus
+  ) => Promise<{ ok: boolean; order?: ClubOrder | null; error?: string }>;
+  submitTransferReference: (
+    orderNumber: string,
+    transferReference: string,
+    phone?: string
+  ) => Promise<{ ok: boolean; order?: ClubOrder | null; error?: string }>;
+  updateOwnerProductPreOrder: (
+    productId: string,
+    preOrder: ProductPreOrderConfig
+  ) => Promise<{ ok: boolean; product?: ClubProduct | null; error?: string }>;
+  fetchOrderHistory: (
+    orderId: string
+  ) => Promise<{ ok: boolean; history: OrderHistoryEntry[]; error?: string }>;
   notifications: OwnerNotification[];
   unreadNotificationsCount: number;
   notificationsLoading: boolean;
@@ -448,6 +514,8 @@ export function ClubProvider({ children }: { children: React.ReactNode }) {
   const earlyAccessLockRef = React.useRef(false);
   const approvingSubscribersRef = React.useRef<Set<string>>(new Set());
   const sendingSubscribersRef = React.useRef<Set<string>>(new Set());
+  const seenNotificationIdsRef = React.useRef<Set<string>>(new Set());
+  const notificationsInitializedRef = React.useRef<boolean>(false);
 
   const [selectedRegionCode, setSelectedRegionCodeState] = useState<string>(() => {
     try {
@@ -530,6 +598,50 @@ export function ClubProvider({ children }: { children: React.ReactNode }) {
       ? adminStatus.authenticated
       : false;
 
+  const notificationPrefsRef = React.useRef<OwnerNotificationPreferences>(
+    normalizeOwnerNotificationPrefs(
+      state.settings.ownerNotificationPrefs || loadOwnerPrefs()
+    )
+  );
+  useEffect(() => {
+    notificationPrefsRef.current = normalizeOwnerNotificationPrefs(
+      state.settings.ownerNotificationPrefs || loadOwnerPrefs()
+    );
+  }, [state.settings.ownerNotificationPrefs]);
+
+  const maybePlaySoundForNotification = useCallback((notif: OwnerNotification) => {
+    const prefs = notificationPrefsRef.current;
+    if (!prefs || prefs.soundEnabled === false || prefs.volume <= 0 || notif.read) return;
+
+    const t = notif.type;
+    let allowed = prefs.otherSoundsEnabled;
+    if (t === 'preorder_new' || t === 'preorder_shipped') {
+      allowed = prefs.preOrderSoundEnabled !== false && prefs.alerts?.preOrder !== false;
+    } else if (t === 'order_new' || t === 'order_confirmed') {
+      allowed = prefs.newOrderSoundEnabled && prefs.alerts?.newOrder !== false;
+    } else if (
+      t === 'payment_submitted' ||
+      t === 'payment_verified' ||
+      t === 'payment_rejected' ||
+      t === 'payment_failed'
+    ) {
+      allowed = prefs.paymentSoundEnabled !== false && prefs.alerts?.payment !== false;
+    } else if (t === 'early_access_request' || t === 'early_access_approved') {
+      allowed =
+        prefs.customerActivitySoundEnabled !== false && prefs.alerts?.earlyAccess !== false;
+    } else if (
+      t === 'low_stock' ||
+      t === 'email_failed' ||
+      t === 'early_access_email_failed' ||
+      t === 'order_cancelled' ||
+      t === 'system_error'
+    ) {
+      allowed = prefs.importantAlertsSoundEnabled !== false;
+    }
+    if (!allowed) return;
+    void playPresetSound(prefs.selectedSoundId || 'obsidian_chime', prefs.volume, notif.id);
+  }, []);
+
   const refreshNotifications = useCallback(
     async (category?: NotificationCategory) => {
       if (!activeStaffAuthenticated || !routeStaffRole) return;
@@ -537,7 +649,19 @@ export function ClubProvider({ children }: { children: React.ReactNode }) {
       try {
         const res = await fetchOwnerNotifications(category, routeStaffRole);
         if (res.ok && Array.isArray(res.data.notifications)) {
-          setNotifications(res.data.notifications);
+          const list = res.data.notifications;
+          if (!notificationsInitializedRef.current) {
+            for (const n of list) seenNotificationIdsRef.current.add(n.id);
+            notificationsInitializedRef.current = true;
+          } else {
+            const newlyArrived = list.filter((n) => !seenNotificationIdsRef.current.has(n.id));
+            for (const n of list) seenNotificationIdsRef.current.add(n.id);
+            const firstUnread = newlyArrived.find((n) => !n.read);
+            if (firstUnread) {
+              maybePlaySoundForNotification(firstUnread);
+            }
+          }
+          setNotifications(list);
           const count = Number(res.data.unreadCount) || 0;
           setUnreadNotificationsCount(count);
           syncDeviceBadge(count);
@@ -546,7 +670,7 @@ export function ClubProvider({ children }: { children: React.ReactNode }) {
         setNotificationsLoading(false);
       }
     },
-    [activeStaffAuthenticated, routeStaffRole, syncDeviceBadge]
+    [activeStaffAuthenticated, maybePlaySoundForNotification, routeStaffRole, syncDeviceBadge]
   );
 
   const markNotificationRead = useCallback(
@@ -759,12 +883,15 @@ export function ClubProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     if (!activeStaffAuthenticated || !routeStaffRole) {
+      notificationsInitializedRef.current = false;
+      seenNotificationIdsRef.current.clear();
       setNotifications([]);
       setUnreadNotificationsCount(0);
       syncDeviceBadge(0);
       return;
     }
 
+    attachAudioUnlockListeners();
     void refreshClubBackendState();
     void refreshStaffBackendData();
     void refreshNotifications();
@@ -772,7 +899,11 @@ export function ClubProvider({ children }: { children: React.ReactNode }) {
     const stream = subscribeOwnerEventStream({
       roleToken: routeStaffRole,
       onStatusChange: () => {},
-      onNotification: () => {
+      onNotification: (notif) => {
+        if (!seenNotificationIdsRef.current.has(notif.id)) {
+          seenNotificationIdsRef.current.add(notif.id);
+          maybePlaySoundForNotification(notif);
+        }
         void refreshNotifications();
         void refreshStaffBackendData();
       },
@@ -803,6 +934,7 @@ export function ClubProvider({ children }: { children: React.ReactNode }) {
     };
   }, [
     activeStaffAuthenticated,
+    maybePlaySoundForNotification,
     refreshClubBackendState,
     refreshNotifications,
     refreshStaffBackendData,
@@ -1081,6 +1213,9 @@ export function ClubProvider({ children }: { children: React.ReactNode }) {
         closedMessage: _ignoreClosedMessage,
         ownerEmail: _ignoreOwnerEmail,
         supportEmail: _ignoreSupportEmail,
+        ownerSocialLinks: _ignoreOwnerSocials,
+        ownerNotificationPrefs: _ignoreOwnerPrefs,
+        ownerPreOrderSettings: _ignoreOwnerPreOrders,
         ...adminPatch
       } = patch;
 
@@ -1091,6 +1226,9 @@ export function ClubProvider({ children }: { children: React.ReactNode }) {
         closedMessage: state.settings.closedMessage,
         ownerEmail: state.settings.ownerEmail,
         supportEmail: state.settings.supportEmail,
+        ownerSocialLinks: state.settings.ownerSocialLinks,
+        ownerNotificationPrefs: state.settings.ownerNotificationPrefs,
+        ownerPreOrderSettings: state.settings.ownerPreOrderSettings,
         shippingFee: 0,
         shippingRatesByCountry: {},
         freeShippingEnabled: true,
@@ -1121,10 +1259,17 @@ export function ClubProvider({ children }: { children: React.ReactNode }) {
       closedMessage?: string;
       ownerEmail?: string;
       supportEmail?: string;
+      ownerSocialLinks?: OwnerSocialLinkEntry[];
+      ownerNotificationPrefs?: OwnerNotificationPreferences;
+      ownerPreOrderSettings?: OwnerPreOrderSettings;
     }): Promise<{ ok: boolean; error?: string }> => {
       const storeOpenChanging =
         typeof patch.storeOpen === 'boolean' &&
         patch.storeOpen !== (state.settings.storeOpen !== false);
+
+      if (patch.ownerNotificationPrefs) {
+        saveOwnerPrefs(normalizeOwnerNotificationPrefs(patch.ownerNotificationPrefs));
+      }
 
       const res = await apiSaveOwnerSettings(patch);
       if (!res.ok) {
@@ -1148,6 +1293,23 @@ export function ClubProvider({ children }: { children: React.ReactNode }) {
               ...(typeof patch.ownerEmail === 'string' ? { ownerEmail: patch.ownerEmail } : {}),
               ...(typeof patch.supportEmail === 'string'
                 ? { supportEmail: patch.supportEmail }
+                : {}),
+              ...(Array.isArray(patch.ownerSocialLinks)
+                ? { ownerSocialLinks: normalizeOwnerSocialLinks(patch.ownerSocialLinks) }
+                : {}),
+              ...(patch.ownerNotificationPrefs
+                ? {
+                    ownerNotificationPrefs: normalizeOwnerNotificationPrefs(
+                      patch.ownerNotificationPrefs
+                    ),
+                  }
+                : {}),
+              ...(patch.ownerPreOrderSettings
+                ? {
+                    ownerPreOrderSettings: normalizeOwnerPreOrderSettings(
+                      patch.ownerPreOrderSettings
+                    ),
+                  }
                 : {}),
             },
       }));
@@ -1341,8 +1503,9 @@ export function ClubProvider({ children }: { children: React.ReactNode }) {
         .reduce((sum, c) => sum + c.quantity, 0);
       const existing = prev.cart.find((c) => c.productId === productId && c.size === size);
       if (product) {
-        if (product.stock <= 0) return prev;
-        const maxForLine = Math.max(0, product.stock - otherSizesQty);
+        const purchaseInfo = getProductPurchaseInfo(product, prev.settings);
+        if (!purchaseInfo.canPurchase || purchaseInfo.maxQty <= 0) return prev;
+        const maxForLine = Math.max(0, purchaseInfo.maxQty - otherSizesQty);
         if (maxForLine <= 0) return prev;
         const targetQty = Math.min(maxForLine, (existing?.quantity || 0) + qtyToAdd);
         if (existing && targetQty === existing.quantity) return prev;
@@ -1377,12 +1540,13 @@ export function ClubProvider({ children }: { children: React.ReactNode }) {
       const existing = prev.cart.find((c) => c.productId === productId && c.size === size);
       let nextQty = Math.floor(quantity);
       if (product) {
+        const purchaseInfo = getProductPurchaseInfo(product, prev.settings);
         const otherSizesQty = prev.cart
           .filter((c) => c.productId === productId && c.size !== size)
           .reduce((sum, c) => sum + c.quantity, 0);
-        const maxForLine = Math.max(0, product.stock - otherSizesQty);
+        const maxForLine = Math.max(0, purchaseInfo.maxQty - otherSizesQty);
         if (maxForLine <= 0) {
-          // Only allow decrementing toward 0; never auto-delete on accidental increment when stock drops to 0.
+          // Only allow decrementing toward 0; never auto-delete on accidental increment when stock/capacity drops to 0.
           if (existing && nextQty > existing.quantity) return prev;
           nextQty = Math.min(existing?.quantity || 1, nextQty);
         } else {
@@ -1903,6 +2067,13 @@ export function ClubProvider({ children }: { children: React.ReactNode }) {
         ),
       }));
 
+      const hasPreOrderItem = normalizedItems.some((entry) =>
+        Boolean(entry.product.preOrder?.enabled)
+      );
+      const expectedShippingDate =
+        normalizedItems.find((entry) => entry.product.preOrder?.expectedShippingDate)
+          ?.product.preOrder?.expectedShippingDate || undefined;
+
       const subtotal = normalizedItems.reduce(
         (sum, entry) => sum + getEffectivePrice(entry.product) * entry.quantity,
         0
@@ -1931,6 +2102,10 @@ export function ClubProvider({ children }: { children: React.ReactNode }) {
           size: entry.size,
           quantity: entry.quantity,
           unitPrice: getEffectivePrice(entry.product),
+          isPreOrder: Boolean(entry.product.preOrder?.enabled),
+          expectedShippingDate: entry.product.preOrder?.enabled
+            ? entry.product.preOrder.expectedShippingDate || undefined
+            : undefined,
         })),
         subtotal,
         shippingFee,
@@ -1941,10 +2116,16 @@ export function ClubProvider({ children }: { children: React.ReactNode }) {
         paymentStatus:
           payload.paymentMethod === 'nardo_pay'
             ? 'pending_verification'
+            : hasPreOrderItem
+            ? 'awaiting_bank_transfer'
             : 'whatsapp_order',
         customerReceiptStatus: 'not_sent',
         ownerReceiptStatus: 'not_sent',
         status: 'pending',
+        fulfillmentStatus: 'pending',
+        isPreOrder: hasPreOrderItem,
+        expectedShippingDate,
+        preorderCapacityState: hasPreOrderItem ? 'reserved' : 'none',
         createdAt: new Date().toISOString(),
       };
 
@@ -1971,13 +2152,14 @@ export function ClubProvider({ children }: { children: React.ReactNode }) {
         return next;
       });
 
-      // Keep product stock unchanged while payment is pending verification;
-      // stock is atomically decremented once upon verified payment.
+      // Keep product shelf stock unchanged while payment is pending verification;
+      // refreshClubBackendState pulls updated pre-order reservedCount immediately.
       setState((prev) => ({
         ...prev,
         orders: [order, ...prev.orders.filter((o) => o.id !== order.id)],
         cart: payload.clearCartAfter ? [] : prev.cart,
       }));
+      void refreshClubBackendState();
 
       void emitRealOrderEvent({
         orderId: order.id,
@@ -1991,7 +2173,7 @@ export function ClubProvider({ children }: { children: React.ReactNode }) {
 
       return order;
     },
-    [state.settings.currency, state.settings.discountShowcase]
+    [refreshClubBackendState, state.settings.currency, state.settings.discountShowcase]
   );
 
   const sendOrderReceiptEmails = useCallback(
@@ -2264,6 +2446,175 @@ export function ClubProvider({ children }: { children: React.ReactNode }) {
     [refreshClubBackendState, refreshNotifications, refreshStaffBackendData, staffRoleParam]
   );
 
+  const verifyManualPayment = useCallback(
+    async (
+      orderId: string,
+      opts?: { transferReference?: string; note?: string }
+    ): Promise<{
+      ok: boolean;
+      order?: ClubOrder | null;
+      alreadyVerified?: boolean;
+      error?: string;
+    }> => {
+      const res = await apiVerifyManualPayment(orderId, opts, staffRoleParam);
+      if (!res.ok) {
+        return { ok: false, error: res.data?.error || 'Could not verify bank transfer payment.' };
+      }
+      if (res.data?.order) {
+        setState((prev) => ({
+          ...prev,
+          orders: prev.orders.map((o) =>
+            o.id === orderId || o.id === res.data.order?.id ? { ...o, ...res.data.order! } : o
+          ),
+        }));
+      }
+      await Promise.allSettled([
+        refreshClubBackendState(),
+        refreshStaffBackendData(),
+        refreshNotifications(),
+      ]);
+      return {
+        ok: true,
+        order: res.data?.order || null,
+        alreadyVerified: Boolean(res.data?.alreadyVerified),
+      };
+    },
+    [refreshClubBackendState, refreshNotifications, refreshStaffBackendData, staffRoleParam]
+  );
+
+  const rejectOrderPayment = useCallback(
+    async (
+      orderId: string,
+      reason?: string
+    ): Promise<{
+      ok: boolean;
+      order?: ClubOrder | null;
+      capacityReleased?: boolean;
+      error?: string;
+    }> => {
+      const res = await apiRejectPayment(orderId, reason, staffRoleParam);
+      if (!res.ok) {
+        return { ok: false, error: res.data?.error || 'Could not reject payment.' };
+      }
+      if (res.data?.order) {
+        setState((prev) => ({
+          ...prev,
+          orders: prev.orders.map((o) =>
+            o.id === orderId || o.id === res.data.order?.id ? { ...o, ...res.data.order! } : o
+          ),
+        }));
+      }
+      await Promise.allSettled([
+        refreshClubBackendState(),
+        refreshStaffBackendData(),
+        refreshNotifications(),
+      ]);
+      return {
+        ok: true,
+        order: res.data?.order || null,
+        capacityReleased: Boolean(res.data?.capacityReleased),
+      };
+    },
+    [refreshClubBackendState, refreshNotifications, refreshStaffBackendData, staffRoleParam]
+  );
+
+  const updateOrderFulfillment = useCallback(
+    async (
+      orderId: string,
+      fulfillmentStatus: OrderFulfillmentStatus
+    ): Promise<{ ok: boolean; order?: ClubOrder | null; error?: string }> => {
+      const res = await apiUpdateOrderFulfillment(orderId, fulfillmentStatus, staffRoleParam);
+      if (!res.ok) {
+        return { ok: false, error: res.data?.error || 'Could not update fulfillment status.' };
+      }
+      if (res.data?.order) {
+        setState((prev) => ({
+          ...prev,
+          orders: prev.orders.map((o) =>
+            o.id === orderId || o.id === res.data.order?.id ? { ...o, ...res.data.order! } : o
+          ),
+        }));
+      }
+      await Promise.allSettled([
+        refreshClubBackendState(),
+        refreshStaffBackendData(),
+        refreshNotifications(),
+      ]);
+      return { ok: true, order: res.data?.order || null };
+    },
+    [refreshClubBackendState, refreshNotifications, refreshStaffBackendData, staffRoleParam]
+  );
+
+  const submitTransferReference = useCallback(
+    async (
+      orderNumber: string,
+      transferReference: string,
+      phone?: string
+    ): Promise<{ ok: boolean; order?: ClubOrder | null; error?: string }> => {
+      const res = await apiSubmitTransferReference(orderNumber, transferReference, phone);
+      if (!res.ok) {
+        return { ok: false, error: res.data?.error || 'Could not submit transfer reference.' };
+      }
+      if (res.data?.order) {
+        setState((prev) => ({
+          ...prev,
+          orders: prev.orders.map((o) =>
+            o.orderNumber === orderNumber || o.id === res.data.order?.id
+              ? { ...o, ...res.data.order! }
+              : o
+          ),
+        }));
+      }
+      return { ok: true, order: res.data?.order || null };
+    },
+    []
+  );
+
+  const updateOwnerProductPreOrder = useCallback(
+    async (
+      productId: string,
+      preOrder: ProductPreOrderConfig
+    ): Promise<{ ok: boolean; product?: ClubProduct | null; error?: string }> => {
+      const normalized = normalizeProductPreOrderConfig(preOrder);
+      const res = await apiUpdateOwnerProductPreOrder(productId, normalized);
+      if (!res.ok) {
+        return {
+          ok: false,
+          error: res.data?.error || 'Could not update product pre-order configuration.',
+        };
+      }
+      if (res.data?.product) {
+        setState((prev) => ({
+          ...prev,
+          products: prev.products.map((p) => (p.id === productId ? res.data.product! : p)),
+        }));
+      }
+      await refreshClubBackendState();
+      return { ok: true, product: res.data?.product || null };
+    },
+    [refreshClubBackendState]
+  );
+
+  const fetchOrderHistory = useCallback(
+    async (
+      orderId: string
+    ): Promise<{ ok: boolean; history: OrderHistoryEntry[]; error?: string }> => {
+      const res = await apiFetchOrderHistory(orderId, staffRoleParam);
+      if (!res.ok) {
+        return {
+          ok: false,
+          history: [],
+          error: res.data?.error || 'Could not load order audit history.',
+        };
+      }
+      return {
+        ok: true,
+        history: Array.isArray(res.data?.history) ? res.data.history : [],
+      };
+    },
+    [staffRoleParam]
+  );
+
   const resetDemoCatalog = useCallback(async (): Promise<{ ok: boolean; error?: string }> => {
     const fresh = createDefaultClubState();
     const res = await apiSaveProducts(fresh.products);
@@ -2362,6 +2713,12 @@ export function ClubProvider({ children }: { children: React.ReactNode }) {
         updateOrderStatus,
         confirmOrder,
         cancelOrder,
+        verifyManualPayment,
+        rejectOrderPayment,
+        updateOrderFulfillment,
+        submitTransferReference,
+        updateOwnerProductPreOrder,
+        fetchOrderHistory,
         notifications,
         unreadNotificationsCount,
         notificationsLoading,

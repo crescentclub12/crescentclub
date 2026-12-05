@@ -11,6 +11,7 @@ import {
   X,
 } from 'lucide-react';
 import { normalizeWebsiteEditorConfig } from '../config/websiteEditorSchema.ts';
+import { normalizeOwnerPreOrderSettings } from '../config/ownerControlsSchema.ts';
 import type { ClubOrder, ClubProduct, SizeOption } from '../types.ts';
 import { buildNardoCheckout } from '../lib/api.ts';
 import {
@@ -53,8 +54,11 @@ export function CheckoutModal({
   clearCartAfter = false,
   onClose,
 }: CheckoutModalProps) {
-  const { state, placeOrder } = useClub();
+  const { state, placeOrder, submitTransferReference } = useClub();
   const checkoutCfg = normalizeWebsiteEditorConfig(state.settings.siteEditor).checkoutAndStore;
+  const ownerPreOrderPolicy = normalizeOwnerPreOrderSettings(
+    state.settings.ownerPreOrderSettings
+  );
   const allowNardo = checkoutCfg.enableNardoPay !== false;
   const allowWhatsApp = checkoutCfg.enableWhatsAppOrdering !== false;
 
@@ -72,12 +76,22 @@ export function CheckoutModal({
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState<CheckoutMethod | null>(null);
   const [viewingReceipt, setViewingReceipt] = useState<ClubOrder | null>(null);
+  const [transferRefInput, setTransferRefInput] = useState('');
+  const [transferRefBusy, setTransferRefBusy] = useState(false);
+  const [transferRefStatus, setTransferRefStatus] = useState<{ ok: boolean; text: string } | null>(
+    null
+  );
   const [completedOrder, setCompletedOrder] = useState<{
     order: ClubOrder;
     actionUrl: string;
     actionLabel: string;
     note: string;
   } | null>(null);
+
+  const hasPreOrderItems = entries.some((e) => Boolean(e.product.preOrder?.enabled));
+  const preOrderShipDate =
+    entries.find((e) => e.product.preOrder?.expectedShippingDate)?.product.preOrder
+      ?.expectedShippingDate || '';
 
   const effectiveMethod: CheckoutMethod =
     selectedMethod === 'nardo_pay' && !allowNardo && allowWhatsApp
@@ -258,11 +272,15 @@ export function CheckoutModal({
         subtotal: order.subtotal,
         shippingFee: order.shippingFee,
         total: order.total,
+        isPreOrder: Boolean(order.isPreOrder),
+        expectedShippingDate: order.expectedShippingDate,
         items: order.items.map((item) => ({
           title: item.title,
           size: item.size,
           quantity: item.quantity,
           unitPrice: item.unitPrice,
+          isPreOrder: item.isPreOrder,
+          expectedShippingDate: item.expectedShippingDate,
         })),
       });
 
@@ -274,8 +292,12 @@ export function CheckoutModal({
       setCompletedOrder({
         order,
         actionUrl: waUrl,
-        actionLabel: 'Open WhatsApp Order Chat',
-        note: 'Your WhatsApp order has been saved with status Pending until confirmed by CRESCENT. Tap below if WhatsApp did not launch automatically.',
+        actionLabel: order.isPreOrder
+          ? 'Open WhatsApp for Bank Transfer'
+          : 'Open WhatsApp Order Chat',
+        note: order.isPreOrder
+          ? 'Pre-order placed with status Awaiting Bank Transfer. Contact CRESCENT via WhatsApp to arrange your manual full-payment bank transfer; bank account verification is handled manually by the Owner.'
+          : 'Your WhatsApp order has been saved with status Pending until confirmed by CRESCENT. Tap below if WhatsApp did not launch automatically.',
       });
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not place WhatsApp order.');
@@ -293,9 +315,46 @@ export function CheckoutModal({
     }
   };
 
+  const handleSubmitTransferRef = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!completedOrder) return;
+    const ref = transferRefInput.trim();
+    if (!ref) {
+      setTransferRefStatus({ ok: false, text: 'Enter your bank transfer reference first.' });
+      return;
+    }
+    setTransferRefBusy(true);
+    setTransferRefStatus(null);
+    try {
+      const res = await submitTransferReference(
+        completedOrder.order.orderNumber,
+        ref,
+        completedOrder.order.phone
+      );
+      if (!res.ok) {
+        setTransferRefStatus({
+          ok: false,
+          text: res.error || 'Could not save transfer reference.',
+        });
+        return;
+      }
+      if (res.order) {
+        setCompletedOrder((prev) => (prev ? { ...prev, order: res.order! } : prev));
+      }
+      setTransferRefStatus({
+        ok: true,
+        text: 'Transfer reference submitted. Status is now Awaiting Manual Owner Verification (not marked paid until verified).',
+      });
+    } finally {
+      setTransferRefBusy(false);
+    }
+  };
+
   const resetAndClose = () => {
     setCompletedOrder(null);
     setViewingReceipt(null);
+    setTransferRefInput('');
+    setTransferRefStatus(null);
     setError('');
     onClose();
   };
@@ -359,6 +418,10 @@ export function CheckoutModal({
                   <p className="text-[10px] uppercase tracking-[0.24em] text-[#9A9AA6]">
                     {completedOrder.order.paymentMethod === 'nardo_pay'
                       ? 'NARDOPAY — PENDING PAYMENT VERIFICATION'
+                      : completedOrder.order.isPreOrder
+                      ? completedOrder.order.paymentStatus === 'payment_submitted'
+                        ? 'PRE-ORDER — TRANSFER SUBMITTED (AWAITING VERIFICATION)'
+                        : 'PRE-ORDER — AWAITING BANK TRANSFER'
                       : 'WHATSAPP ORDER — PENDING CONFIRMATION'}
                   </p>
                   <h3 className="text-lg font-semibold uppercase tracking-[0.14em] tabular-nums text-white">
@@ -375,15 +438,25 @@ export function CheckoutModal({
                     <span className="text-white uppercase tracking-[0.12em]">
                       {completedOrder.order.paymentMethod === 'nardo_pay'
                         ? 'NardoPay'
+                        : completedOrder.order.isPreOrder
+                        ? 'WhatsApp Bank Transfer'
                         : 'WhatsApp Order'}
                     </span>
                   </div>
                   <div className="flex justify-between gap-4 text-[#888892]">
-                    <span className="uppercase tracking-[0.14em]">ORDER STATUS</span>
-                    <span className="text-white uppercase tracking-[0.12em]">
-                      {completedOrder.order.status}
+                    <span className="uppercase tracking-[0.14em]">PAYMENT STATUS</span>
+                    <span className="text-[#C26B6E] uppercase tracking-[0.12em] font-semibold">
+                      {(completedOrder.order.paymentStatus || 'pending').replace(/_/g, ' ')}
                     </span>
                   </div>
+                  {completedOrder.order.isPreOrder && (
+                    <div className="flex justify-between gap-4 text-[#888892]">
+                      <span className="uppercase tracking-[0.14em]">EXPECTED SHIPPING</span>
+                      <span className="text-white uppercase tracking-[0.12em]">
+                        {completedOrder.order.expectedShippingDate || 'Confirmed Upon Production'}
+                      </span>
+                    </div>
+                  )}
                   <div className="flex justify-between gap-4 text-[#888892]">
                     <span className="uppercase tracking-[0.14em]">CUSTOMER</span>
                     <span className="text-white">{completedOrder.order.customerName}</span>
@@ -406,6 +479,46 @@ export function CheckoutModal({
                     </span>
                   </div>
                 </div>
+
+                {completedOrder.order.paymentMethod === 'whatsapp' &&
+                  completedOrder.order.paymentStatus !== 'verified_paid' && (
+                    <form
+                      onSubmit={(e) => void handleSubmitTransferRef(e)}
+                      className="bg-[#070709] border border-[#24242C] p-3.5 text-left space-y-2"
+                    >
+                      <p className="text-[10px] font-semibold uppercase tracking-[0.16em] text-white">
+                        OPTIONAL: SUBMIT BANK TRANSFER REFERENCE
+                      </p>
+                      <p className="text-[11px] text-[#9A9AA6]">
+                        After messaging CRESCENT on WhatsApp and completing your bank transfer, enter your transaction reference here so the Owner can verify it manually.
+                      </p>
+                      <div className="flex gap-2">
+                        <input
+                          type="text"
+                          value={transferRefInput}
+                          onChange={(e) => setTransferRefInput(e.target.value)}
+                          placeholder="Bank transfer reference / code"
+                          className="flex-1 bg-[#0C0C10] border border-[#26262C] px-3 py-2 text-xs text-white focus:border-white focus:outline-none"
+                        />
+                        <button
+                          type="submit"
+                          disabled={transferRefBusy}
+                          className="bg-white text-black hover:bg-[#E5E5E5] px-3 py-2 text-[10px] font-bold uppercase tracking-[0.14em] cursor-pointer disabled:opacity-50 shrink-0"
+                        >
+                          {transferRefBusy ? 'SAVING...' : 'SUBMIT REF'}
+                        </button>
+                      </div>
+                      {transferRefStatus && (
+                        <p
+                          className={`text-[11px] ${
+                            transferRefStatus.ok ? 'text-emerald-400' : 'text-red-400'
+                          }`}
+                        >
+                          {transferRefStatus.text}
+                        </p>
+                      )}
+                    </form>
+                  )}
 
                 <div className="space-y-2.5 pt-1">
                   {completedOrder.actionUrl && (
@@ -463,12 +576,25 @@ export function CheckoutModal({
                           </span>
                         </div>
                         <div className="min-w-0 flex-1">
-                          <p className="text-xs font-semibold uppercase tracking-[0.1em] text-white truncate">
-                            {entry.product.title}
-                          </p>
+                          <div className="flex items-center gap-2">
+                            <p className="text-xs font-semibold uppercase tracking-[0.1em] text-white truncate">
+                              {entry.product.title}
+                            </p>
+                            {entry.product.preOrder?.enabled && (
+                              <span className="bg-white text-black px-1.5 py-0.5 text-[8px] font-bold uppercase tracking-[0.16em] shrink-0">
+                                PRE-ORDER
+                              </span>
+                            )}
+                          </div>
                           <p className="mt-1 text-[10px] uppercase tracking-[0.16em] text-[#888892]">
                             SIZE: <span className="text-white">{entry.size}</span> • QTY:{' '}
                             <span className="text-white">{entry.quantity}</span>
+                            {entry.product.preOrder?.enabled &&
+                              entry.product.preOrder.expectedShippingDate && (
+                                <span className="ml-2 text-[#D4D4DC]">
+                                  • SHIPS {entry.product.preOrder.expectedShippingDate}
+                                </span>
+                              )}
                           </p>
                         </div>
                         <div className="text-right text-xs font-medium text-white tabular-nums">
@@ -478,6 +604,18 @@ export function CheckoutModal({
                     );
                   })}
                 </div>
+
+                {hasPreOrderItems && (
+                  <div className="border border-[#2A2A34] bg-[#070709] p-3 text-[11px] space-y-1">
+                    <p className="text-[10px] font-bold uppercase tracking-[0.18em] text-white">
+                      PRE-ORDER NOTICE • FULL PAYMENT UPFRONT
+                    </p>
+                    <p className="text-[#B5B5C2]">
+                      {ownerPreOrderPolicy.upfrontPaymentNotice}
+                      {preOrderShipDate ? ` Expected shipping date: ${preOrderShipDate}.` : ''}
+                    </p>
+                  </div>
+                )}
 
                 {/* Subtotal / Shipping / Total */}
                 <div className="border-t border-b border-[#1E1E24] py-3 space-y-1.5 text-xs">
@@ -679,7 +817,9 @@ export function CheckoutModal({
                                 : 'text-[#888892]'
                             }`}
                           >
-                            {checkoutCfg.whatsappHelperNote || 'Review & Send Direct Order'}
+                            {hasPreOrderItems
+                              ? 'Manual Bank Transfer via WhatsApp'
+                              : checkoutCfg.whatsappHelperNote || 'Review & Send Direct Order'}
                           </p>
                         </button>
                       )}
@@ -690,14 +830,22 @@ export function CheckoutModal({
                 {/* WhatsApp Order Review Panel (shown when Order via WhatsApp is selected) */}
                 {effectiveMethod === 'whatsapp' && allowWhatsApp && (
                   <div className="border border-[#26262C] bg-[#070709] p-3.5 space-y-2.5 text-[11px]">
-                    <div className="flex items-center justify-between border-b border-[#1A1A22] pb-2">
+                    <div className="flex items-center justify-between gap-2 border-b border-[#1A1A22] pb-2">
                       <span className="text-[10px] uppercase tracking-[0.18em] text-white font-semibold">
-                        WHATSAPP ORDER REVIEW
+                        {hasPreOrderItems ? 'PRE-ORDER BANK TRANSFER REVIEW' : 'WHATSAPP ORDER REVIEW'}
                       </span>
-                      <span className="text-[10px] uppercase tracking-[0.14em] text-[#888892]">
-                        SAVED AS WHATSAPP ORDER (PENDING)
+                      <span className="text-[10px] uppercase tracking-[0.14em] text-[#888892] text-right">
+                        {hasPreOrderItems
+                          ? 'AWAITING BANK TRANSFER (MANUAL VERIFY)'
+                          : 'SAVED AS WHATSAPP ORDER (PENDING)'}
                       </span>
                     </div>
+
+                    {hasPreOrderItems && (
+                      <p className="text-[11px] text-[#B5B5C2] leading-relaxed border-b border-[#1A1A22] pb-2">
+                        {ownerPreOrderPolicy.bankTransferNotice}
+                      </p>
+                    )}
 
                     <div className="space-y-1 text-[#C8C8D2]">
                       <div className="flex justify-between gap-3">

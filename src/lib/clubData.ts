@@ -5,7 +5,15 @@ import {
   type FooterRegionOption,
 } from '../config/storefrontConfig.ts';
 import { createDefaultWebsiteEditorConfig } from '../config/websiteEditorSchema.ts';
-import type { ClubProduct, ClubState, SizeOption } from '../types.ts';
+import {
+  DEFAULT_OWNER_NOTIFICATION_PREFS,
+  DEFAULT_OWNER_PREORDER_SETTINGS,
+  createDefaultOwnerSocialLinks,
+  getPreOrderAvailability,
+  normalizeOwnerPreOrderSettings,
+  normalizeProductPreOrderConfig,
+} from '../config/ownerControlsSchema.ts';
+import type { ClubProduct, ClubState, SizeOption, StoreSettings } from '../types.ts';
 
 export const DEFAULT_BRAND_LOGO_URL =
   '/assets/aistudio/WhatsApp_Image_2026-08-31_at_21.12.51-removebg-preview_03f64547.png';
@@ -271,6 +279,9 @@ export function createDefaultClubState(): ClubState {
         'THE CRESCENT ARCHIVE IS CURRENTLY CLOSED BETWEEN DROPS. REQUEST EARLY ACCESS FOR THE NEXT RELEASE.',
       ownerEmail: 'crescentclub012@gmail.com',
       supportEmail: 'crescentclub012@gmail.com',
+      ownerSocialLinks: createDefaultOwnerSocialLinks(),
+      ownerNotificationPrefs: structuredClone(DEFAULT_OWNER_NOTIFICATION_PREFS),
+      ownerPreOrderSettings: structuredClone(DEFAULT_OWNER_PREORDER_SETTINGS),
       currency: 'MAD',
       shippingFee: 0,
       shippingRatesByCountry: {},
@@ -334,6 +345,51 @@ export function getEffectivePrice(product: ClubProduct): number {
     return product.salePrice;
   }
   return product.price;
+}
+
+export function getProductPurchaseInfo(
+  product: ClubProduct,
+  settings?: Partial<StoreSettings> | null,
+  nowMs = Date.now()
+) {
+  const preOrder = normalizeProductPreOrderConfig(product.preOrder);
+  if (preOrder.enabled) {
+    const policy = normalizeOwnerPreOrderSettings(settings?.ownerPreOrderSettings);
+    const availability = getPreOrderAvailability(
+      preOrder,
+      policy.preOrdersEnabledGlobally,
+      nowMs
+    );
+    return {
+      isPreOrder: true,
+      canPurchase: availability.canOrder,
+      maxQty: availability.canOrder ? availability.remaining : 0,
+      remaining: availability.remaining,
+      maxPreOrders: availability.maxPreOrders,
+      reservedCount: availability.reservedCount,
+      expectedShippingDate: preOrder.expectedShippingDate || '',
+      startDate: preOrder.startDate || '',
+      endDate: preOrder.endDate || '',
+      reason: availability.reason,
+      upfrontPaymentNotice: policy.upfrontPaymentNotice,
+      bankTransferNotice: policy.bankTransferNotice,
+    };
+  }
+  const stock = Math.max(0, Math.floor(Number(product.stock) || 0));
+  return {
+    isPreOrder: false,
+    canPurchase: stock > 0,
+    maxQty: stock,
+    remaining: stock,
+    maxPreOrders: 0,
+    reservedCount: 0,
+    expectedShippingDate: '',
+    startDate: '',
+    endDate: '',
+    reason: stock <= 0 ? 'Sold out.' : undefined,
+    upfrontPaymentNotice: '',
+    bankTransferNotice: '',
+  };
 }
 
 export function resolveDiscountShowcaseItem(
@@ -539,21 +595,34 @@ export interface WhatsAppOrderMessageInput {
   subtotal: number;
   shippingFee: number;
   total: number;
+  isPreOrder?: boolean;
+  expectedShippingDate?: string;
   items: Array<{
     title: string;
     size: string;
     quantity: number;
     unitPrice: number;
+    isPreOrder?: boolean;
+    expectedShippingDate?: string;
   }>;
 }
 
 export function formatWhatsAppOrderMessage(input: WhatsAppOrderMessageInput): string {
   const brand = (input.brandName || 'CRESCENT CLUB®').trim();
+  const hasPreOrder = Boolean(input.isPreOrder || input.items.some((i) => i.isPreOrder));
+  const shipDate =
+    input.expectedShippingDate ||
+    input.items.find((i) => i.expectedShippingDate)?.expectedShippingDate ||
+    '';
+
   const itemsLines = input.items
     .map((item) => {
       const unitFormatted = formatMoney(item.unitPrice, input.currency);
       const lineFormatted = formatMoney(item.unitPrice * item.quantity, input.currency);
-      return `• ${item.title} | Size: ${item.size} | Qty: ${item.quantity} | Unit: ${unitFormatted} | Total: ${lineFormatted}`;
+      const preTag = item.isPreOrder
+        ? ` [PRE-ORDER${item.expectedShippingDate ? ` • Ships ${item.expectedShippingDate}` : ''}]`
+        : '';
+      return `• ${item.title}${preTag} | Size: ${item.size} | Qty: ${item.quantity} | Unit: ${unitFormatted} | Total: ${lineFormatted}`;
     })
     .join('\n');
 
@@ -566,7 +635,9 @@ export function formatWhatsAppOrderMessage(input: WhatsAppOrderMessageInput): st
   ].filter(Boolean);
 
   return [
-    `*${brand} — WHATSAPP ORDER ${input.orderNumber}*`,
+    hasPreOrder
+      ? `*${brand} — PRE-ORDER BANK TRANSFER ${input.orderNumber}*`
+      : `*${brand} — WHATSAPP ORDER ${input.orderNumber}*`,
     '',
     '*PRODUCTS*',
     itemsLines,
@@ -577,6 +648,12 @@ export function formatWhatsAppOrderMessage(input: WhatsAppOrderMessageInput): st
       input.shippingFee === 0 ? 'FREE' : formatMoney(input.shippingFee, input.currency)
     }`,
     `Total: ${formatMoney(input.total, input.currency)}`,
+    ...(hasPreOrder
+      ? [
+          `Expected Shipping Date: ${shipDate || 'To be confirmed prior to dispatch'}`,
+          'Payment Policy: Full payment required upfront via Bank Transfer (pending manual verification)',
+        ]
+      : []),
     '',
     '*DELIVERY DETAILS*',
     `Customer Name: ${input.customerName.trim()}`,
@@ -584,7 +661,9 @@ export function formatWhatsAppOrderMessage(input: WhatsAppOrderMessageInput): st
     ...(input.customerEmail?.trim() ? [`Email: ${input.customerEmail.trim()}`] : []),
     `Delivery Address: ${fullAddressParts.join(', ')}`,
     '',
-    'Status: Pending Manual Confirmation',
+    hasPreOrder
+      ? 'Status: Awaiting Bank Transfer & Manual Owner Verification'
+      : 'Status: Pending Manual Confirmation',
   ].join('\n');
 }
 

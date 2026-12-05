@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   Bell,
+  CalendarClock,
   Check,
   CheckCircle2,
   Clock,
@@ -25,6 +26,11 @@ import { CrescentBackdrop } from '../components/CrescentBackdrop.tsx';
 import { IosInstallNotice } from '../components/IosInstallNotice.tsx';
 import { NotificationCenter } from '../components/NotificationCenter.tsx';
 import { OrderReceiptModal } from '../components/OrderReceiptModal.tsx';
+import {
+  OwnerProductPreOrdersPanel,
+  OwnerSocialAndSoundsPanel,
+} from '../components/OwnerControlsSection.tsx';
+import { PreOrdersManagerPanel } from '../components/PreOrdersManagerPanel.tsx';
 import { useClub } from '../lib/authContext.tsx';
 import { formatMoney } from '../lib/clubData.ts';
 import { getCountryByCode } from '../lib/countries.ts';
@@ -114,8 +120,15 @@ export function OwnerAppPage({ initialMode }: { initialMode?: 'login' | 'claim' 
       if (found) {
         setSelectedReceiptId(found.id);
         deepLinkAppliedRef.current = sig;
-        document.getElementById('owner-orders-section')?.scrollIntoView({ behavior: 'smooth' });
+        const targetId =
+          tabParam === 'preorders' || found.isPreOrder
+            ? 'owner-preorders-section'
+            : 'owner-orders-section';
+        document.getElementById(targetId)?.scrollIntoView({ behavior: 'smooth' });
       }
+    } else if (tabParam === 'preorders' && deepLinkAppliedRef.current !== sig) {
+      deepLinkAppliedRef.current = sig;
+      document.getElementById('owner-preorders-section')?.scrollIntoView({ behavior: 'smooth' });
     } else if (tabParam === 'early_access' && deepLinkAppliedRef.current !== sig) {
       deepLinkAppliedRef.current = sig;
       document.getElementById('owner-early-access-section')?.scrollIntoView({ behavior: 'smooth' });
@@ -350,6 +363,11 @@ export function OwnerAppPage({ initialMode }: { initialMode?: 'login' | 'claim' 
   };
 
   const handleSelectNotification = (notif: OwnerNotification) => {
+    const isPreOrderNotif =
+      notif.targetSection === 'preorders' ||
+      notif.type === 'preorder_new' ||
+      notif.type === 'preorder_shipped';
+
     if (notif.orderId || notif.orderNumber) {
       const found = state.orders.find(
         (o) =>
@@ -361,10 +379,16 @@ export function OwnerAppPage({ initialMode }: { initialMode?: 'login' | 'claim' 
       } else if (notif.orderNumber) {
         setOrderSearch(notif.orderNumber);
       }
-      document.getElementById('owner-orders-section')?.scrollIntoView({ behavior: 'smooth' });
+      const targetId =
+        isPreOrderNotif || found?.isPreOrder
+          ? 'owner-preorders-section'
+          : 'owner-orders-section';
+      document.getElementById(targetId)?.scrollIntoView({ behavior: 'smooth' });
       return;
     }
-    if (notif.targetSection === 'early_access') {
+    if (isPreOrderNotif) {
+      document.getElementById('owner-preorders-section')?.scrollIntoView({ behavior: 'smooth' });
+    } else if (notif.targetSection === 'early_access') {
       document.getElementById('owner-early-access-section')?.scrollIntoView({ behavior: 'smooth' });
     } else if (notif.targetSection === 'orders') {
       document.getElementById('owner-orders-section')?.scrollIntoView({ behavior: 'smooth' });
@@ -648,8 +672,34 @@ export function OwnerAppPage({ initialMode }: { initialMode?: 'login' | 'claim' 
       )}
 
       <main className="no-print flex-1 mx-auto w-full max-w-6xl px-4 sm:px-6 py-8 space-y-8">
+        {/* OWNER QUICK NAVIGATION BAR */}
+        <nav
+          aria-label="Owner dashboard sections"
+          className="flex flex-wrap items-center gap-2 bg-[#09090C]/92 border border-[#22222A] p-2.5"
+        >
+          {[
+            { id: 'owner-store-status-section', label: 'STORE STATUS' },
+            { id: 'owner-preorders-section', label: 'PRE-ORDERS MANAGEMENT' },
+            { id: 'owner-preorder-products-section', label: 'PRODUCT PRE-ORDER SETTINGS' },
+            { id: 'owner-social-sounds-section', label: 'SOCIAL MEDIA & SOUNDS' },
+            { id: 'owner-orders-section', label: 'ALL ORDERS & RECEIPTS' },
+          ].map((navItem) => (
+            <button
+              key={navItem.id}
+              type="button"
+              onClick={() =>
+                document.getElementById(navItem.id)?.scrollIntoView({ behavior: 'smooth' })
+              }
+              className="px-3 py-1.5 text-[10px] uppercase tracking-[0.16em] border border-[#24242E] bg-black text-[#D4D4DC] hover:border-white hover:text-white transition-colors cursor-pointer"
+            >
+              {navItem.label}
+            </button>
+          ))}
+        </nav>
+
         {/* MASTER STORE OPEN / CLOSE CONTROL & OWNER SETTINGS */}
         <form
+          id="owner-store-status-section"
           onSubmit={handleSaveOwnerSettings}
           className="bg-[#09090C]/92 border border-[#24242E] p-6 sm:p-7 space-y-6"
         >
@@ -984,6 +1034,38 @@ export function OwnerAppPage({ initialMode }: { initialMode?: 'login' | 'claim' 
           </div>
         </section>
 
+        {/* OWNER PRE-ORDERS MANAGEMENT SECTION */}
+        <section
+          id="owner-preorders-section"
+          className="bg-[#09090C]/92 border border-[#22222A] p-6 space-y-5"
+        >
+          <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 border-b border-[#1D1D24] pb-4">
+            <div>
+              <div className="flex items-center gap-2">
+                <CalendarClock className="h-4 w-4 text-[#C26B6E]" />
+                <h2 className="font-editorial text-2xl text-white">
+                  Pre-Orders Queue &amp; Manual Bank Transfers
+                </h2>
+              </div>
+              <p className="text-xs text-[#8E8E99] mt-0.5">
+                Verify bank transfers, reject invalid receipts to release slots, update pre-order fulfillment status, and audit full history.
+              </p>
+            </div>
+          </div>
+
+          <PreOrdersManagerPanel
+            roleLabel="Owner"
+            onViewOrder={(order) => setSelectedReceiptId(order.id)}
+            onToast={showToast}
+          />
+        </section>
+
+        {/* OWNER-ONLY PRODUCT PRE-ORDER CONTROLS */}
+        <OwnerProductPreOrdersPanel onToast={showToast} />
+
+        {/* OWNER-ONLY SOCIAL MEDIA LINKS (13 PLATFORMS) & DASHBOARD NOTIFICATION SOUNDS */}
+        <OwnerSocialAndSoundsPanel onToast={showToast} />
+
         {/* FULL ORDER HISTORY & RECEIPT MANAGEMENT */}
         <section
           id="owner-orders-section"
@@ -1057,11 +1139,20 @@ export function OwnerAppPage({ initialMode }: { initialMode?: 'login' | 'claim' 
                           <span className="text-xs font-semibold uppercase tracking-[0.16em] text-white tabular-nums">
                             {order.orderNumber}
                           </span>
+                          {order.isPreOrder && (
+                            <span className="bg-white text-black px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-[0.16em]">
+                              PRE-ORDER
+                            </span>
+                          )}
                           <span
                             className={`inline-flex items-center gap-1 px-2 py-0.5 text-[9px] uppercase tracking-[0.16em] border ${
                               isPaid
                                 ? 'border-emerald-500/40 text-emerald-400'
-                                : order.paymentStatus === 'whatsapp_order'
+                                : order.paymentStatus === 'payment_rejected' ||
+                                  order.paymentStatus === 'failed'
+                                ? 'border-red-500/40 text-red-400'
+                                : order.paymentStatus === 'whatsapp_order' ||
+                                  order.paymentStatus === 'payment_submitted'
                                 ? 'border-white/40 text-white'
                                 : 'border-[#C26B6E]/40 text-[#C26B6E]'
                             }`}
@@ -1073,6 +1164,12 @@ export function OwnerAppPage({ initialMode }: { initialMode?: 'login' | 'claim' 
                             )}
                             {order.paymentStatus === 'whatsapp_order'
                               ? 'WHATSAPP ORDER'
+                              : order.paymentStatus === 'awaiting_bank_transfer'
+                              ? 'AWAITING TRANSFER'
+                              : order.paymentStatus === 'payment_submitted'
+                              ? 'TRANSFER SUBMITTED'
+                              : order.paymentStatus === 'payment_rejected'
+                              ? 'PAYMENT REJECTED'
                               : order.paymentStatus === 'verified_paid'
                               ? 'VERIFIED PAID'
                               : order.paymentStatus === 'failed'
@@ -1080,7 +1177,7 @@ export function OwnerAppPage({ initialMode }: { initialMode?: 'login' | 'claim' 
                               : 'PENDING NARDOPAY'}
                           </span>
                           <span className="inline-flex items-center px-2 py-0.5 text-[9px] uppercase tracking-[0.16em] border border-[#2A2A34] text-[#B5B5C0]">
-                            STATUS: {order.status}
+                            STATUS: {(order.fulfillmentStatus || order.status).replace(/_/g, ' ')}
                           </span>
                           <span className="text-[10px] text-[#7E7E8A]">
                             {new Date(order.createdAt).toLocaleString()}

@@ -41,6 +41,7 @@ import {
   formatMoneyInRegion,
   getEffectivePrice,
   getEffectiveProductWithShowcase,
+  getProductPurchaseInfo,
   normalizeProductCategory,
   resolveStorefrontProductImage,
 } from '../lib/clubData.ts';
@@ -160,7 +161,7 @@ export function StorePage() {
       if (selectedCategory !== 'ALL PIECES' && normalizedCat !== selectedCategory) {
         return false;
       }
-      if (inStockOnly && p.stock <= 0) return false;
+      if (inStockOnly && !getProductPurchaseInfo(p, settings).canPurchase) return false;
       if (q) {
         const hay = `${p.title} ${normalizedCat} ${p.description}`.toLowerCase();
         if (!hay.includes(q)) return false;
@@ -231,25 +232,28 @@ export function StorePage() {
   };
 
   const handleQuickAddToCart = (product: ClubProduct) => {
-    if (product.stock <= 0) return;
+    const info = getProductPurchaseInfo(product, settings);
+    if (!info.canPurchase || info.maxQty <= 0) return;
     const defaultSize: SizeOption = product.sizes[0] || 'M';
     const inCartForProduct = cart
       .filter((c) => c.productId === product.id)
       .reduce((sum, c) => sum + c.quantity, 0);
-    if (inCartForProduct < product.stock) {
+    if (inCartForProduct < info.maxQty) {
       addToCart(product.id, defaultSize, 1);
     }
     setCartOpen(true);
   };
 
   const handleAddToCartFromModal = () => {
-    if (!activeProduct || activeProduct.stock <= 0) return;
+    if (!activeProduct) return;
+    const info = getProductPurchaseInfo(activeProduct, settings);
+    if (!info.canPurchase || info.maxQty <= 0) return;
     const inCartOtherSizes = cart
       .filter((c) => c.productId === activeProduct.id && c.size !== selectedSize)
       .reduce((sum, c) => sum + c.quantity, 0);
     const inCartSameSize =
       cart.find((c) => c.productId === activeProduct.id && c.size === selectedSize)?.quantity || 0;
-    const remainingCapacity = Math.max(0, activeProduct.stock - inCartOtherSizes - inCartSameSize);
+    const remainingCapacity = Math.max(0, info.maxQty - inCartOtherSizes - inCartSameSize);
     if (remainingCapacity > 0) {
       addToCart(activeProduct.id, selectedSize, Math.min(detailQty, remainingCapacity));
     }
@@ -258,12 +262,14 @@ export function StorePage() {
   };
 
   const handleBuyNowFromModal = () => {
-    if (!activeProduct || activeProduct.stock <= 0) return;
+    if (!activeProduct) return;
+    const info = getProductPurchaseInfo(activeProduct, settings);
+    if (!info.canPurchase || info.maxQty <= 0) return;
     setCheckoutEntries([
       {
         product: activeProduct,
         size: selectedSize,
-        quantity: detailQty,
+        quantity: Math.min(detailQty, info.maxQty),
       },
     ]);
     setCheckoutClearCart(false);
@@ -547,6 +553,7 @@ export function StorePage() {
                 const isDiscounted =
                   product.onSale && product.salePrice > 0 && product.oldPrice > product.salePrice;
                 const displayPrice = getEffectivePrice(product);
+                const purchaseInfo = getProductPurchaseInfo(product, settings);
                 const displayImg = resolveStorefrontProductImage(product.imageUrl);
                 const displayBackImg = product.backImageUrl
                   ? resolveStorefrontProductImage(product.backImageUrl)
@@ -592,6 +599,12 @@ export function StorePage() {
                       </span>
                     )}
 
+                    {purchaseInfo.isPreOrder && (
+                      <span className="absolute top-2 right-2 z-20 bg-white text-black px-2 py-0.5 text-[9px] font-bold uppercase tracking-[0.18em]">
+                        PRE-ORDER
+                      </span>
+                    )}
+
                     <NormalizedProductStage
                       product={product}
                       displayImg={displayImg}
@@ -599,7 +612,7 @@ export function StorePage() {
                       isAboveFold={isAboveFold}
                     />
 
-                    {/* Editorial Title, Price & ADD TO CART Button */}
+                    {/* Editorial Title, Price & ADD TO CART / PRE-ORDER Button */}
                     <div
                       className={`w-full flex flex-col space-y-2 pt-1 ${
                         storefront.cardTextAlign === 'left'
@@ -644,6 +657,15 @@ export function StorePage() {
                         )}
                       </div>
 
+                      {purchaseInfo.isPreOrder && (
+                        <p className="text-[9px] uppercase tracking-[0.16em] text-[#9A9AA6] tabular-nums">
+                          {purchaseInfo.expectedShippingDate
+                            ? `Ships ${purchaseInfo.expectedShippingDate}`
+                            : 'Pre-Order Release'}{' '}
+                          • {purchaseInfo.remaining} left
+                        </p>
+                      )}
+
                       <div
                         className={`pt-1.5 w-full flex ${
                           storefront.cardTextAlign === 'left' ? 'justify-start' : 'justify-center'
@@ -651,20 +673,26 @@ export function StorePage() {
                       >
                         <button
                           type="button"
-                          disabled={product.stock <= 0}
+                          disabled={!purchaseInfo.canPurchase}
                           onClick={(e) => {
                             e.stopPropagation();
                             handleQuickAddToCart(product);
                           }}
                           style={{ borderRadius: design.buttonRadius || '0px' }}
                           className={`w-full max-w-[168px] border py-2 px-3 text-[10px] font-semibold uppercase tracking-[0.22em] transition-colors ${
-                            product.stock <= 0
+                            !purchaseInfo.canPurchase
                               ? 'border-white/10 text-[#666670] cursor-not-allowed'
                               : 'border-white/30 bg-black/55 text-white hover:border-white hover:bg-white hover:text-black cursor-pointer'
                           }`}
                         >
-                          {product.stock <= 0
-                            ? storefront.soldOutButtonText || 'SOLD OUT'
+                          {!purchaseInfo.canPurchase
+                            ? purchaseInfo.isPreOrder
+                              ? purchaseInfo.reason?.toUpperCase().includes('SOLD OUT')
+                                ? 'PRE-ORDER FULL'
+                                : 'UNAVAILABLE'
+                              : storefront.soldOutButtonText || 'SOLD OUT'
+                            : purchaseInfo.isPreOrder
+                            ? 'PRE-ORDER NOW'
                             : storefront.addToCartButtonText || 'ADD TO CART'}
                         </button>
                       </div>
@@ -919,13 +947,23 @@ export function StorePage() {
                 )}
               </div>
 
+              {(() => {
+                const activePurchaseInfo = getProductPurchaseInfo(activeProduct, settings);
+                return (
               <div className="p-6 sm:p-8 flex flex-col justify-between space-y-6">
                 <div className="space-y-4">
-                  {storefront.showCategoryInModal !== false && (
-                    <p className="text-[10px] uppercase tracking-[0.24em] text-[#888892]">
-                      {normalizeProductCategory(activeProduct.category, activeProduct.title)}
-                    </p>
-                  )}
+                  <div className="flex flex-wrap items-center gap-2">
+                    {storefront.showCategoryInModal !== false && (
+                      <p className="text-[10px] uppercase tracking-[0.24em] text-[#888892]">
+                        {normalizeProductCategory(activeProduct.category, activeProduct.title)}
+                      </p>
+                    )}
+                    {activePurchaseInfo.isPreOrder && (
+                      <span className="bg-white text-black px-2 py-0.5 text-[9px] font-bold uppercase tracking-[0.18em]">
+                        PRE-ORDER
+                      </span>
+                    )}
+                  </div>
                   <h2 className="text-lg sm:text-xl font-semibold uppercase tracking-[0.14em] text-white">
                     {activeProduct.title}
                   </h2>
@@ -970,12 +1008,49 @@ export function StorePage() {
                     </p>
                   )}
 
+                  {activePurchaseInfo.isPreOrder && (
+                    <div className="border border-[#2A2A34] bg-[#070709] p-3.5 space-y-1.5 text-[11px]">
+                      <div className="flex items-center justify-between">
+                        <span className="text-[10px] font-bold uppercase tracking-[0.18em] text-white">
+                          PRE-ORDER ALLOCATION
+                        </span>
+                        <span className="text-[10px] uppercase tracking-[0.14em] text-[#D4D4DC] tabular-nums">
+                          {activePurchaseInfo.remaining} / {activePurchaseInfo.maxPreOrders} LEFT
+                        </span>
+                      </div>
+                      <p className="text-[#B5B5C2]">
+                        Expected Shipping Date:{' '}
+                        <span className="text-white font-medium">
+                          {activePurchaseInfo.expectedShippingDate || 'Confirmed Upon Production'}
+                        </span>
+                      </p>
+                      {activePurchaseInfo.endDate && (
+                        <p className="text-[10px] uppercase tracking-[0.14em] text-[#888892]">
+                          Window Closes: {activePurchaseInfo.endDate.slice(0, 10)}
+                        </p>
+                      )}
+                      <p className="text-[11px] text-[#D4D4DC] border-t border-[#1A1A22] pt-2 leading-relaxed">
+                        {activePurchaseInfo.upfrontPaymentNotice ||
+                          'Full payment upfront is required to secure a pre-order allocation.'}
+                      </p>
+                      {!activePurchaseInfo.canPurchase && activePurchaseInfo.reason && (
+                        <p className="text-[10px] uppercase tracking-[0.16em] text-red-400 font-semibold pt-1">
+                          {activePurchaseInfo.reason}
+                        </p>
+                      )}
+                    </div>
+                  )}
+
                   <div className="pt-2 space-y-2.5">
                     <div className="flex items-center justify-between text-[10px] uppercase tracking-[0.2em] text-[#888892]">
                       <span>SELECT SIZE</span>
                       {storefront.showStockCountInModal !== false && (
                         <span>
-                          {activeProduct.stock > 0
+                          {activePurchaseInfo.isPreOrder
+                            ? activePurchaseInfo.canPurchase
+                              ? `${activePurchaseInfo.remaining} PRE-ORDER SLOTS LEFT`
+                              : activePurchaseInfo.reason?.toUpperCase() || 'PRE-ORDER CLOSED'
+                            : activeProduct.stock > 0
                             ? `${activeProduct.stock} IN STOCK`
                             : 'OUT OF STOCK'}
                         </span>
@@ -1006,7 +1081,7 @@ export function StorePage() {
                     </div>
                   </div>
 
-                  {activeProduct.stock > 0 && (
+                  {activePurchaseInfo.canPurchase && activePurchaseInfo.maxQty > 0 && (
                     <div className="pt-1 flex items-center justify-between">
                       <span className="text-[10px] uppercase tracking-[0.2em] text-[#888892]">
                         QUANTITY
@@ -1021,14 +1096,15 @@ export function StorePage() {
                           <Minus className="h-3.5 w-3.5" />
                         </button>
                         <span className="w-10 text-center text-xs tabular-nums">
-                          {detailQty}
+                          {Math.min(detailQty, activePurchaseInfo.maxQty)}
                         </span>
                         <button
                           type="button"
+                          disabled={detailQty >= activePurchaseInfo.maxQty}
                           onClick={() =>
-                            setDetailQty((q) => Math.min(activeProduct.stock, q + 1))
+                            setDetailQty((q) => Math.min(activePurchaseInfo.maxQty, q + 1))
                           }
-                          className="p-2.5 text-[#888892] hover:text-white cursor-pointer"
+                          className="p-2.5 text-[#888892] hover:text-white disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
                           aria-label="Increase quantity"
                         >
                           <Plus className="h-3.5 w-3.5" />
@@ -1039,13 +1115,15 @@ export function StorePage() {
                 </div>
 
                 <div className="space-y-2.5 pt-2">
-                  {activeProduct.stock <= 0 ? (
+                  {!activePurchaseInfo.canPurchase ? (
                     <button
                       type="button"
                       disabled
                       className="w-full bg-[#1A1A20] text-[#666670] py-3.5 text-xs font-semibold uppercase tracking-[0.22em] cursor-not-allowed"
                     >
-                      {storefront.soldOutButtonText || 'SOLD OUT'}
+                      {activePurchaseInfo.isPreOrder
+                        ? activePurchaseInfo.reason?.toUpperCase() || 'PRE-ORDER CLOSED'
+                        : storefront.soldOutButtonText || 'SOLD OUT'}
                     </button>
                   ) : (
                     <>
@@ -1055,7 +1133,9 @@ export function StorePage() {
                         style={{ borderRadius: design.buttonRadius || '0px' }}
                         className="w-full bg-white text-black hover:bg-[#E5E5E5] py-3.5 text-xs font-semibold uppercase tracking-[0.22em] transition-colors cursor-pointer"
                       >
-                        {storefront.buyNowButtonText || 'BUY NOW'}
+                        {activePurchaseInfo.isPreOrder
+                          ? 'PRE-ORDER NOW'
+                          : storefront.buyNowButtonText || 'BUY NOW'}
                       </button>
                       <button
                         type="button"
@@ -1063,12 +1143,16 @@ export function StorePage() {
                         style={{ borderRadius: design.buttonRadius || '0px' }}
                         className="w-full border border-[#2C2C34] bg-black hover:border-white text-white py-3.5 text-xs font-semibold uppercase tracking-[0.22em] transition-colors cursor-pointer"
                       >
-                        {storefront.addToCartButtonText || 'ADD TO CART'}
+                        {activePurchaseInfo.isPreOrder
+                          ? 'ADD PRE-ORDER TO BAG'
+                          : storefront.addToCartButtonText || 'ADD TO CART'}
                       </button>
                     </>
                   )}
                 </div>
               </div>
+                );
+              })()}
             </div>
           </div>
         </div>
@@ -1116,11 +1200,14 @@ export function StorePage() {
               ) : (
                 resolvedCartEntries.map((entry) => {
                   const unitPrice = getEffectivePrice(entry.product);
+                  const purchaseInfo = getProductPurchaseInfo(entry.product, settings);
                   const totalInCartForProduct = cart
                     .filter((c) => c.productId === entry.product.id)
                     .reduce((sum, c) => sum + c.quantity, 0);
                   const atMaxStock =
-                    entry.product.stock <= 0 || totalInCartForProduct >= entry.product.stock;
+                    !purchaseInfo.canPurchase ||
+                    purchaseInfo.maxQty <= 0 ||
+                    totalInCartForProduct >= purchaseInfo.maxQty;
                   return (
                     <div
                       key={`${entry.product.id}-${entry.size}`}
@@ -1146,10 +1233,22 @@ export function StorePage() {
                             </p>
                             <p className="text-[10px] uppercase tracking-[0.18em] text-[#888892] mt-1">
                               SIZE: {entry.size}
-                              {entry.product.stock <= 0 && (
-                                <span className="ml-2 text-red-400">• OUT OF STOCK</span>
+                              {purchaseInfo.isPreOrder && (
+                                <span className="ml-2 bg-white text-black px-1.5 py-0.5 text-[8px] font-bold">
+                                  PRE-ORDER
+                                </span>
+                              )}
+                              {!purchaseInfo.canPurchase && (
+                                <span className="ml-2 text-red-400">
+                                  • {purchaseInfo.isPreOrder ? 'UNAVAILABLE' : 'OUT OF STOCK'}
+                                </span>
                               )}
                             </p>
+                            {purchaseInfo.isPreOrder && (
+                              <p className="text-[10px] text-[#9A9AA6] mt-0.5">
+                                Ships {purchaseInfo.expectedShippingDate || 'TBA'}
+                              </p>
+                            )}
                           </div>
                           <button
                             type="button"
@@ -1215,6 +1314,11 @@ export function StorePage() {
 
             {resolvedCartEntries.length > 0 && (
               <div className="px-6 py-5 border-t border-[#1E1E24] bg-[#070709] space-y-4">
+                {resolvedCartEntries.some((e) => Boolean(e.product.preOrder?.enabled)) && (
+                  <p className="border border-[#26262E] bg-[#0C0C10] px-3 py-2 text-[10px] uppercase tracking-[0.14em] text-[#D4D4DC]">
+                    Pre-Order items require full payment upfront at checkout.
+                  </p>
+                )}
                 <div className="space-y-1.5 text-xs">
                   <div className="flex justify-between text-[#888892]">
                     <span className="uppercase tracking-[0.18em]">SUBTOTAL</span>

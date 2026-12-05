@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
+  CalendarClock,
   Check,
   CheckCircle2,
   ChevronLeft,
@@ -48,8 +49,13 @@ import {
 } from '../components/NormalizedProductStage.tsx';
 import { NotificationCenter } from '../components/NotificationCenter.tsx';
 import { OrderReceiptModal } from '../components/OrderReceiptModal.tsx';
+import { PreOrdersManagerPanel } from '../components/PreOrdersManagerPanel.tsx';
 import { StorefrontFeatureSettingsPanel } from '../components/StorefrontFeatureSettingsPanel.tsx';
 import { WebsiteEditorPanel } from '../components/WebsiteEditorPanel.tsx';
+import {
+  getPreOrderAvailability,
+  normalizeProductPreOrderConfig,
+} from '../config/ownerControlsSchema.ts';
 import {
   fetchAdminIntegrations,
   sendResendEmail,
@@ -84,6 +90,7 @@ type AdminTab =
   | 'early_access'
   | 'products'
   | 'orders'
+  | 'preorders'
   | 'integrations';
 type AdminOrderFilter =
   | 'all'
@@ -305,17 +312,21 @@ export function AdminDashboardPage({ initialMode }: { initialMode?: 'login' | 'c
       tabParam === 'early_access' ||
       tabParam === 'products' ||
       tabParam === 'orders' ||
+      tabParam === 'preorders' ||
       tabParam === 'integrations'
     ) {
       setActiveTab(tabParam);
     }
     if (orderParam) {
-      setActiveTab('orders');
+      setActiveTab(tabParam === 'preorders' ? 'preorders' : 'orders');
       if (state.orders.length > 0) {
         const found = state.orders.find(
           (o) => o.id === orderParam || o.orderNumber === orderParam
         );
         if (found) {
+          if (tabParam === 'preorders' || found.isPreOrder) {
+            setActiveTab('preorders');
+          }
           setSelectedReceiptId(found.id);
           adminDeepLinkRef.current = sig;
         }
@@ -861,13 +872,18 @@ export function AdminDashboardPage({ initialMode }: { initialMode?: 'login' | 'c
   };
 
   const handleSelectNotification = (notif: OwnerNotification) => {
+    const isPreOrderNotif =
+      notif.targetSection === 'preorders' ||
+      notif.type === 'preorder_new' ||
+      notif.type === 'preorder_shipped';
+
     if (notif.orderId || notif.orderNumber) {
-      setActiveTab('orders');
       const found = state.orders.find(
         (o) =>
           (notif.orderId && o.id === notif.orderId) ||
           (notif.orderNumber && o.orderNumber === notif.orderNumber)
       );
+      setActiveTab(isPreOrderNotif || found?.isPreOrder ? 'preorders' : 'orders');
       if (found) {
         setSelectedReceiptId(found.id);
       } else if (notif.orderNumber) {
@@ -875,7 +891,9 @@ export function AdminDashboardPage({ initialMode }: { initialMode?: 'login' | 'c
       }
       return;
     }
-    if (notif.targetSection === 'early_access') {
+    if (isPreOrderNotif) {
+      setActiveTab('preorders');
+    } else if (notif.targetSection === 'early_access') {
       setActiveTab('early_access');
     } else if (notif.targetSection === 'products') {
       setActiveTab('products');
@@ -1196,6 +1214,7 @@ export function AdminDashboardPage({ initialMode }: { initialMode?: 'login' | 'c
               { id: 'settings' as AdminTab, label: 'Store & Visuals', icon: Settings },
               { id: 'early_access' as AdminTab, label: 'Early Access & Passwords', icon: KeyRound },
               { id: 'products' as AdminTab, label: 'Products Manager', icon: Package },
+              { id: 'preorders' as AdminTab, label: 'PRE-ORDERS', icon: CalendarClock },
               { id: 'orders' as AdminTab, label: 'Orders & Receipts', icon: ShoppingBag },
               { id: 'integrations' as AdminTab, label: 'Integrations & Security', icon: CreditCard },
             ].map((tab) => {
@@ -2356,15 +2375,22 @@ export function AdminDashboardPage({ initialMode }: { initialMode?: 'login' | 'c
                                 : product.stock}
                             </span>
                           </p>
-                          <span
-                            className={`px-1.5 py-0.5 text-[9px] uppercase tracking-[0.14em] border ${
-                              product.active !== false
-                                ? 'border-emerald-500/40 text-emerald-400'
-                                : 'border-[#33333E] text-[#888892]'
-                            }`}
-                          >
-                            {product.active !== false ? 'STORE + 3D' : 'HIDDEN'}
-                          </span>
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            {product.preOrder?.enabled && (
+                              <span className="px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-[0.14em] bg-white text-black">
+                                PRE-ORDER
+                              </span>
+                            )}
+                            <span
+                              className={`px-1.5 py-0.5 text-[9px] uppercase tracking-[0.14em] border ${
+                                product.active !== false
+                                  ? 'border-emerald-500/40 text-emerald-400'
+                                  : 'border-[#33333E] text-[#888892]'
+                              }`}
+                            >
+                              {product.active !== false ? 'STORE + 3D' : 'HIDDEN'}
+                            </span>
+                          </div>
                         </div>
                       </div>
                     </div>
@@ -2546,14 +2572,21 @@ export function AdminDashboardPage({ initialMode }: { initialMode?: 'login' | 'c
                             <span className="text-xs font-semibold uppercase tracking-[0.16em] text-white tabular-nums">
                               {order.orderNumber}
                             </span>
+                            {order.isPreOrder && (
+                              <span className="bg-white text-black px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-[0.16em]">
+                                PRE-ORDER
+                              </span>
+                            )}
                             <span
                               className={`inline-flex items-center gap-1 px-2 py-0.5 text-[9px] uppercase tracking-[0.16em] border ${
                                 isPaid
                                   ? 'border-emerald-500/40 text-emerald-400'
-                                  : order.paymentStatus === 'whatsapp_order'
-                                  ? 'border-white/40 text-white'
-                                  : order.paymentStatus === 'failed'
+                                  : order.paymentStatus === 'payment_rejected' ||
+                                    order.paymentStatus === 'failed'
                                   ? 'border-red-500/40 text-red-400'
+                                  : order.paymentStatus === 'whatsapp_order' ||
+                                    order.paymentStatus === 'payment_submitted'
+                                  ? 'border-white/40 text-white'
                                   : 'border-[#C26B6E]/40 text-[#C26B6E]'
                               }`}
                             >
@@ -2564,6 +2597,12 @@ export function AdminDashboardPage({ initialMode }: { initialMode?: 'login' | 'c
                               )}
                               {order.paymentStatus === 'whatsapp_order'
                                 ? 'WHATSAPP ORDER'
+                                : order.paymentStatus === 'awaiting_bank_transfer'
+                                ? 'AWAITING TRANSFER'
+                                : order.paymentStatus === 'payment_submitted'
+                                ? 'TRANSFER SUBMITTED'
+                                : order.paymentStatus === 'payment_rejected'
+                                ? 'PAYMENT REJECTED'
                                 : order.paymentStatus === 'verified_paid'
                                 ? 'VERIFIED PAID'
                                 : order.paymentStatus === 'failed'
@@ -2579,7 +2618,7 @@ export function AdminDashboardPage({ initialMode }: { initialMode?: 'login' | 'c
                                   : 'border-[#2A2A34] text-[#B5B5C0]'
                               }`}
                             >
-                              STATUS: {order.status}
+                              STATUS: {(order.fulfillmentStatus || order.status).replace(/_/g, ' ')}
                             </span>
                             <span className="text-[10px] text-[#7E7E8A]">
                               {new Date(order.createdAt).toLocaleString()}
@@ -2831,6 +2870,26 @@ export function AdminDashboardPage({ initialMode }: { initialMode?: 'login' | 'c
                 })}
               </div>
             )}
+          </div>
+        )}
+
+        {/* TAB 4B: PRE-ORDERS QUEUE & VERIFICATION */}
+        {activeTab === 'preorders' && (
+          <div className="space-y-6">
+            <div>
+              <h1 className="font-editorial text-3xl sm:text-4xl font-medium tracking-tight">
+                Pre-Orders &amp; Allocation Queue
+              </h1>
+              <p className="mt-1.5 text-xs text-[#8E8E99]">
+                Inspect pre-order reservations, verify manual WhatsApp bank transfers, reject invalid payments to release slots, and update pre-order fulfillment status. Product pre-order rules remain controlled exclusively by the Owner.
+              </p>
+            </div>
+
+            <PreOrdersManagerPanel
+              roleLabel="Admin"
+              onViewOrder={(order) => setSelectedReceiptId(order.id)}
+              onToast={showToast}
+            />
           </div>
         )}
 
@@ -3788,6 +3847,85 @@ export function AdminDashboardPage({ initialMode }: { initialMode?: 'login' | 'c
                     </div>
                   </div>
                 )}
+
+                {/* Read-Only Owner-Controlled Pre-Order Allocation Summary */}
+                {(() => {
+                  const cfg = normalizeProductPreOrderConfig(editingProduct.preOrder);
+                  const avail = getPreOrderAvailability(
+                    cfg,
+                    state.settings.ownerPreOrderSettings?.preOrdersEnabledGlobally !== false
+                  );
+                  const isLockedByOwner = Boolean(
+                    state.settings.ownerPreOrderSettings?.ownerLockProductPreOrderEdits ||
+                      cfg.ownerLocked
+                  );
+                  return (
+                    <div className="bg-black border border-[#22222C] p-4 space-y-2">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-2">
+                          <Lock className="h-3.5 w-3.5 text-[#C26B6E]" />
+                          <span className="text-[10px] font-semibold uppercase tracking-[0.2em] text-white">
+                            PRE-ORDER CONFIGURATION (OWNER-CONTROLLED)
+                          </span>
+                        </div>
+                        <span
+                          className={`px-2 py-0.5 text-[9px] uppercase tracking-[0.16em] border ${
+                            isLockedByOwner
+                              ? 'border-[#C26B6E]/60 text-[#C26B6E]'
+                              : cfg.enabled
+                              ? 'border-white text-white'
+                              : 'border-[#2E2E3A] text-[#888892]'
+                          }`}
+                        >
+                          {isLockedByOwner
+                            ? 'LOCKED BY OWNER'
+                            : cfg.enabled
+                            ? 'PRE-ORDER ACTIVE'
+                            : 'DISABLED'}
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-[#8E8E99]">
+                        Pre-order availability, caps, windows, and shipping dates are managed strictly inside the Owner Command App (/owner).
+                      </p>
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-1 text-[11px]">
+                        <div className="bg-[#09090C] border border-[#1E1E24] px-2.5 py-1.5">
+                          <span className="block text-[9px] uppercase tracking-[0.16em] text-[#7A7A86]">
+                            STATUS
+                          </span>
+                          <span className="text-white">
+                            {cfg.enabled ? 'Enabled' : 'Disabled'}
+                          </span>
+                        </div>
+                        <div className="bg-[#09090C] border border-[#1E1E24] px-2.5 py-1.5">
+                          <span className="block text-[9px] uppercase tracking-[0.16em] text-[#7A7A86]">
+                            ALLOCATION
+                          </span>
+                          <span className="text-white tabular-nums">
+                            {avail.reservedCount} / {avail.maxPreOrders} ({avail.remaining} left)
+                          </span>
+                        </div>
+                        <div className="bg-[#09090C] border border-[#1E1E24] px-2.5 py-1.5">
+                          <span className="block text-[9px] uppercase tracking-[0.16em] text-[#7A7A86]">
+                            WINDOW
+                          </span>
+                          <span className="text-white">
+                            {cfg.startDate || cfg.endDate
+                              ? `${cfg.startDate || 'Now'} → ${cfg.endDate || 'Open'}`
+                              : 'No date limit'}
+                          </span>
+                        </div>
+                        <div className="bg-[#09090C] border border-[#1E1E24] px-2.5 py-1.5">
+                          <span className="block text-[9px] uppercase tracking-[0.16em] text-[#7A7A86]">
+                            EXPECTED SHIP
+                          </span>
+                          <span className="text-white">
+                            {cfg.expectedShippingDate || 'Not set'}
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })()}
 
                 <div className="flex justify-end gap-3 pt-2">
                   <button

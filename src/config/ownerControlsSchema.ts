@@ -31,11 +31,15 @@ export const VALID_SOCIAL_PLATFORM_IDS = new Set<SocialPlatformId>(
   SOCIAL_PLATFORM_CATALOG.map((p) => p.platform)
 );
 
-export function sanitizeOwnerSocialUrl(rawUrl: unknown): string {
+export function sanitizeOwnerSocialUrl(rawUrl: unknown, platform?: SocialPlatformId): string {
   const val = typeof rawUrl === 'string' ? rawUrl.trim() : '';
   if (!val) return '';
   if (/^javascript:/i.test(val) || /^data:/i.test(val) || /^vbscript:/i.test(val)) {
     return '';
+  }
+  if (platform === 'whatsapp' && /^\+?[0-9][0-9\s\-()]{5,}$/.test(val)) {
+    const digits = val.replace(/[^\d]/g, '');
+    return digits.length >= 7 ? `https://wa.me/${digits}` : '';
   }
   if (/^(https?:\/\/|mailto:|tel:)/i.test(val)) {
     try {
@@ -75,7 +79,7 @@ export function normalizeOwnerSocialLinks(raw: unknown): OwnerSocialLinkEntry[] 
     byPlatform.set(rawPlat, {
       platform: rawPlat,
       label: typeof rec.label === 'string' && rec.label.trim() ? rec.label.trim().slice(0, 40) : undefined,
-      url: sanitizeOwnerSocialUrl(rec.url),
+      url: sanitizeOwnerSocialUrl(rec.url, rawPlat),
       enabled: Boolean(rec.enabled),
     });
   }
@@ -154,27 +158,27 @@ export function normalizeOwnerNotificationPrefs(raw: unknown): OwnerNotification
   const newOrderSound =
     typeof obj.newOrderSoundEnabled === 'boolean'
       ? obj.newOrderSoundEnabled
-      : DEFAULT_OWNER_NOTIFICATION_PREFS.newOrderSoundEnabled;
+      : Boolean(DEFAULT_OWNER_NOTIFICATION_PREFS.newOrderSoundEnabled);
   const preOrderSound =
     typeof obj.preOrderSoundEnabled === 'boolean'
       ? obj.preOrderSoundEnabled
-      : DEFAULT_OWNER_NOTIFICATION_PREFS.preOrderSoundEnabled;
+      : Boolean(DEFAULT_OWNER_NOTIFICATION_PREFS.preOrderSoundEnabled);
   const paymentSound =
     typeof obj.paymentSoundEnabled === 'boolean'
       ? obj.paymentSoundEnabled
-      : DEFAULT_OWNER_NOTIFICATION_PREFS.paymentSoundEnabled;
+      : Boolean(DEFAULT_OWNER_NOTIFICATION_PREFS.paymentSoundEnabled);
   const customerActivitySound =
     typeof obj.customerActivitySoundEnabled === 'boolean'
       ? obj.customerActivitySoundEnabled
       : typeof obj.otherSoundsEnabled === 'boolean'
       ? obj.otherSoundsEnabled
-      : DEFAULT_OWNER_NOTIFICATION_PREFS.customerActivitySoundEnabled;
+      : Boolean(DEFAULT_OWNER_NOTIFICATION_PREFS.customerActivitySoundEnabled);
   const importantAlertsSound =
     typeof obj.importantAlertsSoundEnabled === 'boolean'
       ? obj.importantAlertsSoundEnabled
       : typeof obj.otherSoundsEnabled === 'boolean'
       ? obj.otherSoundsEnabled
-      : DEFAULT_OWNER_NOTIFICATION_PREFS.importantAlertsSoundEnabled;
+      : Boolean(DEFAULT_OWNER_NOTIFICATION_PREFS.importantAlertsSoundEnabled);
 
   return {
     soundEnabled:

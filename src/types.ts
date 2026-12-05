@@ -331,6 +331,7 @@ export interface SchedulerStateResponse {
 export type OwnerNotificationType =
   | 'order_new'
   | 'preorder_new'
+  | 'preorder_shipped'
   | 'order_confirmed'
   | 'order_cancelled'
   | 'payment_submitted'

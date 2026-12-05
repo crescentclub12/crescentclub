@@ -182,7 +182,7 @@ test('Owner controls schema sanitizes URLs, supports all 13 social platforms, an
     'threads',
   ];
   assert.deepEqual(
-    SOCIAL_PLATFORM_CATALOG.map((p) => p.id),
+    SOCIAL_PLATFORM_CATALOG.map((p) => p.platform),
     expectedPlatforms
   );
 
@@ -201,15 +201,12 @@ test('Owner controls schema sanitizes URLs, supports all 13 social platforms, an
 
   const avail = getPreOrderAvailability(
     {
-      stock: 0,
-      preOrder: {
-        enabled: true,
-        maxPreOrders: 5,
-        reservedCount: 3,
-        expectedShippingDate: '2026-09-15',
-      },
+      enabled: true,
+      maxPreOrders: 5,
+      reservedCount: 3,
+      expectedShippingDate: '2026-09-15',
     },
-    { preOrdersEnabledGlobally: true }
+    true
   );
   assert.equal(avail.isPreOrder, true);
   assert.equal(avail.canOrder, true);
@@ -220,8 +217,8 @@ test('Cloudflare D1 Edge Worker + migration 0004: Pre-Orders capacity/verificati
   const sqlite = new DatabaseSync(':memory:');
   for (const mig of [
     '0001_initial_schema.sql',
-    '0002_order_management_audit.sql',
-    '0003_notifications_push.sql',
+    '0002_production_hardening.sql',
+    '0003_notifications_push_orders_3d.sql',
     '0004_preorders_social_sounds.sql',
   ]) {
     sqlite.exec(fs.readFileSync(path.join(process.cwd(), 'd1/migrations', mig), 'utf8'));
@@ -487,13 +484,24 @@ test('Cloudflare D1 Edge Worker + migration 0004: Pre-Orders capacity/verificati
   assert.equal((updatedProd.preOrder as Record<string, unknown>).maxPreOrders, 5);
   assert.equal((updatedProd.preOrder as Record<string, unknown>).reservedCount, 1);
 
-  // Notifications check: preorder_new + payment_submitted + payment_verified + payment_rejected
+  // Mark pre-order 1 as shipped -> emits preorder_shipped notification
+  const shipRes = await callEdge(env, `/api/club/admin/orders/${String(order1.id)}`, {
+    method: 'PATCH',
+    token: ownerToken,
+    body: { fulfillmentStatus: 'shipped' },
+  });
+  assert.equal(shipRes.status, 200);
+  assert.equal((shipRes.data.order as Record<string, unknown>).fulfillmentStatus, 'shipped');
+
+  // Notifications check: preorder_new + payment_submitted + payment_verified + payment_rejected + preorder_shipped
   const notifRes = await callEdge(env, '/api/club/notifications', { token: ownerToken });
   assert.equal(notifRes.status, 200);
   const notifs = notifRes.data.notifications as Array<Record<string, unknown>>;
   assert.ok(notifs.some((n) => n.type === 'preorder_new'));
   assert.ok(notifs.some((n) => n.type === 'payment_submitted'));
+  assert.ok(notifs.some((n) => n.type === 'payment_verified'));
   assert.ok(notifs.some((n) => n.type === 'payment_rejected'));
+  assert.ok(notifs.some((n) => n.type === 'preorder_shipped'));
 });
 
 test('Express Server parity: Pre-Order reservation, manual verify/reject, Owner 13 social icons & sound prefs isolation', async () => {

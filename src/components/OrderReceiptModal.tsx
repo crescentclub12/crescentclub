@@ -75,17 +75,28 @@ export function OrderReceiptModal({
   const isCancelled = order.status === 'cancelled';
   const isPaid = order.paymentStatus === 'verified_paid';
   const isWhatsAppOrder = order.paymentStatus === 'whatsapp_order';
-  const isPaymentFailed = order.paymentStatus === 'failed';
+  const isAwaitingBank = order.paymentStatus === 'awaiting_bank_transfer';
+  const isPaymentSubmitted = order.paymentStatus === 'payment_submitted';
+  const isPaymentRejected = order.paymentStatus === 'payment_rejected';
+  const isPaymentFailed = order.paymentStatus === 'failed' || isPaymentRejected;
 
   const paymentBadgeLabel = isPaid
     ? 'PAID (VERIFIED)'
+    : isPaymentSubmitted
+    ? 'PAYMENT SUBMITTED (VERIFYING)'
+    : isAwaitingBank
+    ? 'AWAITING BANK TRANSFER'
+    : isPaymentRejected
+    ? 'PAYMENT REJECTED'
     : isWhatsAppOrder
     ? 'WHATSAPP ORDER'
     : isPaymentFailed
     ? 'PAYMENT FAILED'
     : 'PENDING PAYMENT VERIFICATION';
 
-  const orderStatusLabel = (order.status || 'pending').toUpperCase();
+  const fulfillmentLabel = (order.fulfillmentStatus || order.status || 'pending')
+    .replace(/_/g, ' ')
+    .toUpperCase();
 
   const handlePrint = () => {
     if (!canPrint) return;
@@ -158,9 +169,16 @@ export function OrderReceiptModal({
               </p>
             </div>
             <div className="sm:text-right space-y-1">
-              <p className="text-xs font-semibold uppercase tracking-[0.16em] tabular-nums">
-                ORDER {order.orderNumber}
-              </p>
+              <div className="flex flex-wrap sm:justify-end items-center gap-2">
+                {order.isPreOrder && (
+                  <span className="bg-white text-black px-2 py-0.5 text-[9px] font-bold uppercase tracking-[0.18em]">
+                    PRE-ORDER
+                  </span>
+                )}
+                <p className="text-xs font-semibold uppercase tracking-[0.16em] tabular-nums">
+                  ORDER {order.orderNumber}
+                </p>
+              </div>
               <p className="text-[11px] text-[#9A9AA6] tabular-nums">
                 {new Date(order.createdAt).toLocaleString()}
               </p>
@@ -169,14 +187,16 @@ export function OrderReceiptModal({
                   className={`border px-2 py-0.5 ${
                     isCancelled
                       ? 'border-red-500/40 text-red-400'
-                      : order.status === 'confirmed' ||
-                        order.status === 'delivered' ||
-                        order.status === 'completed'
+                      : order.fulfillmentStatus === 'shipped' ||
+                        order.fulfillmentStatus === 'delivered' ||
+                        order.fulfillmentStatus === 'completed' ||
+                        order.fulfillmentStatus === 'preorder_confirmed' ||
+                        order.status === 'confirmed'
                       ? 'border-emerald-500/40 text-emerald-400'
                       : 'border-[#2E2E36] text-[#D4D4DC]'
                   }`}
                 >
-                  STATUS: {orderStatusLabel}
+                  FULFILLMENT: {fulfillmentLabel}
                 </span>
                 <span className="inline-flex items-center gap-1">
                   {isPaid ? (
@@ -190,6 +210,8 @@ export function OrderReceiptModal({
                         ? 'text-emerald-400'
                         : isPaymentFailed
                         ? 'text-red-400'
+                        : isPaymentSubmitted
+                        ? 'text-white font-semibold'
                         : 'text-[#C26B6E]'
                     }
                   >
@@ -199,6 +221,18 @@ export function OrderReceiptModal({
               </div>
             </div>
           </div>
+
+          {/* Payment Rejection Notice */}
+          {isPaymentRejected && (
+            <div className="border border-red-900/60 bg-red-950/25 p-4 text-xs space-y-1">
+              <p className="text-[10px] font-bold uppercase tracking-[0.18em] text-red-400">
+                PAYMENT REJECTED
+              </p>
+              <p className="text-[#E4D4D6]">
+                {order.paymentRejectionReason || 'Bank transfer could not be verified.'}
+              </p>
+            </div>
+          )}
 
           {/* Cancellation Notice (when cancelled) */}
           {isCancelled && (
@@ -268,13 +302,25 @@ export function OrderReceiptModal({
                     />
                   </div>
                   <div className="min-w-0 flex-1">
-                    <p className="text-xs font-semibold uppercase tracking-[0.1em] text-white truncate">
-                      {item.title}
-                    </p>
+                    <div className="flex items-center gap-2">
+                      <p className="text-xs font-semibold uppercase tracking-[0.1em] text-white truncate">
+                        {item.title}
+                      </p>
+                      {(item.isPreOrder || order.isPreOrder) && (
+                        <span className="bg-white text-black px-1.5 py-0.5 text-[8px] font-bold uppercase tracking-[0.14em] shrink-0">
+                          PRE-ORDER
+                        </span>
+                      )}
+                    </div>
                     <p className="text-[11px] text-[#888892] mt-0.5 tabular-nums">
                       Size: <span className="text-white">{item.size}</span> • Qty:{' '}
                       <span className="text-white">{item.quantity}</span> •{' '}
                       {formatMoney(item.unitPrice, order.currency)} each
+                      {(item.expectedShippingDate || order.expectedShippingDate) && (
+                        <span className="ml-2 text-[#D4D4DC]">
+                          • Ships {item.expectedShippingDate || order.expectedShippingDate}
+                        </span>
+                      )}
                     </p>
                   </div>
                   <div className="text-xs font-medium text-white tabular-nums">
@@ -293,12 +339,28 @@ export function OrderReceiptModal({
                 <span className="text-white">
                   {order.paymentMethod === 'nardo_pay'
                     ? 'NardoPay'
+                    : order.isPreOrder
+                    ? 'WhatsApp Bank Transfer'
                     : 'Order via WhatsApp'}
                 </span>
               </p>
+              {order.transferReference && (
+                <p>
+                  Transfer Ref:{' '}
+                  <span className="text-white font-mono-tabular">{order.transferReference}</span>
+                </p>
+              )}
               {order.paymentReference && (
                 <p>
                   Ref: <span className="text-white font-mono-tabular">{order.paymentReference}</span>
+                </p>
+              )}
+              {order.isPreOrder && (
+                <p>
+                  Expected Shipping:{' '}
+                  <span className="text-white">
+                    {order.expectedShippingDate || 'Confirmed Upon Production'}
+                  </span>
                 </p>
               )}
               <p>
