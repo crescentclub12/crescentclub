@@ -1,0 +1,12 @@
+name = "crescent-club-scheduler"
+main = "workers/scheduler.ts"
+compatibility_date = "2026-03-01"
+compatibility_flags = ["nodejs_compat"]
+
+[triggers]
+crons = ["*/5 * * * *"]
+
+[[d1_databases]]
+binding = "DB"
+database_name = "crescentclub-db"
+database_id = "ccb2a3ea-aff3-4ba1-ae1d-8c573b9c9644"

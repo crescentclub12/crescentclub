@@ -1,0 +1,6 @@
+{
+  "name": "CRESCENT CLUB® | Streetwear",
+  "description": "CRESCENT CLUB® — NOT MADE TO BLEND. Ultra-minimalist dark-mode luxury streetwear storefront with Early Access drop gate, Nardo Pay & WhatsApp checkout, and stealth Admin dashboard.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

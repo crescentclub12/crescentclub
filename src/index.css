@@ -1,0 +1,161 @@
+@import "tailwindcss";
+
+@layer base {
+  :root {
+    --font-sans: 'DM Sans', 'Helvetica Neue', Helvetica, Arial, sans-serif;
+    --font-serif: 'Playfair Display', Georgia, serif;
+    --font-mono: 'JetBrains Mono', monospace;
+  }
+
+  html,
+  body {
+    background-color: #060608;
+    color: #ffffff;
+    font-family: var(--font-sans);
+    overflow-x: hidden;
+  }
+
+  .font-editorial {
+    font-family: var(--font-serif);
+  }
+
+  .font-mono-tabular {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Dark, Dirty Black Industrial Concrete Streetwear Showroom Pattern */
+.crescent-camo-pattern,
+.crescent-industrial-pattern {
+  background-color: #060608;
+  background-image: url('/assets/images/dark_industrial_concrete.webp');
+  background-size: 512px 512px;
+  background-repeat: repeat;
+  background-position: center;
+}
+
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: #070709;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #232329;
+  border-radius: 3px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #3a3a44;
+}
+
+@media print {
+  body {
+    background: #ffffff !important;
+    color: #000000 !important;
+  }
+  body:not(:has(.print-area)) #root {
+    display: none !important;
+  }
+  .no-print {
+    display: none !important;
+  }
+  .print-area {
+    background: #ffffff !important;
+    color: #000000 !important;
+    border-color: #d4d4d4 !important;
+    box-shadow: none !important;
+  }
+  .print-area * {
+    color: #000000 !important;
+    border-color: #d4d4d4 !important;
+  }
+}
+
+@keyframes crescent-marquee {
+  0% {
+    transform: translate3d(0, 0, 0);
+  }
+  100% {
+    transform: translate3d(-50%, 0, 0);
+  }
+}
+
+.animate-crescent-marquee {
+  display: flex;
+  width: max-content;
+  animation: crescent-marquee var(--marquee-duration, 22s) linear infinite;
+}
+
+.marquee-pause-on-hover:hover .animate-crescent-marquee {
+  animation-play-state: paused;
+}
+
+@keyframes crescent-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.animate-crescent-fade-in {
+  animation: crescent-fade-in 0.45s ease-out both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-crescent-fade-in {
+    animation: none;
+  }
+}
+
+/* Scoped Public Storefront Theme Bridge (isolated from /admin & /owner) */
+.crescent-public-theme-root {
+  background-color: var(--cc-bg, #070709);
+  color: var(--cc-text, #ffffff);
+  font-family: var(--cc-font-sans, 'DM Sans', 'Helvetica Neue', Helvetica, Arial, sans-serif);
+  font-size: var(--cc-font-size-mobile, 15px);
+}
+
+@media (min-width: 640px) {
+  .crescent-public-theme-root {
+    font-size: var(--cc-font-size-desktop, 16px);
+  }
+}
+
+.crescent-public-theme-root[data-animations='off'] *,
+.crescent-public-theme-root[data-animations='off'] *::before,
+.crescent-public-theme-root[data-animations='off'] *::after {
+  animation-duration: 0.001ms !important;
+  transition-duration: 0.001ms !important;
+}
+
+.crescent-store-grid {
+  display: grid;
+  grid-template-columns: repeat(var(--cc-grid-cols-active, var(--cc-grid-cols-mobile, 2)), minmax(0, 1fr));
+  column-gap: var(--cc-grid-gap-active, var(--cc-grid-gap-mobile, 16px));
+  row-gap: calc(var(--cc-grid-gap-active, var(--cc-grid-gap-mobile, 16px)) * 2.5);
+}
+
+@media (min-width: 640px) {
+  .crescent-store-grid {
+    grid-template-columns: repeat(var(--cc-grid-cols-active, var(--cc-grid-cols-desktop, 3)), minmax(0, 1fr));
+    column-gap: var(--cc-grid-gap-active, var(--cc-grid-gap-desktop, 40px));
+    row-gap: calc(var(--cc-grid-gap-active, var(--cc-grid-gap-desktop, 40px)) * 1.5);
+  }
+}
+
+/* Custom cursor: hide the native one everywhere while it is active */
+html.has-custom-cursor,
+html.has-custom-cursor * {
+  cursor: none !important;
+}
