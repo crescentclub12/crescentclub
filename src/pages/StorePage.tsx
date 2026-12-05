@@ -690,50 +690,74 @@ export function StorePage() {
 
               <div className="my-auto py-6 grid grid-cols-1 lg:grid-cols-2 gap-6 lg:gap-8 items-stretch">
                 <div className="flex flex-col border border-white/80 p-3 sm:p-4 lg:min-h-[480px]">
-              <div
-                onClick={() => setImageZoomed((z) => !z)}
-                className={`relative aspect-[4/3] lg:aspect-auto lg:flex-1 w-full min-h-0 overflow-hidden flex items-center justify-center ${
-                  imageZoomed ? 'cursor-zoom-out' : 'cursor-zoom-in'
-                }`}
-              >
-                <img
-                  src={activeGallery[activeImageIdx] || activeProduct.imageUrl}
-                  alt={activeProduct.title}
-                  className={`h-full w-full object-contain transition-transform duration-300 ${
-                    imageZoomed ? 'scale-150' : 'scale-100'
-                  } ${!getProductPurchaseInfo(activeProduct, settings).canPurchase ? 'opacity-50' : ''}`}
-                />
-                {activeGallery.length > 1 && (
-                  <>
-                    <button
-                      type="button"
-                      aria-label="Previous product photo"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        setActiveImageIdx((i) => (i - 1 + activeGallery.length) % activeGallery.length);
-                        setImageZoomed(false);
-                      }}
-                      className="absolute left-1 top-1/2 -translate-y-1/2 p-2 text-white hover:text-[#B01220] cursor-pointer"
-                    >
-                      <ChevronLeft className="h-6 w-6" />
-                    </button>
-                    <button
-                      type="button"
-                      aria-label="Next product photo"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        setActiveImageIdx((i) => (i + 1) % activeGallery.length);
-                        setImageZoomed(false);
-                      }}
-                      className="absolute right-1 top-1/2 -translate-y-1/2 p-2 text-white hover:text-[#B01220] cursor-pointer"
-                    >
-                      <ChevronRight className="h-6 w-6" />
-                    </button>
-                  </>
-                )}
-              </div>
+              {activeProduct.isMystery ? (
+                <div
+                  className="relative aspect-[4/3] lg:aspect-auto lg:flex-1 w-full min-h-[320px] overflow-hidden flex flex-col items-center justify-center p-6 text-center shadow-2xl border border-white/15"
+                  style={{
+                    backgroundColor: activeProduct.mysteryConfig?.mysteryBgColor || '#000000',
+                  }}
+                >
+                  <span
+                    className="text-[96px] sm:text-[130px] font-extrabold drop-shadow-[0_0_35px_rgba(239,68,68,0.5)] select-none"
+                    style={{
+                      color: activeProduct.mysteryConfig?.questionMarkColor || '#ef4444',
+                    }}
+                  >
+                    ?
+                  </span>
+                  <span className="mt-4 text-xs uppercase tracking-[0.32em] text-white font-semibold">
+                    SECRET MYSTERY ARCHIVE PIECE
+                  </span>
+                  <p className="mt-2 text-[11px] text-[#A3A3AF] uppercase tracking-[0.16em] max-w-xs leading-relaxed">
+                    Exact contents are completely unknown before purchase. Final sale.
+                  </p>
+                </div>
+              ) : (
+                <div
+                  onClick={() => setImageZoomed((z) => !z)}
+                  className={`relative aspect-[4/3] lg:aspect-auto lg:flex-1 w-full min-h-0 overflow-hidden flex items-center justify-center ${
+                    imageZoomed ? 'cursor-zoom-out' : 'cursor-zoom-in'
+                  }`}
+                >
+                  <img
+                    src={activeGallery[activeImageIdx] || activeProduct.imageUrl}
+                    alt={activeProduct.title}
+                    className={`h-full w-full object-contain transition-transform duration-300 ${
+                      imageZoomed ? 'scale-150' : 'scale-100'
+                    } ${!getProductPurchaseInfo(activeProduct, settings).canPurchase ? 'opacity-50' : ''}`}
+                  />
+                  {activeGallery.length > 1 && (
+                    <>
+                      <button
+                        type="button"
+                        aria-label="Previous product photo"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setActiveImageIdx((i) => (i - 1 + activeGallery.length) % activeGallery.length);
+                          setImageZoomed(false);
+                        }}
+                        className="absolute left-1 top-1/2 -translate-y-1/2 p-2 text-white hover:text-[#B01220] cursor-pointer"
+                      >
+                        <ChevronLeft className="h-6 w-6" />
+                      </button>
+                      <button
+                        type="button"
+                        aria-label="Next product photo"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setActiveImageIdx((i) => (i + 1) % activeGallery.length);
+                          setImageZoomed(false);
+                        }}
+                        className="absolute right-1 top-1/2 -translate-y-1/2 p-2 text-white hover:text-[#B01220] cursor-pointer"
+                      >
+                        <ChevronRight className="h-6 w-6" />
+                      </button>
+                    </>
+                  )}
+                </div>
+              )}
 
-              {activeGallery.length > 1 && (
+              {!activeProduct.isMystery && activeGallery.length > 1 && (
                 <div className="mt-3 flex justify-center gap-2 overflow-x-auto pb-1">
                   {activeGallery.map((img, idx) => (
                     <button
