@@ -720,7 +720,7 @@ export function StorePage() {
                   }`}
                 >
                   <img
-                    src={activeGallery[activeImageIdx] || activeProduct.imageUrl}
+                    src={getCardImage(activeGallery[activeImageIdx] || activeProduct.imageUrl)}
                     alt={activeProduct.title}
                     className={`h-full w-full object-contain transition-transform duration-300 ${
                       imageZoomed ? 'scale-150' : 'scale-100'
