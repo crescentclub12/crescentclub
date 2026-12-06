@@ -161,6 +161,7 @@ export function AdminDashboardPage({ initialMode }: { initialMode?: 'login' | 'c
     cancelOrder,
     resetDemoCatalog,
     syncAllToD1,
+    clubStateLoaded,
   } = useClub();
   const { navigate, search } = useRouter();
 
@@ -3122,6 +3123,7 @@ export function AdminDashboardPage({ initialMode }: { initialMode?: 'login' | 'c
 
                   <button
                     type="button"
+                    disabled={!clubStateLoaded}
                     onClick={async () => {
                       const res = await syncAllToD1();
                       showToast(res.message || (res.ok ? 'Synced to Cloudflare D1' : 'Sync error'));
