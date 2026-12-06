@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useMemo } from 'react';
 import { STOREFRONT_CONFIG } from '../config/storefrontConfig.ts';
 import {
   getActiveScheduledAnnouncement,
@@ -16,8 +16,10 @@ export function AnnouncementMarquee({
 }) {
   const { state } = useClub();
   const { settings } = state;
-  const editor = normalizeWebsiteEditorConfig(settings.siteEditor);
-  const scheduledMarquee = getActiveScheduledAnnouncement(editor, 'marquee');
+  const scheduledMarquee = useMemo(() => {
+    const editor = normalizeWebsiteEditorConfig(settings.siteEditor);
+    return getActiveScheduledAnnouncement(editor, 'marquee');
+  }, [settings.siteEditor]);
 
   const enabled =
     Boolean(scheduledMarquee) ||

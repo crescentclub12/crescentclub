@@ -161,3 +161,25 @@ test('Restored site routes, assets, and core components are intact', () => {
     assert.ok(fs.existsSync(path.resolve(process.cwd(), asset)), `${asset} must exist`);
   }
 });
+
+test('Homepage video enforces muted/playsInline autoplay without tap overlay and defers Three.js', () => {
+  const homeSource = fs.readFileSync(path.resolve(process.cwd(), 'src/pages/HomePage.tsx'), 'utf8');
+  assert.doesNotMatch(homeSource, /TAP TO PLAY/);
+  assert.match(homeSource, /defaultMuted\s*=\s*true/);
+  assert.match(homeSource, /setAttribute\('muted'/);
+  assert.match(homeSource, /setAttribute\('playsinline'/);
+  assert.match(homeSource, /setAttribute\('webkit-playsinline'/);
+  assert.match(homeSource, /orientationchange/);
+  assert.match(homeSource, /visibilitychange/);
+  assert.match(homeSource, /disablePictureInPicture/);
+  assert.match(homeSource, /disableRemotePlayback/);
+
+  const cursorSource = fs.readFileSync(path.resolve(process.cwd(), 'src/components/CustomCursor.tsx'), 'utf8');
+  assert.match(cursorSource, /if \(!active\) return null/);
+
+  const distIndexPath = path.resolve(process.cwd(), 'dist/index.html');
+  if (fs.existsSync(distIndexPath)) {
+    const distHtml = fs.readFileSync(distIndexPath, 'utf8');
+    assert.doesNotMatch(distHtml, /modulepreload[^>]+vendor-three/);
+  }
+});

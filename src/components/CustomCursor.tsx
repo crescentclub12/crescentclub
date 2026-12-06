@@ -1,7 +1,15 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useRouter } from '../lib/router.tsx';
 
 const INTERACTIVE = 'a, button, [role="button"], [role="tab"], input, select, textarea, label, summary';
+
+function supportsFinePointerCursor(): boolean {
+  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return false;
+  return (
+    window.matchMedia('(hover: hover) and (pointer: fine)').matches &&
+    !window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  );
+}
 
 /**
  * Site-wide custom cursor: the Crescent script logo follows the mouse and
@@ -11,14 +19,28 @@ const INTERACTIVE = 'a, button, [role="button"], [role="tab"], input, select, te
 export function CustomCursor() {
   const { path } = useRouter();
   const elRef = useRef<HTMLImageElement | null>(null);
-  const disabled = path.startsWith('/admin') || path.startsWith('/owner');
+  const [pointerEligible, setPointerEligible] = useState<boolean>(() => supportsFinePointerCursor());
+  const routeDisabled = path.startsWith('/admin') || path.startsWith('/owner');
+  const active = !routeDisabled && pointerEligible;
 
   useEffect(() => {
-    if (disabled || typeof window === 'undefined') return;
-    const fine = window.matchMedia('(hover: hover) and (pointer: fine)').matches;
-    const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
+    const fineMq = window.matchMedia('(hover: hover) and (pointer: fine)');
+    const reduceMq = window.matchMedia('(prefers-reduced-motion: reduce)');
+    const sync = () => setPointerEligible(fineMq.matches && !reduceMq.matches);
+    sync();
+    fineMq.addEventListener?.('change', sync);
+    reduceMq.addEventListener?.('change', sync);
+    return () => {
+      fineMq.removeEventListener?.('change', sync);
+      reduceMq.removeEventListener?.('change', sync);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!active) return;
     const el = elRef.current;
-    if (!fine || reduce || !el) return;
+    if (!el) return;
 
     document.documentElement.classList.add('has-custom-cursor');
     let x = -100, y = -100, hovering = false, pressed = false, visible = false;
@@ -52,15 +74,18 @@ export function CustomCursor() {
       window.removeEventListener('mouseup', onUp);
       document.documentElement.removeEventListener('mouseleave', onLeave);
     };
-  }, [disabled]);
+  }, [active]);
 
-  if (disabled) return null;
+  if (!active) return null;
   return (
     <img
       ref={elRef}
       src="/assets/cursor-crescent.png"
       alt=""
       aria-hidden="true"
+      width={72}
+      height={32}
+      decoding="async"
       draggable={false}
       className="no-print pointer-events-none fixed left-0 top-0 z-[9999] h-auto w-[72px] opacity-0"
       style={{ transformOrigin: '50% 50%', transition: 'opacity .15s, filter .2s' }}

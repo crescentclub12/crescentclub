@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Check, Lock, Mail, Phone, X } from 'lucide-react';
 import { AnnouncementMarquee } from '../components/AnnouncementMarquee.tsx';
 import { InternationalPhoneInput } from '../components/InternationalPhoneInput.tsx';
@@ -14,6 +14,41 @@ function pad2(value: number) {
   return String(Math.max(0, value)).padStart(2, '0');
 }
 
+const HomeCountdown = memo(function HomeCountdown({
+  targetIso,
+  timezone,
+  title,
+}: {
+  targetIso?: string;
+  timezone?: string;
+  title: string;
+}) {
+  const [countdown, setCountdown] = useState(() =>
+    computeCountdown(targetIso || '', timezone || '')
+  );
+
+  useEffect(() => {
+    setCountdown(computeCountdown(targetIso || '', timezone || ''));
+    const interval = window.setInterval(() => {
+      setCountdown(computeCountdown(targetIso || '', timezone || ''));
+    }, 1000);
+    return () => window.clearInterval(interval);
+  }, [targetIso, timezone]);
+
+  const countdownLabel = `${pad2(countdown.days)}D ${pad2(countdown.hours)}H ${pad2(
+    countdown.minutes
+  )}M ${pad2(countdown.seconds)}S`;
+
+  return (
+    <p
+      aria-label="Next drop countdown"
+      className="font-mono-tabular text-[10px] uppercase tracking-[0.26em] text-[#6E6E78] tabular-nums text-center"
+    >
+      {countdown.expired ? 'DROP WINDOW OPEN' : `${title.toUpperCase()} · ${countdownLabel}`}
+    </p>
+  );
+});
+
 export function HomePage() {
   const {
     state,
@@ -26,16 +61,16 @@ export function HomePage() {
   } = useClub();
   const { navigate } = useRouter();
   const { settings } = state;
-  const { homepage } = normalizeWebsiteEditorConfig(settings.siteEditor);
+  const homepage = useMemo(
+    () => normalizeWebsiteEditorConfig(settings.siteEditor).homepage,
+    [settings.siteEditor]
+  );
   const homeBg = sanitizeSafeUrl(homepage.desktopBackgroundUrl) || '/assets/crescent-store-bg.jpg';
   const enterLabel = editorText(homepage.enterStoreButtonText, 'homepage', 'enterStoreButtonText', 'ENTER');
   const countdownTitle = editorText(homepage.countdownLabel, 'homepage', 'countdownLabel', 'NEXT DROP');
   const gatePlaceholder = editorText(homepage.gateInputPlaceholder, 'homepage', 'gateInputPlaceholder', 'ENTER ACCESS PASSWORD');
   const gateSubmit = editorText(homepage.gateSubmitLabel, 'homepage', 'gateSubmitLabel', 'ENTER');
 
-  const [countdown, setCountdown] = useState(() =>
-    computeCountdown(settings.countdownTargetIso, settings.countdownTimezone)
-  );
   const [regMode, setRegMode] = useState<'email' | 'phone'>('email');
   const [emailInput, setEmailInput] = useState('');
   const [countryCode, setCountryCode] = useState('MA');
@@ -54,7 +89,7 @@ export function HomePage() {
   const [requestOpen, setRequestOpen] = useState(false);
 
   const bgVideoRef = useRef<HTMLVideoElement | null>(null);
-  const [videoNeedsTap, setVideoNeedsTap] = useState(false);
+  const playPendingRef = useRef(false);
   const [videoError, setVideoError] = useState(false);
 
   useEffect(() => {
@@ -65,31 +100,50 @@ export function HomePage() {
     };
   }, []);
 
+  // Enforce muted + playsinline HTML attributes synchronously on DOM mount so iOS/Android
+  // evaluate autoplay eligibility before the browser checks unmuted media rules.
+  const bindVideoRef = useCallback((el: HTMLVideoElement | null) => {
+    bgVideoRef.current = el;
+    if (!el) return;
+    el.muted = true;
+    el.defaultMuted = true;
+    el.volume = 0;
+    el.playsInline = true;
+    el.loop = true;
+    el.autoplay = true;
+    el.setAttribute('muted', '');
+    el.setAttribute('playsinline', '');
+    el.setAttribute('webkit-playsinline', 'true');
+    el.setAttribute('autoplay', '');
+  }, []);
+
   const attemptVideoPlayback = useCallback(async () => {
     const video = bgVideoRef.current;
-    if (!video || document.hidden || video.error) return false;
+    if (!video || playPendingRef.current || document.hidden || video.error) return false;
     video.muted = true;
     video.defaultMuted = true;
+    video.volume = 0;
     video.playsInline = true;
+    video.loop = true;
     video.setAttribute('muted', '');
     video.setAttribute('playsinline', '');
     video.setAttribute('webkit-playsinline', 'true');
 
-    if (!video.paused) {
-      setVideoNeedsTap(false);
+    if (!video.paused && !video.ended) {
       return true;
     }
 
+    playPendingRef.current = true;
     try {
       const playPromise = video.play();
       if (playPromise && typeof playPromise.then === 'function') {
         await playPromise;
       }
-      setVideoNeedsTap(false);
       return true;
     } catch {
-      setVideoNeedsTap(true);
       return false;
+    } finally {
+      playPendingRef.current = false;
     }
   }, []);
 
@@ -98,26 +152,49 @@ export function HomePage() {
     if (!video || videoError) return;
 
     let disposed = false;
-    let playPending = false;
+    let orientationTimerId = 0;
+    let gestureArmed = false;
 
-    const tryPlay = async () => {
-      if (disposed || playPending || document.hidden || video.error) return;
-      playPending = true;
-      try {
-        await attemptVideoPlayback();
-      } finally {
-        playPending = false;
+    const detachGestureUnlock = () => {
+      if (!gestureArmed) return;
+      gestureArmed = false;
+      window.removeEventListener('touchstart', handleFirstGesture, true);
+      window.removeEventListener('pointerdown', handleFirstGesture, true);
+      window.removeEventListener('keydown', handleFirstGesture, true);
+    };
+
+    const handleFirstGesture = () => {
+      if (disposed || document.hidden) return;
+      void tryPlay(false);
+    };
+
+    const armGestureUnlock = () => {
+      if (disposed || gestureArmed) return;
+      gestureArmed = true;
+      window.addEventListener('touchstart', handleFirstGesture, { passive: true, capture: true });
+      window.addEventListener('pointerdown', handleFirstGesture, { passive: true, capture: true });
+      window.addEventListener('keydown', handleFirstGesture, { passive: true, capture: true });
+    };
+
+    const tryPlay = async (allowGestureArm = true) => {
+      if (disposed || document.hidden || video.error) return;
+      const started = await attemptVideoPlayback();
+      if (disposed) return;
+      if (started) {
+        detachGestureUnlock();
+      } else if (allowGestureArm) {
+        armGestureUnlock();
       }
     };
 
     const handlePlaying = () => {
       if (!disposed) {
-        setVideoNeedsTap(false);
         setVideoError(false);
+        detachGestureUnlock();
       }
     };
 
-    const handleCanPlay = () => {
+    const handleReady = () => {
       if (!disposed && video.paused && !document.hidden) {
         void tryPlay();
       }
@@ -128,15 +205,15 @@ export function HomePage() {
       try {
         video.currentTime = 0;
       } catch {
-        // Ignore seek error if stream not seekable
+        // Ignore seek errors while stream settles
       }
       void tryPlay();
     };
 
     const handleError = () => {
       if (!disposed) {
+        detachGestureUnlock();
         setVideoError(true);
-        setVideoNeedsTap(false);
       }
     };
 
@@ -149,30 +226,50 @@ export function HomePage() {
       }
     };
 
-    const handlePageShow = () => {
-      if (!disposed && !document.hidden) {
+    const handleResumeEvent = () => {
+      if (!disposed && !document.hidden && video.paused) {
         void tryPlay();
       }
     };
 
+    const handleOrientationChange = () => {
+      if (disposed || document.hidden) return;
+      window.clearTimeout(orientationTimerId);
+      orientationTimerId = window.setTimeout(() => {
+        if (!disposed && !document.hidden && video.paused) {
+          void tryPlay();
+        }
+      }, 120);
+    };
+
     video.addEventListener('playing', handlePlaying);
-    video.addEventListener('canplay', handleCanPlay);
+    video.addEventListener('loadedmetadata', handleReady);
+    video.addEventListener('loadeddata', handleReady);
+    video.addEventListener('canplay', handleReady);
     video.addEventListener('ended', handleEnded);
     video.addEventListener('error', handleError);
     document.addEventListener('visibilitychange', handleVisibilityChange);
-    window.addEventListener('pageshow', handlePageShow);
+    window.addEventListener('pageshow', handleResumeEvent);
+    window.addEventListener('focus', handleResumeEvent);
+    window.addEventListener('orientationchange', handleOrientationChange);
 
     void tryPlay();
 
     return () => {
       disposed = true;
+      window.clearTimeout(orientationTimerId);
+      detachGestureUnlock();
       video.pause();
       video.removeEventListener('playing', handlePlaying);
-      video.removeEventListener('canplay', handleCanPlay);
+      video.removeEventListener('loadedmetadata', handleReady);
+      video.removeEventListener('loadeddata', handleReady);
+      video.removeEventListener('canplay', handleReady);
       video.removeEventListener('ended', handleEnded);
       video.removeEventListener('error', handleError);
       document.removeEventListener('visibilitychange', handleVisibilityChange);
-      window.removeEventListener('pageshow', handlePageShow);
+      window.removeEventListener('pageshow', handleResumeEvent);
+      window.removeEventListener('focus', handleResumeEvent);
+      window.removeEventListener('orientationchange', handleOrientationChange);
     };
   }, [attemptVideoPlayback, videoError]);
 
@@ -183,15 +280,6 @@ export function HomePage() {
       navigate(target);
     }, 260);
   };
-
-  useEffect(() => {
-    setCountdown(computeCountdown(settings.countdownTargetIso, settings.countdownTimezone));
-    if (!settings.showCountdown) return;
-    const interval = window.setInterval(() => {
-      setCountdown(computeCountdown(settings.countdownTargetIso, settings.countdownTimezone));
-    }, 1000);
-    return () => window.clearInterval(interval);
-  }, [settings.countdownTargetIso, settings.countdownTimezone, settings.showCountdown]);
 
   const handleEarlyAccessSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -259,10 +347,6 @@ export function HomePage() {
     setGateOpen(true);
   };
 
-  const countdownLabel = `${pad2(countdown.days)}D ${pad2(countdown.hours)}H ${pad2(
-    countdown.minutes
-  )}M ${pad2(countdown.seconds)}S`;
-
   return (
     <div className="relative min-h-[100svh] overflow-hidden bg-[#030304] text-white flex flex-col">
       {/* Full-bleed background (chains + smoke) — scales to any screen */}
@@ -273,16 +357,20 @@ export function HomePage() {
       />
       {!videoError && (
         <video
-          ref={bgVideoRef}
+          ref={bindVideoRef}
           aria-hidden="true"
+          width={702}
+          height={396}
           className="pointer-events-none absolute inset-0 h-full w-full object-cover opacity-90"
           src="/assets/intro-bg.mp4"
-          poster="/assets/crescent-store-bg.jpg"
+          poster={homeBg}
           autoPlay
           muted
           loop
           playsInline
           preload="auto"
+          disablePictureInPicture
+          disableRemotePlayback
         />
       )}
       <div aria-hidden="true" className="pointer-events-none absolute inset-0 bg-black/30" />
@@ -326,22 +414,11 @@ export function HomePage() {
           )}
 
           {settings.showCountdown && (
-            <p
-              aria-label="Next drop countdown"
-              className="font-mono-tabular text-[10px] uppercase tracking-[0.26em] text-[#6E6E78] tabular-nums text-center"
-            >
-              {countdown.expired ? 'DROP WINDOW OPEN' : `${countdownTitle.toUpperCase()} · ${countdownLabel}`}
-            </p>
-          )}
-
-          {videoNeedsTap && !videoError && (
-            <button
-              type="button"
-              onClick={() => void attemptVideoPlayback()}
-              className="border border-white/30 bg-black/50 backdrop-blur-sm px-3.5 py-1.5 font-mono-tabular text-[9px] uppercase tracking-[0.26em] text-[#A8A8B4] hover:border-white/70 hover:text-white transition-colors cursor-pointer"
-            >
-              TAP TO PLAY BACKGROUND VIDEO
-            </button>
+            <HomeCountdown
+              targetIso={settings.countdownTargetIso}
+              timezone={settings.countdownTimezone}
+              title={countdownTitle}
+            />
           )}
         </div>
 
