@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Check, Lock, Mail, Phone, X } from 'lucide-react';
 import { AnnouncementMarquee } from '../components/AnnouncementMarquee.tsx';
 import { InternationalPhoneInput } from '../components/InternationalPhoneInput.tsx';
@@ -53,6 +53,10 @@ export function HomePage() {
   const [gateOpen, setGateOpen] = useState(false);
   const [requestOpen, setRequestOpen] = useState(false);
 
+  const bgVideoRef = useRef<HTMLVideoElement | null>(null);
+  const [videoNeedsTap, setVideoNeedsTap] = useState(false);
+  const [videoError, setVideoError] = useState(false);
+
   useEffect(() => {
     return () => {
       if (enterTimerRef.current) {
@@ -60,6 +64,117 @@ export function HomePage() {
       }
     };
   }, []);
+
+  const attemptVideoPlayback = useCallback(async () => {
+    const video = bgVideoRef.current;
+    if (!video || document.hidden || video.error) return false;
+    video.muted = true;
+    video.defaultMuted = true;
+    video.playsInline = true;
+    video.setAttribute('muted', '');
+    video.setAttribute('playsinline', '');
+    video.setAttribute('webkit-playsinline', 'true');
+
+    if (!video.paused) {
+      setVideoNeedsTap(false);
+      return true;
+    }
+
+    try {
+      const playPromise = video.play();
+      if (playPromise && typeof playPromise.then === 'function') {
+        await playPromise;
+      }
+      setVideoNeedsTap(false);
+      return true;
+    } catch {
+      setVideoNeedsTap(true);
+      return false;
+    }
+  }, []);
+
+  useEffect(() => {
+    const video = bgVideoRef.current;
+    if (!video || videoError) return;
+
+    let disposed = false;
+    let playPending = false;
+
+    const tryPlay = async () => {
+      if (disposed || playPending || document.hidden || video.error) return;
+      playPending = true;
+      try {
+        await attemptVideoPlayback();
+      } finally {
+        playPending = false;
+      }
+    };
+
+    const handlePlaying = () => {
+      if (!disposed) {
+        setVideoNeedsTap(false);
+        setVideoError(false);
+      }
+    };
+
+    const handleCanPlay = () => {
+      if (!disposed && video.paused && !document.hidden) {
+        void tryPlay();
+      }
+    };
+
+    const handleEnded = () => {
+      if (disposed || document.hidden) return;
+      try {
+        video.currentTime = 0;
+      } catch {
+        // Ignore seek error if stream not seekable
+      }
+      void tryPlay();
+    };
+
+    const handleError = () => {
+      if (!disposed) {
+        setVideoError(true);
+        setVideoNeedsTap(false);
+      }
+    };
+
+    const handleVisibilityChange = () => {
+      if (disposed) return;
+      if (document.hidden) {
+        if (!video.paused) video.pause();
+      } else {
+        void tryPlay();
+      }
+    };
+
+    const handlePageShow = () => {
+      if (!disposed && !document.hidden) {
+        void tryPlay();
+      }
+    };
+
+    video.addEventListener('playing', handlePlaying);
+    video.addEventListener('canplay', handleCanPlay);
+    video.addEventListener('ended', handleEnded);
+    video.addEventListener('error', handleError);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    window.addEventListener('pageshow', handlePageShow);
+
+    void tryPlay();
+
+    return () => {
+      disposed = true;
+      video.pause();
+      video.removeEventListener('playing', handlePlaying);
+      video.removeEventListener('canplay', handleCanPlay);
+      video.removeEventListener('ended', handleEnded);
+      video.removeEventListener('error', handleError);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      window.removeEventListener('pageshow', handlePageShow);
+    };
+  }, [attemptVideoPlayback, videoError]);
 
   const smoothNavigate = (target: string) => {
     if (enteringTarget) return;
@@ -156,17 +271,20 @@ export function HomePage() {
         className="pointer-events-none absolute inset-0 bg-cover bg-center"
         style={{ backgroundImage: `url('${homeBg}')` }}
       />
-      <video
-        aria-hidden="true"
-        className="pointer-events-none absolute inset-0 h-full w-full object-cover opacity-90"
-        src="/assets/intro-bg.mp4"
-        poster="/assets/crescent-store-bg.jpg"
-        autoPlay
-        muted
-        loop
-        playsInline
-        preload="auto"
-      />
+      {!videoError && (
+        <video
+          ref={bgVideoRef}
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0 h-full w-full object-cover opacity-90"
+          src="/assets/intro-bg.mp4"
+          poster="/assets/crescent-store-bg.jpg"
+          autoPlay
+          muted
+          loop
+          playsInline
+          preload="auto"
+        />
+      )}
       <div aria-hidden="true" className="pointer-events-none absolute inset-0 bg-black/30" />
       <div
         aria-hidden="true"
@@ -178,16 +296,16 @@ export function HomePage() {
       </div>
 
       {/* Full-screen chrome intro: logo artwork + centered ENTER */}
-      <main className="relative z-10 flex-1 flex flex-col items-center justify-center px-4 py-6 gap-6 sm:gap-8">
+      <main className="relative z-10 flex-1 flex flex-col items-center justify-center px-4 py-4 sm:py-6 gap-4 sm:gap-8">
         <h1 className="sr-only">{settings.brandName || 'CRESCENT CLUB®'}</h1>
 
         <HomeLogo3D
           enableSecretTap={false}
           targetWidth={4.4}
-          sizeClass="w-[min(94vw,900px)] h-[min(44svh,400px)] min-h-[200px]"
+          sizeClass="w-[min(94vw,900px)] h-[min(44svh,58vw,400px)] min-h-[140px]"
         />
 
-        <div className="flex flex-col items-center gap-5">
+        <div className="flex flex-col items-center gap-4 sm:gap-5">
           <button
             type="button"
             onClick={handleEnter}
@@ -214,6 +332,16 @@ export function HomePage() {
             >
               {countdown.expired ? 'DROP WINDOW OPEN' : `${countdownTitle.toUpperCase()} · ${countdownLabel}`}
             </p>
+          )}
+
+          {videoNeedsTap && !videoError && (
+            <button
+              type="button"
+              onClick={() => void attemptVideoPlayback()}
+              className="border border-white/30 bg-black/50 backdrop-blur-sm px-3.5 py-1.5 font-mono-tabular text-[9px] uppercase tracking-[0.26em] text-[#A8A8B4] hover:border-white/70 hover:text-white transition-colors cursor-pointer"
+            >
+              TAP TO PLAY BACKGROUND VIDEO
+            </button>
           )}
         </div>
 

@@ -5,6 +5,7 @@ import { resolveBrandLogoUrl } from '../lib/clubData.ts';
 import { useClub } from '../lib/authContext.tsx';
 import { useRouter } from '../lib/router.tsx';
 import { buildCrescentLogo3D } from '../three/CrescentLogo3D.ts';
+import { computeResponsiveLogoFraming, type LogoBounds } from '../three/logoFraming.ts';
 import { attachWebGLContextGuard, isSoftwareWebGL } from '../three/webglUtils.ts';
 
 interface HomeLogo3DProps {
@@ -64,14 +65,32 @@ export function HomeLogo3D({
 
     let disposed = false;
     let frameId = 0;
-    let logoResult: { group: THREE.Group; dispose: () => void } | null = null;
+    let resizeRafId = 0;
+    let orientationTimerId = 0;
+    let logoResult: { group: THREE.Group; bounds: LogoBounds; dispose: () => void } | null = null;
     setLoading3D(true);
 
     const isSoftwareGl = isSoftwareWebGL();
-    const minW = compact ? 120 : 260;
-    const minH = compact ? 50 : 180;
-    const width = Math.max(minW, container.clientWidth || 440);
-    const height = Math.max(minH, container.clientHeight || 240);
+
+    const getContainerSize = () => {
+      const rect = container.getBoundingClientRect();
+      const rawW = Math.round(rect.width || container.clientWidth || 0);
+      const rawH = Math.round(rect.height || container.clientHeight || 0);
+      return {
+        w: Math.max(1, rawW || (compact ? 210 : 320)),
+        h: Math.max(1, rawH || (compact ? 76 : 180)),
+      };
+    };
+
+    const getViewportSize = () => {
+      const vv = window.visualViewport;
+      return {
+        vw: Math.round(vv?.width || window.innerWidth || document.documentElement.clientWidth || 375),
+        vh: Math.round(vv?.height || window.innerHeight || document.documentElement.clientHeight || 667),
+      };
+    };
+
+    const initialSize = getContainerSize();
 
     let renderer: THREE.WebGLRenderer;
     try {
@@ -89,7 +108,9 @@ export function HomeLogo3D({
     const ctxGuard = attachWebGLContextGuard(renderer, () => {
       if (disposed) return;
       cancelAnimationFrame(frameId);
+      cancelAnimationFrame(resizeRafId);
       clearTimeout(frameId);
+      clearTimeout(orientationTimerId);
       setFallbackVisible(true);
       setLoading3D(false);
     });
@@ -102,8 +123,8 @@ export function HomeLogo3D({
       return;
     }
 
-    renderer.setSize(width, height);
-    renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2));
+    renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2));
+    renderer.setSize(initialSize.w, initialSize.h, false);
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.25;
@@ -125,7 +146,7 @@ export function HomeLogo3D({
     roomEnv.dispose();
     pmrem.dispose();
 
-    const camera = new THREE.PerspectiveCamera(34, width / height, 0.1, 40);
+    const camera = new THREE.PerspectiveCamera(34, initialSize.w / initialSize.h, 0.1, 40);
     camera.position.set(0, 0.25, 5.4);
     camera.lookAt(0, 0, 0);
 
@@ -161,6 +182,80 @@ export function HomeLogo3D({
     const pivotGroup = new THREE.Group();
     scene.add(pivotGroup);
 
+    let activeBounds: LogoBounds = {
+      width: targetWidth,
+      height: targetWidth / 2.35,
+      depth: compact ? 0.16 : 0.22,
+    };
+    let lastW = 0;
+    let lastH = 0;
+    let lastDpr = 0;
+
+    const applyResponsiveFraming = (forceUpdate = false) => {
+      if (!container || disposed || !ctxGuard.isContextAlive()) return;
+      const { w, h } = getContainerSize();
+      const { vw, vh } = getViewportSize();
+      const dpr = isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2);
+
+      if (forceUpdate || w !== lastW || h !== lastH || dpr !== lastDpr) {
+        lastW = w;
+        lastH = h;
+        lastDpr = dpr;
+        renderer.setPixelRatio(dpr);
+        renderer.setSize(w, h, false);
+      }
+
+      const framing = computeResponsiveLogoFraming({
+        containerWidth: w,
+        containerHeight: h,
+        viewportWidth: vw,
+        viewportHeight: vh,
+        bounds: activeBounds,
+        fovDeg: 34,
+        compact,
+      });
+
+      camera.aspect = framing.aspect;
+      camera.near = framing.near;
+      camera.far = framing.far;
+      camera.position.set(0, framing.cameraY, framing.cameraDistance);
+      camera.lookAt(0, 0, 0);
+      camera.updateProjectionMatrix();
+
+      pivotGroup.scale.setScalar(framing.logoScale);
+      shadowPlane.position.y = framing.shadowY;
+    };
+
+    applyResponsiveFraming(true);
+
+    const scheduleFramingUpdate = () => {
+      if (disposed || resizeRafId) return;
+      resizeRafId = requestAnimationFrame(() => {
+        resizeRafId = 0;
+        applyResponsiveFraming(false);
+      });
+    };
+
+    const handleOrientationChange = () => {
+      scheduleFramingUpdate();
+      clearTimeout(orientationTimerId);
+      orientationTimerId = window.setTimeout(() => {
+        applyResponsiveFraming(true);
+      }, 120);
+    };
+
+    let resizeObserver: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== 'undefined') {
+      resizeObserver = new ResizeObserver(() => {
+        scheduleFramingUpdate();
+      });
+      resizeObserver.observe(container);
+    }
+
+    window.addEventListener('resize', scheduleFramingUpdate);
+    window.addEventListener('orientationchange', handleOrientationChange);
+    window.visualViewport?.addEventListener('resize', scheduleFramingUpdate);
+
     buildCrescentLogo3D({
       logoUrl,
       renderer,
@@ -176,7 +271,9 @@ export function HomeLogo3D({
           return;
         }
         logoResult = res;
+        activeBounds = res.bounds;
         pivotGroup.add(res.group);
+        applyResponsiveFraming(true);
         if (!isSoftwareGl && ctxGuard.isContextAlive()) {
           renderer.compile(scene, camera);
         }
@@ -195,17 +292,15 @@ export function HomeLogo3D({
         }
       });
 
-    const handleResize = () => {
-      if (!container || disposed || !ctxGuard.isContextAlive()) return;
-      const w = Math.max(minW, container.clientWidth || 440);
-      const h = Math.max(minH, container.clientHeight || 240);
-      camera.aspect = w / h;
-      camera.updateProjectionMatrix();
-      renderer.setSize(w, h);
-    };
-    window.addEventListener('resize', handleResize);
-
     const clock = new THREE.Clock();
+
+    const handleVisibilityChange = () => {
+      if (!document.hidden) {
+        clock.getDelta();
+        scheduleFramingUpdate();
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibilityChange);
 
     function afterDraw(cb: () => void) {
       if (disposed || !ctxGuard.isContextAlive()) return;
@@ -253,8 +348,14 @@ export function HomeLogo3D({
     return () => {
       disposed = true;
       cancelAnimationFrame(frameId);
+      cancelAnimationFrame(resizeRafId);
       clearTimeout(frameId);
-      window.removeEventListener('resize', handleResize);
+      clearTimeout(orientationTimerId);
+      resizeObserver?.disconnect();
+      window.removeEventListener('resize', scheduleFramingUpdate);
+      window.removeEventListener('orientationchange', handleOrientationChange);
+      window.visualViewport?.removeEventListener('resize', scheduleFramingUpdate);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
       ctxGuard.detach();
       if (logoResult) logoResult.dispose();
       shadowGeo.dispose();
@@ -278,7 +379,7 @@ export function HomeLogo3D({
         <img
           src={logoUrl}
           alt={state.settings.brandName || 'CRESCENT CLUB®'}
-          className="h-24 sm:h-28 w-auto object-contain brightness-0 invert"
+          className="h-20 sm:h-28 max-w-[85%] max-h-[80%] w-auto object-contain brightness-0 invert"
         />
       </div>
     );
@@ -299,7 +400,7 @@ export function HomeLogo3D({
           <img
             src={logoUrl}
             alt={state.settings.brandName || 'CRESCENT CLUB®'}
-            className={`h-20 sm:h-24 w-auto object-contain brightness-0 invert ${
+            className={`h-20 sm:h-24 max-w-[85%] max-h-[75%] w-auto object-contain brightness-0 invert ${
               loading3D && !fallbackVisible ? 'opacity-30' : 'opacity-100'
             }`}
           />

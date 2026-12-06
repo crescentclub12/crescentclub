@@ -1,7 +1,9 @@
 import * as THREE from 'three';
+import type { LogoBounds } from './logoFraming.ts';
 
 export interface CrescentLogo3DResult {
   group: THREE.Group;
+  bounds: LogoBounds;
   dispose: () => void;
 }
 
@@ -302,6 +304,11 @@ export async function buildCrescentLogo3D(
 
   return {
     group,
+    bounds: {
+      width: worldW,
+      height: worldH,
+      depth,
+    },
     dispose: () => {
       for (const d of disposables) {
         d.dispose();
