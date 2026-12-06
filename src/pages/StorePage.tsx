@@ -489,6 +489,25 @@ export function StorePage() {
                           'radial-gradient(ellipse 60% 50% at 50% 55%, rgba(210,210,225,0.10) 0%, rgba(0,0,0,0) 70%)',
                       }}
                     />
+                    {product.isMystery ? (
+                      <div
+                        className={`relative z-10 w-[88%] h-[88%] flex flex-col items-center justify-center border border-white/15 shadow-2xl ${
+                          soldOut ? 'opacity-50' : ''
+                        }`}
+                        style={{ backgroundColor: product.mysteryConfig?.mysteryBgColor || '#000000' }}
+                      >
+                        <span
+                          className="text-[64px] sm:text-[80px] font-extrabold drop-shadow-[0_0_24px_rgba(239,68,68,0.5)] select-none"
+                          style={{ color: product.mysteryConfig?.questionMarkColor || '#ef4444' }}
+                        >
+                          ?
+                        </span>
+                        <span className="absolute bottom-3 text-[9px] uppercase tracking-[0.32em] text-[#A3A3AF] font-semibold">
+                          MYSTERY PIECE
+                        </span>
+                      </div>
+                    ) : (
+                      <>
                     <img
                       src={getCardImage(product.imageUrl)}
                       alt={product.title}
@@ -512,6 +531,8 @@ export function StorePage() {
                           soldOut ? 'group-hover:opacity-50' : ''
                         }`}
                       />
+                    )}
+                      </>
                     )}
                     {purchaseInfo.isPreOrder && (
                       <span className="absolute top-2 right-2 bg-white px-2 py-0.5 font-mono-tabular text-[9px] font-bold uppercase tracking-[0.16em] text-black">
@@ -692,16 +713,12 @@ export function StorePage() {
                 <div className="flex flex-col border border-white/80 p-3 sm:p-4 lg:min-h-[480px]">
               {activeProduct.isMystery ? (
                 <div
-                  className="relative aspect-[4/3] lg:aspect-auto lg:flex-1 w-full min-h-[320px] overflow-hidden flex flex-col items-center justify-center p-6 text-center shadow-2xl border border-white/15"
-                  style={{
-                    backgroundColor: activeProduct.mysteryConfig?.mysteryBgColor || '#000000',
-                  }}
+                  className="relative aspect-[4/3] lg:aspect-auto lg:flex-1 w-full min-h-[260px] border border-white/15 flex flex-col items-center justify-center p-6 text-center shadow-2xl"
+                  style={{ backgroundColor: activeProduct.mysteryConfig?.mysteryBgColor || '#000000' }}
                 >
                   <span
                     className="text-[96px] sm:text-[130px] font-extrabold drop-shadow-[0_0_35px_rgba(239,68,68,0.5)] select-none"
-                    style={{
-                      color: activeProduct.mysteryConfig?.questionMarkColor || '#ef4444',
-                    }}
+                    style={{ color: activeProduct.mysteryConfig?.questionMarkColor || '#ef4444' }}
                   >
                     ?
                   </span>
@@ -713,48 +730,51 @@ export function StorePage() {
                   </p>
                 </div>
               ) : (
-                <div
-                  onClick={() => setImageZoomed((z) => !z)}
-                  className={`relative aspect-[4/3] lg:aspect-auto lg:flex-1 w-full min-h-0 overflow-hidden flex items-center justify-center ${
-                    imageZoomed ? 'cursor-zoom-out' : 'cursor-zoom-in'
-                  }`}
-                >
-                  <img
-                    src={getCardImage(activeGallery[activeImageIdx] || activeProduct.imageUrl)}
-                    alt={activeProduct.title}
-                    className={`h-full w-full object-contain transition-transform duration-300 ${
-                      imageZoomed ? 'scale-150' : 'scale-100'
-                    } ${!getProductPurchaseInfo(activeProduct, settings).canPurchase ? 'opacity-50' : ''}`}
-                  />
-                  {activeGallery.length > 1 && (
-                    <>
-                      <button
-                        type="button"
-                        aria-label="Previous product photo"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          setActiveImageIdx((i) => (i - 1 + activeGallery.length) % activeGallery.length);
-                          setImageZoomed(false);
-                        }}
-                        className="absolute left-1 top-1/2 -translate-y-1/2 p-2 text-white hover:text-[#B01220] cursor-pointer"
-                      >
-                        <ChevronLeft className="h-6 w-6" />
-                      </button>
-                      <button
-                        type="button"
-                        aria-label="Next product photo"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          setActiveImageIdx((i) => (i + 1) % activeGallery.length);
-                          setImageZoomed(false);
-                        }}
-                        className="absolute right-1 top-1/2 -translate-y-1/2 p-2 text-white hover:text-[#B01220] cursor-pointer"
-                      >
-                        <ChevronRight className="h-6 w-6" />
-                      </button>
-                    </>
-                  )}
-                </div>
+              <>
+              <div
+                onClick={() => setImageZoomed((z) => !z)}
+                className={`relative aspect-[4/3] lg:aspect-auto lg:flex-1 w-full min-h-0 overflow-hidden flex items-center justify-center ${
+                  imageZoomed ? 'cursor-zoom-out' : 'cursor-zoom-in'
+                }`}
+              >
+                <img
+                  src={activeGallery[activeImageIdx] || activeProduct.imageUrl}
+                  alt={activeProduct.title}
+                  className={`h-full w-full object-contain transition-transform duration-300 ${
+                    imageZoomed ? 'scale-150' : 'scale-100'
+                  } ${!getProductPurchaseInfo(activeProduct, settings).canPurchase ? 'opacity-50' : ''}`}
+                />
+                {activeGallery.length > 1 && (
+                  <>
+                    <button
+                      type="button"
+                      aria-label="Previous product photo"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setActiveImageIdx((i) => (i - 1 + activeGallery.length) % activeGallery.length);
+                        setImageZoomed(false);
+                      }}
+                      className="absolute left-1 top-1/2 -translate-y-1/2 p-2 text-white hover:text-[#B01220] cursor-pointer"
+                    >
+                      <ChevronLeft className="h-6 w-6" />
+                    </button>
+                    <button
+                      type="button"
+                      aria-label="Next product photo"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setActiveImageIdx((i) => (i + 1) % activeGallery.length);
+                        setImageZoomed(false);
+                      }}
+                      className="absolute right-1 top-1/2 -translate-y-1/2 p-2 text-white hover:text-[#B01220] cursor-pointer"
+                    >
+                      <ChevronRight className="h-6 w-6" />
+                    </button>
+                  </>
+                )}
+              </div>
+
+              </>
               )}
 
               {!activeProduct.isMystery && activeGallery.length > 1 && (
@@ -965,11 +985,20 @@ export function StorePage() {
                       className="flex gap-4 pb-4 border-b border-[#18181E]"
                     >
                       <div className="h-20 w-20 shrink-0 bg-black border border-[#1E1E24] p-1">
-                        <img
-                          src={entry.product.imageUrl}
-                          alt={entry.product.title}
-                          className="h-full w-full object-contain"
-                        />
+                        {entry.product.isMystery ? (
+                          <div
+                            className="h-full w-full flex items-center justify-center text-4xl font-extrabold select-none"
+                            style={{ color: entry.product.mysteryConfig?.questionMarkColor || '#ef4444' }}
+                          >
+                            ?
+                          </div>
+                        ) : (
+                          <img
+                            src={entry.product.imageUrl}
+                            alt={entry.product.title}
+                            className="h-full w-full object-contain"
+                          />
+                        )}
                       </div>
                       <div className="flex-1 min-w-0 flex flex-col justify-between">
                         <div className="flex items-start justify-between gap-2">

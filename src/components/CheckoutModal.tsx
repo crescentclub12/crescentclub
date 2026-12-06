@@ -566,11 +566,20 @@ export function CheckoutModal({
                         className="flex items-center gap-3.5"
                       >
                         <div className="relative h-14 w-14 shrink-0 bg-black border border-[#1E1E24] p-1">
-                          <img
-                            src={entry.product.imageUrl}
-                            alt={entry.product.title}
-                            className="h-full w-full object-contain"
-                          />
+                          {entry.product.isMystery ? (
+                            <div
+                              className="h-full w-full flex items-center justify-center text-2xl font-extrabold select-none"
+                              style={{ color: entry.product.mysteryConfig?.questionMarkColor || '#ef4444' }}
+                            >
+                              ?
+                            </div>
+                          ) : (
+                            <img
+                              src={entry.product.imageUrl}
+                              alt={entry.product.title}
+                              className="h-full w-full object-contain"
+                            />
+                          )}
                           <span className="absolute -top-2 -right-2 flex h-5 w-5 items-center justify-center bg-white text-[10px] font-bold text-black tabular-nums">
                             {entry.quantity}
                           </span>

@@ -21,6 +21,8 @@ Hooked into the second zip's storefront:
 - Announcement bar: scheduled announcements; footer: social links, contact and about text
 - App: theme bridge, SEO/meta, per-role PWA head, custom cursor
 
+Mystery products: the "?" tile replaces the product image in the store card, product modal, cart, checkout summary and discount showcase.
+
 Removed: the 3D boutique (page, 3D scene, editor tab and preview, intro toggle). /boutique redirects to /store.
 Kept: the 3D logo on the home page.
 
